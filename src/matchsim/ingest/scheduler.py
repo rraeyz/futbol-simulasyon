@@ -111,12 +111,13 @@ def daily_job(conn: sqlite3.Connection, api: ApiFootball, scheduler=None) -> dic
 
 
 def free_job(conn: sqlite3.Connection) -> dict:
-    """Kotasiz kaynaklar: guncel sezon sonuclari, milli maclar ve haftalik fikstur (gunde bir)."""
+    """Gunde bir: guncel sezon sonuclari, milli maclar, haftalik fikstur, Sampiyonlar Ligi."""
     report = {}
     for name, fn in (
         ("kulup", free_sources.load_football_data_uk),
         ("milli", free_sources.load_international),
         ("fikstur", free_sources.load_fixtures),
+        ("sampiyonlar_ligi", free_sources.load_football_data_org),  # anahtar yoksa bos doner
     ):
         try:
             report[name] = fn(conn)

@@ -109,3 +109,45 @@ def test_merge_moves_matches(conn):
     aliases.merge(conn, keep, drop)
     assert conn.execute("SELECT home_team_id FROM matches").fetchone()[0] == keep
     assert aliases.lookup(conn, "api_football", 51) == keep  # silinen takimin adlari tasinir
+
+
+def test_football_data_org_champions_league(conn, monkeypatch):
+    import json
+
+    teams = {
+        "teams": [
+            {"id": 1, "name": "Galatasaray SK", "area": {"name": "Turkey"}},
+            {"id": 2, "name": "FC Barcelona", "area": {"name": "Spain"}},
+        ]
+    }
+    match = {
+        "season": {"startDate": "2026-09-01"},
+        "stage": "LEAGUE_STAGE",
+        "matchday": 7,
+        "homeTeam": {"id": 1, "name": "Galatasaray SK"},
+        "awayTeam": {"id": 2, "name": "FC Barcelona"},
+    }
+    games = {
+        "matches": [
+            {
+                **match,
+                "utcDate": "2026-10-01T19:00:00Z",
+                "status": "FINISHED",
+                "score": {"fullTime": {"home": 2, "away": 1}, "regularTime": None},
+            },
+            {
+                **match,
+                "utcDate": "2027-01-20T20:00:00Z",
+                "status": "TIMED",
+                "score": {"fullTime": {"home": None, "away": None}},
+            },
+        ]
+    }
+    monkeypatch.setattr(fs, "_download", lambda url, *a, **k: json.dumps(teams if "teams" in url else games))
+    monkeypatch.delenv("FOOTBALL_DATA_ORG_KEY", raising=False)
+    assert fs.load_football_data_org(conn) == {}  # anahtar yoksa istek yok
+    monkeypatch.setenv("FOOTBALL_DATA_ORG_KEY", "x")
+    assert fs.load_football_data_org(conn) == {"CL": 2}
+    rows = conn.execute("SELECT round, home_goals, status FROM matches ORDER BY kickoff_utc").fetchall()
+    assert [tuple(r) for r in rows] == [("League Stage - 7", 2, "FT"), ("League Stage - 7", None, "NS")]
+    assert fs.load_football_data_org(conn) == {"CL": 0}  # ikinci yukleme tekrar eklemez

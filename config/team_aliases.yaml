@@ -18,3 +18,11 @@ football_data_uk:          # kisaltilmis adlar -> API-Football'daki ad (2026-12-
   Hearts: Heart Of Midlothian
   AEK: AEK Athens FC
   Athletico-PR: Atletico Paranaense
+
+football_data_org:           # football-data.org takim kimligi -> kanonik ad (otomatik eslesmeyenler)
+  "1899": AEK Athens FC
+  "108": Inter
+  "498": Sporting CP
+  "674": PSV Eindhoven
+  "7397": Como
+  "546": Lens

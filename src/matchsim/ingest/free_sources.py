@@ -10,7 +10,9 @@ Ayni mac API-Football'dan da geldiyse tekrar yazilmaz (takim + tarih eslemesi).
 
 import csv
 import io
+import json
 import logging
+import os
 import sqlite3
 import time
 from datetime import UTC, date, datetime
@@ -51,12 +53,14 @@ def season_start(today: date | None = None) -> int:
     return today.year if today.month >= 7 else today.year - 1
 
 
-def _download(url: str, name: str, max_age_h: float | None, conn: sqlite3.Connection, source: str) -> str:
+def _download(
+    url: str, name: str, max_age_h: float | None, conn: sqlite3.Connection, source: str, headers=None
+) -> str:
     """max_age_h=None: bir kez indir, hep onbellekten oku."""
     path = config.RAW_DIR / source / name
     if path.exists() and (max_age_h is None or time.time() - path.stat().st_mtime < max_age_h * 3600):
         return path.read_bytes().decode("utf-8-sig", errors="replace")
-    resp = requests.get(url, timeout=60)
+    resp = requests.get(url, headers=headers, timeout=60)
     repo.add_usage(conn, source)
     if resp.status_code == 404:
         return ""
@@ -316,3 +320,95 @@ def load_fixtures(conn: sqlite3.Connection) -> int:
     conn.commit()
     log.info("fikstur: %s yeni mac", n)
     return n
+
+
+FDORG_BASE = "https://api.football-data.org/v4"
+FDORG_COMPETITIONS = {"CL": (2, "UEFA Champions League")}  # ucretsiz planda UEFA'dan yalniz Sampiyonlar Ligi
+FDORG_ROUNDS = {
+    "LEAGUE_STAGE": "League Stage",
+    "PLAYOFFS": "Knockout Round Play-offs",
+    "LAST_16": "Round of 16",
+    "QUARTER_FINALS": "Quarter-finals",
+    "SEMI_FINALS": "Semi-finals",
+    "FINAL": "Final",
+}
+
+
+def load_football_data_org(conn: sqlite3.Connection) -> dict:
+    """football-data.org (ucretsiz anahtar): guncel sezon UEFA sonuclari ve kalan fikstur.
+
+    Lig basina 2 istek (takimlar + maclar), 6 saat onbellek; ucretsiz sinir dakikada 10 istek.
+    """
+    key = os.environ.get("FOOTBALL_DATA_ORG_KEY")
+    if not key:
+        return {}
+    headers = {"X-Auth-Token": key}
+    out = {}
+    for code, (league, title) in FDORG_COMPETITIONS.items():
+        teams = json.loads(
+            _download(
+                f"{FDORG_BASE}/competitions/{code}/teams",
+                f"{code}_teams.json",
+                24,
+                conn,
+                "football_data_org",
+                headers,
+            )
+            or "{}"
+        ).get("teams", [])
+        country = {t["id"]: t["area"]["name"] for t in teams}
+        data = json.loads(
+            _download(
+                f"{FDORG_BASE}/competitions/{code}/matches",
+                f"{code}_matches.json",
+                6,
+                conn,
+                "football_data_org",
+                headers,
+            )
+            or "{}"
+        )
+        new = 0
+        for m in data.get("matches", []):
+            h, a = m["homeTeam"], m["awayTeam"]
+            if not h.get("id") or not a.get("id"):  # kurasi cekilmemis eleme maci
+                continue
+            season = int(m["season"]["startDate"][:4])
+            _ensure_league(conn, league, title, "World", season)
+            home = aliases.find_or_create(
+                conn, "football_data_org", str(h["id"]), h["name"], country.get(h["id"])
+            )
+            away = aliases.find_or_create(
+                conn, "football_data_org", str(a["id"]), a["name"], country.get(a["id"])
+            )
+            kickoff = m["utcDate"].replace("Z", "+00:00")
+            stage = FDORG_ROUNDS.get(m["stage"], m["stage"])
+            round_ = f"{stage} - {m['matchday']}" if m["stage"] == "LEAGUE_STAGE" else stage
+            score = m["score"].get("regularTime") or m["score"]["fullTime"]  # uzatma golleri ayri
+            if m["status"] == "FINISHED" and score["home"] is not None:
+                _, created = store_match(
+                    conn,
+                    league,
+                    season,
+                    kickoff,
+                    home,
+                    away,
+                    score["home"],
+                    score["away"],
+                    "football_data_org",
+                    neutral=m["stage"] == "FINAL",
+                    round_=round_,
+                )
+                new += created
+            elif find_duplicate(conn, home, away, kickoff) is None:
+                conn.execute(
+                    "INSERT INTO matches (competition, season, round, kickoff_utc, home_team_id,"
+                    " away_team_id, neutral, status, source)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, 'NS', 'football_data_org')",
+                    (league, season, round_, kickoff, home, away, int(m["stage"] == "FINAL")),
+                )
+                new += 1
+        out[code] = new
+    conn.commit()
+    log.info("football-data.org: %s", out)
+    return out
