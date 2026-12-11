@@ -1,0 +1,18 @@
+# UEFA Sampiyonlar Ligi / Avrupa Ligi 2026-27. Kaynak: UEFA Champions League Regulations 2026/27
+# Madde 18 (lig asamasi esitlik), 19 (eslesme), 20-21 (eleme, uzatma, penalti), documents.uefa.com, okundu 2026-12-11.
+league_phase:
+  teams: 36
+  matches_per_team: 8
+  direct_round_of_16: [1, 8]
+  playoff: [9, 24]
+  eliminated: [25, 36]
+  # Madde 18.01 sirasi. 9 (disiplin puani) ve 10 (kulup katsayisi) simule edilmez -> rastgele.
+  tiebreakers: [goal_difference, goals_for, away_goals_for, wins, away_wins,
+                opponents_points, opponents_goal_difference, opponents_goals_for]
+playoff_pairs: [[[9, 10], [23, 24]], [[11, 12], [21, 22]], [[13, 14], [19, 20]], [[15, 16], [17, 18]]]
+seeded_home_second_leg: true   # "In principle" (Madde 19.02.3)
+knockout:
+  away_goals_rule: false       # Madde 20.03: toplam golde esitlik -> Madde 21
+  extra_time_minutes: 30       # 2 x 15 (Madde 21.01)
+  penalties_home_win_prob: 0.5
+  final_neutral: true

@@ -22,3 +22,16 @@ collector:
   backfill_competitions: [203] # guncel sezonun tum fiksturu (ucretsiz planda kimlik taramasi)
 
 probability_tiers: {high: 0.75, balanced: 0.55}
+
+simulation:
+  n_match: 50000
+  n_season: 10000
+  seed: 20261211
+  slices: 18                 # 5 dakikalik dilim
+  first_half_share: 0.45     # gol yogunlugu: ikinci yari biraz daha yuksek (dakika egrisi veriden kalibre edilecek)
+  trailing_boost: 0.12       # geride olan takimin hucum artisi (baslangic degeri; backtest ile ayarlanacak)
+  leading_drop: 0.08         # onde olan takimin geri cekilmesi
+  red_card_per_match: 0.10   # takim basina mac basi kirmizi kart olasiligi
+  red_card_own: 0.70         # kirmizi kart goren takimin lambda carpani
+  red_card_opp: 1.20         # rakibin lambda carpani
+  lambda_sd: {A: 0.06, B: 0.08, C: 0.12, M: 0.18}   # lambda belirsizligi (log-normal, kademe basina)

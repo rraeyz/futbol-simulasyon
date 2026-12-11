@@ -1,0 +1,17 @@
+# Trendyol Super Lig 2026-27 kurallari. Kaynaklar arastirildi (2026-12-11):
+# - Turkiye Gazetesi 24.02.2025: puan esitliginde once kendi aralarindaki maclarin puani ve gol averaji,
+#   bunlar da esitse genel averaj. https://www.turkiyegazetesi.com.tr/haberler/super-ligde-ikili-averaj-var-mi-super-lig-ikili-averaj-kurali-2025-1096944
+# - Sporx 06.08.2026: once ikili rekabet hukumleri, sonra diger averaj kriterleri.
+# Son kriter (genel atilan gol) TFF talimatinin tam metninden DOGRULANMADI.
+competition: 203
+season: 2026
+tiebreakers: [h2h_points, h2h_goal_difference, goal_difference, goals_for]
+tiebreakers_verified: [h2h_points, h2h_goal_difference, goal_difference]
+places:
+  champion: [1]
+  top2: [1, 2]
+  europe: [1, 2, 3, 4]
+  relegation: [16, 17, 18]
+point_deductions: {}   # takim_api_id: puan (orn. 611: 3)
+postponed: []          # api mac kimlikleri
+forfeits: {}           # api mac kimligi: [ev_gol, dep_gol]

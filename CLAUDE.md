@@ -383,7 +383,7 @@ Her faz sonunda kullanıcıya kapı ölçümünü raporla ve onay bekle.
 ### Faz 4 — Dinamik simülasyon ve ŞL/AL turnuvası (Hafta 8–9)
 
 - [ ] Dakika bazlı Monte Carlo (skor durumu, kırmızı kart, değişiklik, λ belirsizliği).
-- [ ] Eleme kuralları (uzatma, penaltı, çift maç, tarafsız saha).
+- [x] Eleme kuralları (uzatma, penaltı, çift maç, tarafsız saha).
 - [ ] ŞL/AL lig aşaması + eleme ağacı + kura simülasyonu.
 - [ ] Bağlam faktörleri ablasyonla.
 - [ ] Piyasa kıyası (Shin + power). Model en az piyasa kadar kalibre çıkarsa kullanıcı onayıyla "değerli seçenek" işareti açılır.
