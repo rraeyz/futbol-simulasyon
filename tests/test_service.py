@@ -177,3 +177,22 @@ def test_season_outlook_pinned_changes_odds(conn, monkeypatch):
     pins = {(t[3], o): (5, 0) for o in t[:3]} | {(o, t[3]): (0, 5) for o in t[:3] if o != t[2]}
     r = service.season_outlook(conn, 500, n=2000, pinned=pins)
     assert r["pinned"] == len(pins) and {x["team"]: x["champion"] for x in r["table"]}["t3"] > base["t3"]
+
+
+def test_scenario_shifts_probabilities():
+    from matchsim.model.lambdas import Prediction
+
+    p = Prediction(1.5, 1.1, -0.05, "t", {"home": ("C", ""), "away": ("C", "")})
+    base = {
+        "lambda_home": 1.5,
+        "lambda_away": 1.1,
+        "rho": -0.05,
+        "method": "t",
+        "tiers": p.tiers,
+        "match_type": "league",
+    } | service.analyse(p, "league")
+    same = service.scenario(base, 0, 0, 0, 0)
+    assert abs(same["markets"]["1x2"]["1"] - base["markets"]["1x2"]["1"]) < 1e-12
+    weaker = service.scenario(base, -0.3, 0, 0, 0)  # ev sahibinin golcusu yok
+    assert weaker["markets"]["1x2"]["1"] < base["markets"]["1x2"]["1"] and weaker["scenario"]
+    assert abs(weaker["lambda_home"] - 1.05) < 1e-12

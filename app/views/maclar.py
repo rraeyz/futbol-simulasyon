@@ -441,6 +441,33 @@ def coupon_box(res: dict):
                 st.rerun()
 
 
+def scenario_box(res: dict) -> dict:
+    """Senaryo kaydiricilari: analitik sonuc aninda yeniden hesaplanir, once/sonra gosterilir."""
+    with st.expander("🎚️ Senaryo: takım gücünü değiştir (eksik oyuncu, yorgunluk, motivasyon…)"):
+        c1, c2 = st.columns(2)
+        vals = {}
+        for col, side in ((c1, "home"), (c2, "away")):
+            col.markdown(f"**{html.escape(res[side]['name'])}**")
+            vals[f"att_{side}"] = col.slider(
+                "Hücum", -30, 30, 0, 5, format="%d%%", key=f"att_{side}_{res['id']}"
+            )
+            vals[f"def_{side}"] = col.slider(
+                "Savunma", -30, 30, 0, 5, format="%d%%", key=f"def_{side}_{res['id']}"
+            )
+        if not any(vals.values()):
+            st.caption("Kaydırıcılar sıfırdayken modelin kendi tahmini gösterilir.")
+            return res
+    new = service.scenario(res, *(vals[k] / 100 for k in ("att_home", "def_home", "att_away", "def_away")))
+    b, n = res["markets"]["1x2"], new["markets"]["1x2"]
+    st.warning(
+        "**Senaryo** (modelin tahmini değil): "
+        + " · ".join(
+            f"{lab} {ui.pct(b[k])} → **{ui.pct(n[k])}**" for k, lab in (("1", "1"), ("X", "X"), ("2", "2"))
+        )
+    )
+    return new
+
+
 def match_screen(sim_id: int):
     res = service.load(conn, sim_id)
     if res is None:
@@ -468,6 +495,7 @@ def match_screen(sim_id: int):
     if res["notes"]:
         st.warning("**Eksik veri:** " + " ".join(res["notes"]), icon="ℹ️")
     lineups(res)
+    res = scenario_box(res)
     tabs = st.tabs(["Özet", "Derin analiz", "Model şeffaflığı", "Dinamik simülasyon"])
     with tabs[0]:
         summary_tab(res)

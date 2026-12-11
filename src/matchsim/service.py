@@ -53,6 +53,17 @@ def analyse(p: Prediction, match_type: str) -> dict:
     return out
 
 
+def scenario(res: dict, att_h: float, def_h: float, att_a: float, def_a: float) -> dict:
+    """Kullanici senaryosu: hucum/savunma gucu yuzde degisimi (orn. eksik golcu, yorgunluk). Kaydedilmez.
+
+    Ev hucumu +%10 -> ev lambdasi x1,10; ev savunmasi +%10 -> deplasman lambdasi /1,10.
+    """
+    lh = res["lambda_home"] * (1 + att_h) / (1 + def_a)
+    la = res["lambda_away"] * (1 + att_a) / (1 + def_h)
+    p = Prediction(lh, la, res["rho"], res["method"], res["tiers"])
+    return res | analyse(p, res["match_type"]) | {"lambda_home": lh, "lambda_away": la, "scenario": True}
+
+
 def run(
     conn: sqlite3.Connection,
     home_id: int,

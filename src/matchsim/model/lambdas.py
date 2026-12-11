@@ -199,10 +199,12 @@ def predict(
         if countries[0] != countries[1]:
             diff += offsets.get(countries[0], 0.0) - offsets.get(countries[1], 0.0)
             src += " + lig gücü farkı"
-        notes.append(
-            "ClubElo puanı yok (bu bilgisayardan erişilemedi veya takım listede değil); "
-            f"Elo farkı kendi hesabımızdan ({counts.get(home_id, 0)} / {counts.get(away_id, 0)} maç)."
-        )
+        few = [names[t] for t in (home_id, away_id) if counts.get(t, 0) < 30]
+        if few:  # az macli takimin Elo'su henuz oturmamistir
+            notes.append(
+                f"{', '.join(few)}: veritabanında 30'dan az maç var; güç tahmini belirsiz "
+                f"({counts.get(home_id, 0)} / {counts.get(away_id, 0)} maç)."
+            )
     sup = elo.to_goal_supremacy(diff, per_100)
 
     if model and all(model.n_matches.get(t, 0) >= MIN_TEAM_MATCHES for t in (home_id, away_id)):
