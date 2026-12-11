@@ -100,3 +100,12 @@ def test_dixon_coles_gradient_matches_numeric():
     p = np.concatenate([rng.normal(0, 0.2, 2 * n), [0.3, 0.25, -0.1]])
     num = approx_fprime(p, lambda q: f(q)[0], 1e-6)
     assert np.allclose(f(p)[1], num, rtol=1e-4, atol=1e-3)
+
+
+def test_targets_blend_xg_then_shots_then_goals():
+    hg, ag = dixon_coles.targets(
+        [2, 1, 0], [0, 1, 3], [1.0, None, None], [0.5, None, None], [4, 3, None], [2, 5, None], goal_w=0.5
+    )
+    # ev: gol/sut orani (2+1)/(4+3); 1. mac xG, 2. mac sut*oran, 3. mac yalniz gol
+    assert np.allclose(hg, [1.5, 0.5 * 1 + 0.5 * 3 * 3 / 7, 0.0])
+    assert np.allclose(ag, [0.25, 0.5 * 1 + 0.5 * 5 * 1 / 7, 3.0])

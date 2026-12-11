@@ -14,6 +14,7 @@ from scipy.special import gammaln
 XI = 0.003  # gunluk zaman sonumu (~230 gun yari omur)
 L2 = 5.0  # ridge cezasi; az maci olan takimi ortalamaya ceker
 W_DC = 0.8  # lig icinde gol farkinin DC payi; kalani Elo (karma model)
+GOAL_W = 1.0  # (dogrulama bekleniyor) egitim hedefi: GOAL_W * gol + (1 - GOAL_W) * xG (yoksa isabetli suttan sozde-xG)
 
 
 def tau(x, y, lh, la, rho):
@@ -103,6 +104,24 @@ def fit(home, away, hg, ag, days_ago, neutral=None, xi: float = XI, l2: float = 
     return DixonColes(
         teams, p[:n], p[n : 2 * n], float(p[2 * n]), float(p[2 * n + 1]), float(p[2 * n + 2]), counts
     )
+
+
+def targets(hg, ag, hxg, axg, hsot, asot, goal_w: float = GOAL_W):
+    """Gol + (xG ya da isabetli sut x lig gol/sut orani) harmani; ikisi de yoksa gol.
+
+    Gol tek basina gurultulu; sut ve xG takimin gercek gucunu daha erken gosterir. Oran yalniz egitim
+    satirlarindan hesaplanir (sizinti yok). Dizilerde eksik deger None.
+    """
+    hg, ag = np.asarray(hg, float), np.asarray(ag, float)
+    out = []
+    for g, xg, sot in ((hg, hxg, hsot), (ag, axg, asot)):
+        xg = np.array([np.nan if v is None else v for v in xg], float)
+        sot = np.array([np.nan if v is None else v for v in sot], float)
+        has = ~np.isnan(sot)
+        rate = g[has].sum() / max(sot[has].sum(), 1.0)
+        proxy = np.where(np.isnan(xg), sot * rate, xg)
+        out.append(np.where(np.isnan(proxy), g, goal_w * g + (1 - goal_w) * proxy))
+    return out[0], out[1]
 
 
 def blend_with_elo(lh: float, la: float, elo_supremacy: float, w_dc: float = W_DC) -> tuple[float, float]:
