@@ -44,6 +44,8 @@ tarayıcıda açılır. Kaldırmak için: `sh install.sh --uninstall`.
   sıra dağılımı. İstediğin maçın sonucunu sabitleyip "ya şöyle biterse" denemesi yapabilirsin.
 - **Avrupa kupaları:** Şampiyonlar Ligi, Avrupa Ligi ve Konferans Ligi için 36 takımlı lig aşaması,
   play-off ve eleme ağacı (kura dahil); ilk 8, ilk 24, her turu geçme ve kupayı kazanma olasılığı.
+  Otomatik verisi olmayan turnuvada puan tablosunu bir siteden kopyalayıp *Puan durumunu yapıştır*
+  kutusuna yapıştırman yeterli; program satırları kontrol eder ve kalan maçları simüle eder.
 - **Performans:** program yaklaşan maçların tahminini kendiliğinden kaydeder, maç başlayınca dondurur
   ve sonuç gelince isabetini ölçer. Geçmiş sezon testi ve kalibrasyon grafiği de buradadır.
 - **Son simülasyonlar** sen silene kadar saklanır.
@@ -56,7 +58,9 @@ Varsayılan olarak her şey **ücretsiz ve anahtarsız** çalışır:
 | --- | --- |
 | [football-data.co.uk](https://www.football-data.co.uk) | 33 lig (Süper Lig, Premier League, La Liga, Serie A, Bundesliga, Ligue 1 ve diğerleri): güncel sezon dahil sonuçlar, haftalık fikstür, kapanış oranları |
 | [Milli maç arşivi](https://github.com/martj42/international_results) (CC0) | 1872'den bu yana bütün milli maçlar |
-| [API-Football](https://www.api-football.com) (isteğe bağlı, ücretsiz plan 100 istek/gün) | Resmi 11, oyuncu istatistiği, Şampiyonlar Ligi / Avrupa Ligi fikstürü, maç öncesi oranlar, logolar |
+| [football-data.org](https://www.football-data.org/client/register) (isteğe bağlı, ücretsiz anahtar) | Şampiyonlar Ligi'nin güncel sonuçları ve kalan fikstürü |
+| [The Odds API](https://the-odds-api.com) (isteğe bağlı, ücretsiz anahtar, aylık 500 kredi) | Süper Lig ve Avrupa kupalarının maç öncesi oranları, Avrupa Ligi / Konferans Ligi fikstürü |
+| [API-Football](https://www.api-football.com) (isteğe bağlı, ücretsiz plan 100 istek/gün) | Resmi 11, oyuncu istatistiği, maç öncesi oranlar, logolar |
 
 - Program açıkken veriler günde bir kez **kendiliğinden** güncellenir. Simülasyon yerel veriyle anında yapılır.
 - Bütün veri birkaç on MB yer kaplar: Windows'ta `%LOCALAPPDATA%\FutbolSim`, Linux'ta `~/.local/share/futbolsim`.
