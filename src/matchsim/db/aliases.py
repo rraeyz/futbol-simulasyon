@@ -44,15 +44,104 @@ def lookup(conn: sqlite3.Connection, source: str, key: str) -> int | None:
     return row["team_id"] if row else None
 
 
-def ensure_api_football_team(conn: sqlite3.Connection, api_id: int, name: str, country: str | None) -> int:
-    """API-Football kimlikleri ana kimlik uzayidir: bilinmeyen takim burada olusturulur."""
-    team_id = lookup(conn, "api_football", api_id)
-    if team_id is not None and country:  # Avrupa macindan ulkesiz gelen takim yerel ligle tamamlanir
+# Kaynaklar arasi bilinen yazim farklari (normalize edilmis ad -> normalize edilmis ad).
+EQUIV = {
+    "turkiye": "turkey",
+    "usa": "united states",
+    "korea republic": "south korea",
+    "ir iran": "iran",
+    "czechia": "czech republic",
+    "cote d ivoire": "ivory coast",
+    "bosnia herzegovina": "bosnia and herzegovina",
+    "china pr": "china",
+    "cape verde islands": "cape verde",
+    "republic of ireland": "ireland",
+    "chinese taipei": "taiwan",
+}
+MANUAL_NAMES = Path(__file__).resolve().parents[3] / "config" / "team_aliases.yaml"
+
+
+def _key(name: str) -> str:
+    n = normalize(name)
+    n = EQUIV.get(n, n)
+    return " ".join(w[:-4] if w.endswith("spor") and len(w) > 6 else w for w in n.split())
+
+
+def _contains(a: str, b: str) -> bool:
+    """Kisa adin tum kelimeleri uzun adda var mi ('karagumruk' ~ 'fatih karagumruk')."""
+    sa, sb = set(a.split()), set(b.split())
+    short = sa if len(sa) <= len(sb) else sb
+    return len(min(a, b, key=len)) >= 5 and short <= (sa | sb) and (sa <= sb or sb <= sa)
+
+
+def _manual_name(source: str, key: str) -> str | None:
+    """config/team_aliases.yaml icindeki {kaynak: {ad: kanonik ad}} eslemesi."""
+    if not MANUAL_NAMES.exists():
+        return None
+    data = yaml.safe_load(MANUAL_NAMES.read_text(encoding="utf-8")) or {}
+    value = (data.get(source) or {}).get(key)
+    return value if isinstance(value, str) else None
+
+
+def find_or_create(
+    conn: sqlite3.Connection,
+    source: str,
+    key: str,
+    name: str,
+    country: str | None,
+    national: bool = False,
+) -> int:
+    """Kaynak anahtarini ic team_id'ye baglar; yoksa ayni ulkedeki ayni adli takima, o da yoksa yeni takima.
+
+    Ayni kaynaktan zaten bir adi olan takima ikinci bir ad baglanmaz (iki farkli takim birlesmesin).
+    Ad eslemesi: normalize edilmis tam esitlik ya da tek ve cok yakin (>= 0.88) aday.
+    """
+    team_id = lookup(conn, source, key)
+    if team_id is not None:
+        if country and not national:  # Avrupa macindan ulkesiz gelen takim yerel ligle tamamlanir
+            conn.execute("UPDATE teams SET country = coalesce(country, ?) WHERE id = ?", (country, team_id))
+        return team_id
+    name = _manual_name(source, str(key)) or name
+    where, args = "t.national = ?", [int(national)]
+    if country and not national:  # UEFA macindan ulkesiz gelmis takimlar da aday
+        where += " AND (t.country = ? OR t.country IS NULL)"
+        args.append(country)
+    rows = conn.execute(
+        f"SELECT t.id, t.name FROM teams t WHERE {where} AND NOT EXISTS (SELECT 1 FROM team_aliases a"
+        " WHERE a.team_id = t.id AND a.source = ?)",
+        (*args, source),
+    ).fetchall()
+    if not country and not national:  # ulkesiz (UEFA) takim: yalnizca tek ve tam ad eslesmesi
+        target = _key(name)
+        exact = [r["id"] for r in rows if _key(r["name"]) == target]
+        team_id = exact[0] if len(exact) == 1 else None
+    if country or national:
+        target = _key(name)
+        exact = [r["id"] for r in rows if _key(r["name"]) == target]
+        if len(exact) == 1:
+            team_id = exact[0]
+        elif not exact:
+            keys = {_key(r["name"]): r["id"] for r in rows}
+            close = difflib.get_close_matches(target, list(keys), n=2, cutoff=0.88)
+            if len(close) != 1:
+                close = [k for k in keys if _contains(target, k)]
+            if len(close) == 1:
+                team_id = keys[close[0]]
+    if team_id is not None and country and not national:
         conn.execute("UPDATE teams SET country = coalesce(country, ?) WHERE id = ?", (country, team_id))
     if team_id is None:
-        team_id = conn.execute("INSERT INTO teams (name, country) VALUES (?, ?)", (name, country)).lastrowid
-        add(conn, team_id, "api_football", api_id)
+        team_id = conn.execute(
+            "INSERT INTO teams (name, country, national) VALUES (?, ?, ?)",
+            (name, name if national else country, int(national)),
+        ).lastrowid
+    add(conn, team_id, source, key)
     return team_id
+
+
+def ensure_api_football_team(
+    conn: sqlite3.Connection, api_id: int, name: str, country: str | None, national: bool = False
+) -> int:
+    return find_or_create(conn, "api_football", api_id, name, country, national)
 
 
 def load_manual(conn: sqlite3.Connection, path: Path) -> None:
@@ -61,6 +150,8 @@ def load_manual(conn: sqlite3.Connection, path: Path) -> None:
         return
     for source, mapping in (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).items():
         for key, api_id in (mapping or {}).items():
+            if not isinstance(api_id, int):  # metin deger: kanonik ad (find_or_create kullanir)
+                continue
             team_id = lookup(conn, "api_football", api_id)
             if team_id is None:
                 raise LookupError(f"team_aliases.yaml: api_football takim {api_id} veritabaninda yok")
@@ -95,3 +186,26 @@ def resolve(conn: sqlite3.Connection, source: str, names: list[str], country: st
         raise UnmatchedTeamsError(source, unmatched)
     conn.commit()
     return out
+
+
+def merge(conn: sqlite3.Connection, keep: int, drop: int) -> None:
+    """Yanlislikla iki kez olusmus takimi birlestirir (tum baglantilar keep'e tasinir)."""
+    if keep == drop:
+        raise ValueError("ayni takim")
+    for table, cols in {
+        "matches": ("home_team_id", "away_team_id"),
+        "team_aliases": ("team_id",),
+        "players": ("team_id",),
+        "lineups": ("team_id",),
+        "elo": ("team_id",),
+        "simulations": ("home_team_id", "away_team_id"),
+    }.items():
+        for col in cols:
+            conn.execute(f"UPDATE OR IGNORE {table} SET {col} = ? WHERE {col} = ?", (keep, drop))
+    conn.execute(
+        "UPDATE teams SET country = coalesce(country, (SELECT country FROM teams WHERE id = ?)) WHERE id = ?",
+        (drop, keep),
+    )
+    conn.execute("DELETE FROM team_aliases WHERE team_id = ?", (drop,))
+    conn.execute("DELETE FROM teams WHERE id = ?", (drop,))
+    conn.commit()

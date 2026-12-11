@@ -14,7 +14,7 @@ from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
 
 from matchsim import config
-from matchsim.ingest import backfill
+from matchsim.ingest import backfill, free_sources, router
 from matchsim.ingest import fixtures as store
 from matchsim.ingest.providers.api_football import ApiFootball
 from matchsim.ingest.providers.base import ProviderError, QuotaExceededError
@@ -41,12 +41,18 @@ def mark_missed(conn: sqlite3.Connection, match_id: int, kickoff_utc: str) -> No
 def daily_job(conn: sqlite3.Connection, api: ApiFootball, scheduler=None) -> dict:
     cfg = config.settings()["collector"]
     comps, stats_comps = set(cfg["competitions"]), set(cfg["stats_competitions"])
+    tracked = comps | set(cfg.get("fixture_competitions", []))
     lead = timedelta(minutes=cfg["minutes_before_kickoff"])
     now = datetime.now(UTC)
     report = {"matches": 0, "scheduled": 0, "stats": 0, "missed": 0}
     for day in (now.date() - timedelta(days=1), now.date()):
-        for fx in api.fixtures_on(day.isoformat()):
-            if fx["league"]["id"] not in comps:
+        try:
+            day_fixtures = api.fixtures_on(day.isoformat())
+        except (ProviderError, QuotaExceededError) as e:
+            log.warning("fikstur alinamadi (%s): %s", day, e)
+            continue
+        for fx in day_fixtures:
+            if fx["league"]["id"] not in tracked:
                 continue
             match_id = store.upsert_fixture(conn, fx)
             report["matches"] += 1
@@ -62,7 +68,7 @@ def daily_job(conn: sqlite3.Connection, api: ApiFootball, scheduler=None) -> dic
                         report["stats"] += store.store_player_stats(conn, match_id, api.player_stats(fid)) > 0
                     except QuotaExceededError as e:
                         log.warning("oyuncu istatistigi atlandi: %s", e)
-            elif status == "NS" and kickoff > now:
+            elif status == "NS" and kickoff > now and fx["league"]["id"] in comps:
                 run_at = max(kickoff - lead, now + timedelta(seconds=5))
                 if scheduler is not None:
                     scheduler.add_job(
@@ -75,7 +81,7 @@ def daily_job(conn: sqlite3.Connection, api: ApiFootball, scheduler=None) -> dic
                         misfire_grace_time=600,
                     )
                 report["scheduled"] += 1
-            elif kickoff <= now:
+            elif kickoff <= now and fx["league"]["id"] in comps:
                 mark_missed(conn, match_id, kickoff.isoformat())
                 report["missed"] += 1
     for league in cfg.get("backfill_competitions", []):  # kalan kotayla sezonu tamamla
@@ -104,11 +110,27 @@ def daily_job(conn: sqlite3.Connection, api: ApiFootball, scheduler=None) -> dic
     return report
 
 
+def free_job(conn: sqlite3.Connection) -> dict:
+    """Kotasiz kaynaklar: guncel sezon sonuclari ve milli maclar (gunde bir)."""
+    report = {}
+    for name, fn in (
+        ("kulup", free_sources.load_football_data_uk),
+        ("milli", free_sources.load_international),
+    ):
+        try:
+            report[name] = fn(conn)
+        except Exception as e:  # ag hatasi toplayiciyi durdurmasin; bir sonraki gun yeniden denenir
+            log.warning("%s sonuclari alinamadi: %s", name, e)
+    return report
+
+
 def run(conn: sqlite3.Connection) -> None:
-    api = ApiFootball(conn)
+    api = router.Routed(conn)  # kota dolarsa / hata olursa siradaki kaynak
     sched = BlockingScheduler(timezone=UTC, executors={"default": ThreadPoolExecutor(1)})
     hour = config.settings()["collector"]["daily_fixture_hour_utc"]
     sched.add_job(daily_job, "cron", hour=hour, args=[conn, api, sched], id="daily", misfire_grace_time=3600)
+    sched.add_job(free_job, "cron", hour=(hour + 1) % 24, args=[conn], id="free", misfire_grace_time=3600)
+    free_job(conn)
     daily_job(conn, api, sched)  # acilista bugunu hemen kur
     log.info("toplayici calisiyor (Ctrl+C ile durdur)")
     sched.start()

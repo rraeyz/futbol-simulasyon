@@ -10,11 +10,12 @@ CREATE TABLE IF NOT EXISTS teams (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
     country TEXT,
-    league_id INTEGER REFERENCES leagues(id)
+    league_id INTEGER REFERENCES leagues(id),
+    national INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS team_aliases (
     team_id INTEGER NOT NULL REFERENCES teams(id),
-    source TEXT NOT NULL CHECK (source IN ('clubelo', 'api_football', 'odds', 'football_data_org')),
+    source TEXT NOT NULL,  -- clubelo, api_football, odds, football_data_org, football_data_uk, intl
     source_key TEXT NOT NULL,
     UNIQUE (source, source_key)
 );
@@ -38,8 +39,13 @@ CREATE TABLE IF NOT EXISTS matches (
     neutral INTEGER NOT NULL DEFAULT 0,
     status TEXT,
     home_goals INTEGER,
-    away_goals INTEGER
+    away_goals INTEGER,
+    home_xg REAL,
+    away_xg REAL,
+    source TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_matches_pair ON matches (home_team_id, away_team_id);
+CREATE INDEX IF NOT EXISTS idx_matches_kickoff ON matches (kickoff_utc);
 CREATE TABLE IF NOT EXISTS lineups (
     match_id INTEGER NOT NULL REFERENCES matches(id),
     team_id INTEGER NOT NULL REFERENCES teams(id),
@@ -78,6 +84,7 @@ CREATE TABLE IF NOT EXISTS odds (
     source_updated_utc TEXT,
     missing INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS idx_odds_match ON odds (match_id);
 CREATE TABLE IF NOT EXISTS predictions (
     id INTEGER PRIMARY KEY,
     match_id INTEGER NOT NULL REFERENCES matches(id),

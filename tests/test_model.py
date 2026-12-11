@@ -68,3 +68,20 @@ def test_elo_updates_and_supremacy():
     r, diffs = elo.run([(1, 2, 3, 0, False), (2, 1, 1, 1, False)])
     assert r[1] > 1500 > r[2] and diffs[0] == elo.HOME_ADV
     assert elo.fit_per_100([100, -100, 200], [1, -1, 2]) == pytest.approx(1.0)
+
+
+def test_league_offsets_from_euro_cups(conn):
+    """A ulkesi takimlari Avrupa'da B'yi hep yenerse A'nin lig ofseti B'den buyuk olmali."""
+    from matchsim.model import lambdas
+
+    a = [
+        conn.execute("INSERT INTO teams (name, country) VALUES (?, 'A')", (f"a{i}",)).lastrowid
+        for i in range(6)
+    ]
+    b = [
+        conn.execute("INSERT INTO teams (name, country) VALUES (?, 'B')", (f"b{i}",)).lastrowid
+        for i in range(6)
+    ]
+    rows = [(a[i % 6], b[(i * 5) % 6], 2, 0, 0, "2024-01-01", 2) for i in range(40)]
+    off = lambdas._league_offsets(conn, rows, [0.0] * 40, 0.3)
+    assert off["A"] > 100 > -100 > off["B"]

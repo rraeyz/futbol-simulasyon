@@ -132,6 +132,8 @@ match_simulator/
 | API-Football (ücretsiz plan) | Fikstür, kadro, sakat/cezalı, oyuncu maç istatistikleri, maç öncesi oranlar | 100 istek/gün | Kadro katmanı ve oranlar; maç başına talep üzerine |
 | ClubElo (CSV API) | Avrupa kulüpleri için günlük Elo ve geçmişi, tek ölçekte | Ücretsiz; robots.txt otomatik çekmeye izin veriyor | Takım gücü başlangıcı; ŞL/AL için ligler arası köprü |
 | football-data.org (ücretsiz) | 12 büyük turnuvanın sonuç ve fikstürü | 10 istek/dakika, oyuncu istatistiği yok | Yedek sonuç verisi |
+| football-data.co.uk | 33 lig (Avrupa'nın 17 ligi + 16 ek lig), güncel sezon dahil sonuçlar; bazı liglerde xG; Pinnacle ve ortalama kapanış oranları | Ücretsiz, anahtarsız, kotasız (CSV) | Sonuç verisinin ana kaynağı; piyasa kıyası |
+| martj42/international_results (CC0) | 1872'den beri bütün milli maçlar | Ücretsiz, anahtarsız (GitHub'daki CSV) | Milli takım Elo'su |
 | Open-Meteo | Maç saati hava durumu | Ticari olmayan kullanımda ücretsiz | İklim faktörü |
 | Kullanıcı girişi | Kadro, oyuncu puanı (1–10) | — | Kademe M |
 
@@ -403,6 +405,8 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 
 ### Faz 5 — Genişleme (Hafta 10+, her kalem kullanıcı onayıyla tek tek açılır)
 
+- [x] Çok lig + milli takımlar (football-data.co.uk + milli maç arşivi, kotasız).
+- [x] Kolay kurulum: Windows `.exe`, Linux `install.sh`, GitHub Release iş akışı.
 - [ ] Talep üzerine global veri yükleme (`backfill.py`).
 - [ ] RAPM oyuncu değeri.
 - [ ] İsteğe bağlı web sürümü (sadece olasılıklar, ham veri yok).
@@ -457,6 +461,9 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 | 2026-12-11 | Kullanıcı gerekirse aylık en fazla 20 $'lık bir veri planı alabilir; satın alma kararı her zaman kullanıcınındır | Kullanıcı kararı |
 | 2026-12-11 | Kullanıcı tam yetki verdi: program tek bir veri sağlayıcısına bağlı kalmadan bitirilecek; fazlar onay beklemeden sırayla ilerler, her fazın kapı ölçümü yine yapılıp raporlanır | Kullanıcı kararı |
 | 2026-12-11 | `penaltyblog` yerine Dixon-Coles, Shin ve power yöntemleri NumPy/SciPy ile projede yazıldı (testli) | penaltyblog 1.13 yirmiden fazla ağır paket getiriyor (kazıma kütüphaneleri, Jupyter bileşenleri, kaleido); Bölüm 0.3 ağır bağımlılığı yasaklıyor |
+| 2026-12-11 | Sonuçların ana kaynağı football-data.co.uk (33 lig, güncel sezon, kapanış oranları) ve milli maç arşivi (martj42, CC0); API-Football kadro/oran/fikstür için | Kullanıcı isteği: çok lig + milli takımlar; kotasız ve güncel; API bağımlılığı azalır |
+| 2026-12-11 | Ligler arası güç farkı: Avrupa kupası maçlarından ülke ofseti (ridge); ölçülen değerler `config/league_offsets.yaml` ile programla gelir | ClubElo buluttan erişilemiyor; 2024/25 ŞL/AL'de RPS 0,2199 → 0,2137 |
+| 2026-12-11 | Kurulum: Windows'ta Inno Setup `.exe` (yönetici izni yok), Linux'ta `curl … install.sh \| sh`; başlat menüsü/masaüstü kısayolu, tarayıcı kendiliğinden açılır; GitHub Release ile dağıtılır | Kullanıcı isteği |
 | 2026-12-11 | Ücretsiz planda güncel sezon, maç kimliği taramasıyla doldurulur (`ingest/backfill.py`); ücretli planda tek istek | Faz 0 ölçümü: kimlikler lig-sezon başına ardışık blokta; ücretsiz plan dakikada 10 istek |
 
 ---

@@ -3,6 +3,7 @@
 import sqlite3
 from datetime import UTC, datetime
 
+from matchsim import config
 from matchsim.db import aliases
 
 POS = {"G": "GK", "D": "DF", "M": "MF", "F": "FW"}
@@ -16,6 +17,17 @@ def to_utc(iso: str) -> str:
     return datetime.fromisoformat(iso).astimezone(UTC).isoformat(timespec="seconds")
 
 
+def find_duplicate(conn: sqlite3.Connection, home: int, away: int, kickoff_utc: str) -> int | None:
+    """Ayni eslesmenin +-1 gun icindeki kaydi (kaynaklar arasi tekrar onlenir)."""
+    row = conn.execute(
+        "SELECT id FROM matches WHERE home_team_id = ? AND away_team_id = ?"
+        " AND abs(julianday(kickoff_utc) - julianday(?)) <= 1.1"
+        " ORDER BY abs(julianday(kickoff_utc) - julianday(?)) LIMIT 1",
+        (home, away, kickoff_utc, kickoff_utc),
+    ).fetchone()
+    return row[0] if row else None
+
+
 def upsert_fixture(conn: sqlite3.Connection, fx: dict) -> int:
     lg, f, t, g = fx["league"], fx["fixture"], fx["teams"], fx["goals"]
     conn.execute(
@@ -24,8 +36,9 @@ def upsert_fixture(conn: sqlite3.Connection, fx: dict) -> int:
         (lg["id"], lg["name"], lg.get("country"), lg["season"]),
     )
     country = lg.get("country") if lg.get("country") != "World" else None
-    home = aliases.ensure_api_football_team(conn, t["home"]["id"], t["home"]["name"], country)
-    away = aliases.ensure_api_football_team(conn, t["away"]["id"], t["away"]["name"], country)
+    national = lg["id"] in config.settings()["national_competitions"]
+    home = aliases.ensure_api_football_team(conn, t["home"]["id"], t["home"]["name"], country, national)
+    away = aliases.ensure_api_football_team(conn, t["away"]["id"], t["away"]["name"], country, national)
     row = (
         lg["id"],
         lg["season"],
@@ -37,9 +50,12 @@ def upsert_fixture(conn: sqlite3.Connection, fx: dict) -> int:
         g["home"],
         g["away"],
     )
+    dup = find_duplicate(conn, home, away, row[3])
+    if dup is not None:  # ayni mac baska kaynaktan (football-data.co.uk / milli mac arsivi) zaten var
+        conn.execute("UPDATE matches SET api_id = ? WHERE id = ? AND api_id IS NULL", (f["id"], dup))
     conn.execute(
         "INSERT INTO matches (api_id, competition, season, round, kickoff_utc, home_team_id, away_team_id,"
-        " status, home_goals, away_goals) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        " status, home_goals, away_goals, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'api_football') "
         "ON CONFLICT (api_id) DO UPDATE SET kickoff_utc = excluded.kickoff_utc, status = excluded.status,"
         " home_goals = excluded.home_goals, away_goals = excluded.away_goals, round = excluded.round",
         (f["id"], *row),

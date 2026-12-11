@@ -109,6 +109,29 @@ def cmd_backtest(conn, a):
         )
 
 
+def cmd_offsets(conn, a):
+    """Avrupa kupasi maclarindan olculen lig gucu farklarini config/league_offsets.yaml'a yazar."""
+    import yaml
+
+    from matchsim.model import lambdas
+
+    day = date.today().isoformat()
+    offsets = lambdas._elo_state(conn, day)[4]
+    n = conn.execute("SELECT count(*) FROM matches WHERE competition IN (2, 3, 848)").fetchone()[0]
+    path = config.ROOT / "config" / "league_offsets.yaml"
+    header = f"# {day}: {n} Avrupa kupasi macindan olculdu (matchsim offsets). Elo puani cinsinden.\n"
+    body = yaml.safe_dump(
+        {"offsets": {k: round(v, 1) for k, v in sorted(offsets.items())}}, allow_unicode=True
+    )
+    path.write_text(header + body, encoding="utf-8")
+    print(body)
+
+
+def cmd_load_free(conn, a):
+    """Kotasiz kaynaklar: Avrupa + ek ligler (football-data.co.uk) ve milli maclar."""
+    print(scheduler.free_job(conn))
+
+
 def cmd_collect(conn, a):
     if a.once:
         scheduler.daily_job(conn, ApiFootball(conn))
@@ -136,6 +159,8 @@ def main(argv=None):
     s.add_argument("--league", type=int, default=203)
     s.add_argument("--start", default="2024-08-01")
     s.add_argument("--end", default="2025-07-01")
+    sub.add_parser("offsets", help="lig gucu farklarini olc ve config'e yaz")
+    sub.add_parser("load-free", help="ucretsiz kaynaklardan tum lig ve milli mac sonuclari (kota yok)")
     s = sub.add_parser("collect", help="oran + kadro toplayici")
     s.add_argument("--once", action="store_true", help="gunluk isi bir kez calistir")
     a = p.parse_args(argv)
@@ -147,6 +172,8 @@ def main(argv=None):
         "elo": cmd_elo,
         "tier": cmd_tier,
         "collect": cmd_collect,
+        "load-free": cmd_load_free,
+        "offsets": cmd_offsets,
         "predict": cmd_predict,
         "backtest": cmd_backtest,
     }[a.cmd](conn, a)

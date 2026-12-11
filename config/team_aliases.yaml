@@ -1,4 +1,20 @@
 # Otomatik eslesmeyen takim adlari burada elle eslenir.
-# Bicim: kaynak -> {kaynaktaki ad: API-Football takim kimligi}
+# Bicim: kaynak -> {kaynaktaki ad: API-Football takim kimligi (sayi) ya da kanonik takim adi (metin)}
 clubelo: {}
 odds: {}
+football_data_uk:          # kisaltilmis adlar -> API-Football'daki ad (2026-12-11 veritabanindan kontrol edildi)
+  Buyuksehyr: Başakşehir
+  Ad. Demirspor: Adana Demirspor
+  Man City: Manchester City
+  Man United: Manchester United
+  Ein Frankfurt: Eintracht Frankfurt
+  Ath Madrid: Atletico Madrid
+  Ath Bilbao: Athletic Club
+  Paris SG: Paris Saint Germain
+  Brest: Stade Brestois 29
+  Sp Lisbon: Sporting CP
+  Sp Braga: SC Braga
+  LASK: Lask Linz
+  Hearts: Heart Of Midlothian
+  AEK: AEK Athens FC
+  Athletico-PR: Atletico Paranaense

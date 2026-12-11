@@ -1,0 +1,258 @@
+"""Kotasiz, anahtarsiz sonuc kaynaklari.
+
+- football-data.co.uk: Avrupa'nin 17 ligi + 16 ek lig; sonuc, bazi liglerde xG, kapanis oranlari.
+- martj42/international_results (CC0): milli maclar.
+
+Ham dosyalar data/raw/ altinda onbellege alinir; gecmis sezonlar bir kez, guncel sezon gunde iki kez
+indirilir.
+Ayni mac API-Football'dan da geldiyse tekrar yazilmaz (takim + tarih eslemesi).
+"""
+
+import csv
+import io
+import logging
+import sqlite3
+import time
+from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
+
+import requests
+
+from matchsim import config
+from matchsim.db import aliases, repo
+from matchsim.ingest.fixtures import find_duplicate
+
+log = logging.getLogger("matchsim.free")
+FD_BASE = "https://www.football-data.co.uk"
+INTL_URL = "https://raw.githubusercontent.com/martj42/international_results/master/results.csv"
+LONDON = ZoneInfo("Europe/London")
+
+# Milli mac arsivindeki turnuva adi -> API-Football kimligi (9000/9001 bizim kodumuz).
+TOURNAMENTS = {
+    "FIFA World Cup": 1,
+    "UEFA Euro": 4,
+    "UEFA Nations League": 5,
+    "African Cup of Nations": 6,
+    "AFC Asian Cup": 7,
+    "Copa América": 9,
+    "Friendly": 10,
+    "Gold Cup": 22,
+    "AFC Asian Cup qualification": 35,
+    "African Cup of Nations qualification": 36,
+    "CONCACAF Nations League": 536,
+    "UEFA Euro qualification": 960,
+    "FIFA World Cup qualification": 9001,
+}
+OWN_LEAGUES = {9000: "Diğer milli turnuvalar", 9001: "Dünya Kupası elemeleri"}
+
+
+def season_start(today: date | None = None) -> int:
+    today = today or datetime.now(UTC).date()
+    return today.year if today.month >= 7 else today.year - 1
+
+
+def _download(url: str, name: str, max_age_h: float | None, conn: sqlite3.Connection, source: str) -> str:
+    """max_age_h=None: bir kez indir, hep onbellekten oku."""
+    path = config.RAW_DIR / source / name
+    if path.exists() and (max_age_h is None or time.time() - path.stat().st_mtime < max_age_h * 3600):
+        return path.read_bytes().decode("utf-8-sig", errors="replace")
+    resp = requests.get(url, timeout=60)
+    repo.add_usage(conn, source)
+    if resp.status_code == 404:
+        return ""
+    resp.raise_for_status()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(resp.content)
+    return resp.content.decode("utf-8-sig", errors="replace")
+
+
+def _float(v: str | None) -> float | None:
+    try:
+        return float(v) if v not in (None, "") else None
+    except ValueError:
+        return None
+
+
+def _kickoff(d: str, t: str | None) -> str:
+    day = datetime.strptime(d, "%d/%m/%Y" if len(d.split("/")[-1]) == 4 else "%d/%m/%y")
+    if t:
+        hh, mm = t.split(":")[:2]
+        local = day.replace(hour=int(hh), minute=int(mm), tzinfo=LONDON)  # sitenin saatleri Ingiltere saati
+        return local.astimezone(UTC).isoformat(timespec="seconds")
+    return day.replace(hour=12, tzinfo=UTC).isoformat(timespec="seconds")
+
+
+def _ensure_league(conn, league_id: int, name: str, country: str, season: int) -> None:
+    conn.execute(
+        "INSERT INTO leagues (id, name, country, season) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT (id) DO UPDATE SET season = max(coalesce(season, 0), excluded.season)",
+        (league_id, name, country, season),
+    )
+
+
+def store_match(
+    conn: sqlite3.Connection,
+    competition: int,
+    season: int,
+    kickoff: str,
+    home: int,
+    away: int,
+    hg: int,
+    ag: int,
+    source: str,
+    neutral: bool = False,
+    xg: tuple[float | None, float | None] = (None, None),
+    round_: str | None = None,
+) -> tuple[int, bool]:
+    """(match_id, yeni_mi). Var olan kayitta yalniz eksik skor/xG tamamlanir."""
+    dup = find_duplicate(conn, home, away, kickoff)
+    if dup is not None:
+        conn.execute(
+            "UPDATE matches SET home_goals = coalesce(home_goals, ?), away_goals = coalesce(away_goals, ?),"
+            " home_xg = coalesce(home_xg, ?), away_xg = coalesce(away_xg, ?),"
+            " status = CASE WHEN home_goals IS NULL THEN 'FT' ELSE status END WHERE id = ?",
+            (hg, ag, xg[0], xg[1], dup),
+        )
+        return dup, False
+    cur = conn.execute(
+        "INSERT INTO matches (competition, season, round, kickoff_utc, home_team_id, away_team_id, neutral,"
+        " status, home_goals, away_goals, home_xg, away_xg, source)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, 'FT', ?, ?, ?, ?, ?)",
+        (competition, season, round_, kickoff, home, away, int(neutral), hg, ag, *xg, source),
+    )
+    return cur.lastrowid, True
+
+
+CLOSING = {  # (bahisci, pazar, sonuc) -> sutun
+    ("Pinnacle", "1x2"): ("PSCH", "PSCD", "PSCA"),
+    ("Ortalama", "1x2"): ("AvgCH", "AvgCD", "AvgCA"),
+    ("Pinnacle", "ou"): ("PC>2.5", "PC<2.5"),
+    ("Ortalama", "ou"): ("AvgC>2.5", "AvgC<2.5"),
+}
+OUTCOMES = {"1x2": ("Home", "Draw", "Away"), "ou": ("Over 2.5", "Under 2.5")}
+
+
+def _store_closing(conn, match_id: int, kickoff: str, row: dict) -> None:
+    if conn.execute(
+        "SELECT 1 FROM odds WHERE match_id = ? AND minutes_before_kickoff = 0 AND missing = 0", (match_id,)
+    ).fetchone():
+        return
+    rows = []
+    for (bm, market), cols in CLOSING.items():
+        prices = [_float(row.get(c)) for c in cols]
+        if all(p and p > 1 for p in prices):
+            rows += [
+                (match_id, bm, market, o, p, kickoff) for o, p in zip(OUTCOMES[market], prices, strict=True)
+            ]
+    conn.executemany(
+        "INSERT INTO odds (match_id, bookmaker, market, outcome, price, captured_at_utc,"
+        " minutes_before_kickoff, source_updated_utc, missing) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, 0)",
+        rows,
+    )
+
+
+def _load_rows(conn, rows: list[dict], league: int, country: str, season_of, src_name: str) -> dict:
+    source = "football_data_uk"
+    out = {"new": 0, "known": 0}
+    for r in rows:
+        home_name, away_name = r.get("HomeTeam") or r.get("Home"), r.get("AwayTeam") or r.get("Away")
+        hg, ag = r.get("FTHG", r.get("HG")), r.get("FTAG", r.get("AG"))
+        if not home_name or not away_name or hg in (None, "") or ag in (None, ""):
+            continue
+        season = season_of(r)
+        if season is None:
+            continue
+        kickoff = _kickoff(r["Date"], r.get("Time"))
+        home = aliases.find_or_create(conn, source, home_name, home_name, country)
+        away = aliases.find_or_create(conn, source, away_name, away_name, country)
+        mid, new = store_match(
+            conn,
+            league,
+            season,
+            kickoff,
+            home,
+            away,
+            int(float(hg)),
+            int(float(ag)),
+            source,
+            xg=(_float(r.get("HxG")), _float(r.get("AxG"))),
+        )
+        _store_closing(conn, mid, kickoff, r)
+        out["new" if new else "known"] += 1
+    conn.commit()
+    return out
+
+
+def load_football_data_uk(conn: sqlite3.Connection, only: set[int] | None = None) -> dict:
+    """Ayarlardaki tum ligler; only: sadece bu API-Football lig kimlikleri."""
+    cfg = config.settings()["free_sources"]["football_data_uk"]
+    current = season_start()
+    first = current - cfg["seasons_back"]
+    report = {}
+    for code, (league, country) in cfg["divisions"].items():
+        if only and league not in only:
+            continue
+        for season in range(first, current + 1):
+            yy = f"{season % 100:02d}{(season + 1) % 100:02d}"
+            text = _download(
+                f"{FD_BASE}/mmz4281/{yy}/{code}.csv",
+                f"{code}_{yy}.csv",
+                cfg["refresh_hours"] if season == current else None,
+                conn,
+                "football_data_uk",
+            )
+            rows = list(csv.DictReader(io.StringIO(text)))
+            if not rows:
+                continue
+            _ensure_league(conn, league, rows[0].get("Div", code), country, season)
+            r = _load_rows(conn, rows, league, country, lambda _r, s=season: s, code)
+            report[f"{code}-{season}"] = r["new"]
+    for code, (league, country) in cfg.get("extra", {}).items():
+        if only and league not in only:
+            continue
+        text = _download(
+            f"{FD_BASE}/new/{code}.csv", f"{code}.csv", cfg["refresh_hours"], conn, "football_data_uk"
+        )
+        rows = list(csv.DictReader(io.StringIO(text)))
+        if not rows:
+            continue
+
+        def season_of(r):
+            s = int(str(r.get("Season", "0"))[:4] or 0)
+            return s if s >= first else None
+
+        _ensure_league(conn, league, rows[0].get("League", code), country, current)
+        report[code] = _load_rows(conn, rows, league, country, season_of, code)["new"]
+    log.info("football-data.co.uk: %s", report)
+    return report
+
+
+def load_international(conn: sqlite3.Connection) -> dict:
+    cfg = config.settings()["free_sources"]["international"]
+    text = _download(INTL_URL, "results.csv", 12, conn, "intl")
+    for lid, name in OWN_LEAGUES.items():
+        _ensure_league(conn, lid, name, "World", season_start())
+    out = {"new": 0, "known": 0}
+    for r in csv.DictReader(io.StringIO(text)):
+        if r["date"] < cfg["since"] or r["home_score"] in ("", "NA") or r["away_score"] in ("", "NA"):
+            continue
+        comp = TOURNAMENTS.get(r["tournament"], 9000)
+        home = aliases.find_or_create(conn, "intl", r["home_team"], r["home_team"], None, national=True)
+        away = aliases.find_or_create(conn, "intl", r["away_team"], r["away_team"], None, national=True)
+        _, new = store_match(
+            conn,
+            comp,
+            int(r["date"][:4]),
+            f"{r['date']}T12:00:00+00:00",
+            home,
+            away,
+            int(r["home_score"]),
+            int(r["away_score"]),
+            "intl",
+            neutral=r["neutral"].upper() == "TRUE",
+            round_=r["tournament"],
+        )
+        out["new" if new else "known"] += 1
+    conn.commit()
+    log.info("milli maclar: %s", out)
+    return out

@@ -14,6 +14,13 @@ dependencies = [
     "scipy>=1.13",
 ]
 
+[project.scripts]
+matchsim = "matchsim.cli:main"
+futbolsim = "matchsim.launcher:main"
+
+[project.gui-scripts]
+futbolsim-gui = "matchsim.launcher:main"
+
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6"]
 

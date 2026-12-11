@@ -1,0 +1,62 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dosya agaci
+        shell: bash
+        run: |
+          sh packaging/build_tree.sh
+          curl -fsSL -o uv.zip https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip
+          unzip -o uv.zip -d build
+      - name: Kurulum dosyasi (Inno Setup)
+        shell: pwsh
+        run: |
+          $env:APP_VERSION = "${{ github.ref_name }}".TrimStart("v")
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging\windows\FutbolSim.iss
+      - uses: actions/upload-artifact@v4
+        with: {name: windows, path: dist/FutbolSim-Kurulum.exe}
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Paket
+        run: |
+          sh packaging/build_tree.sh
+          mkdir -p dist
+          tar -czf dist/futbolsim-linux.tar.gz -C build/app .
+          cp packaging/linux/install.sh dist/install.sh
+      - name: Kurulum denemesi (yerel paketle)
+        run: |
+          FUTBOLSIM_TARBALL=$PWD/dist/futbolsim-linux.tar.gz sh dist/install.sh
+          test -x ~/.local/share/futbolsim/app/.venv/bin/futbolsim
+          test -f ~/.local/share/applications/futbolsim.desktop
+      - uses: actions/upload-artifact@v4
+        with: {name: linux, path: dist/*}
+
+  release:
+    needs: [windows, linux]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {path: dist, merge-multiple: true}
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          body: |
+            **Windows:** `FutbolSim-Kurulum.exe` dosyasını indirip çalıştırın. Başlat menüsüne ve masaüstüne kısayol eklenir.
+            **Linux:** `curl -fsSL https://github.com/rraeyz/futbol-simulasyon/releases/latest/download/install.sh | sh`
+
+            İlk kurulumda Python ve paketler indirilir (internet gerekir, birkaç dakika sürer).
+            Bu bir bahis tavsiyesi değildir.

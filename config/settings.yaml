@@ -13,11 +13,64 @@ leagues:
   champions_league: 2
   europa_league: 3
   brasileirao: 71
+  conference_league: 848
+
+# Milli takim turnuvalari (API-Football kimlikleri, /leagues?type=cup ile dogrulandi 2026-12-11).
+# Bu turnuvalardaki takimlar milli takim olarak eslenir. 9000/9001: milli mac arsivindeki diger turnuvalar.
+national_competitions: [1, 4, 5, 6, 7, 9, 10, 22, 29, 30, 31, 32, 33, 34, 35, 36, 37, 536, 913, 960, 1222, 9000, 9001]
+
+# Ucretsiz, kotasiz sonuc kaynaklari (anahtar gerektirmez).
+free_sources:
+  football_data_uk:          # https://www.football-data.co.uk  (sonuc, bazi liglerde xG, kapanis oranlari)
+    seasons_back: 4          # guncel sezon + onceki 4 sezon
+    refresh_hours: 12        # guncel sezon dosyasi bu kadar saatte bir yenilenir
+    # dosya kodu: [API-Football lig kimligi, ulke]  (kimlikler onbellekteki /leagues listesinden dogrulandi)
+    divisions:
+      E0: [39, England]
+      E1: [40, England]
+      SC0: [179, Scotland]
+      SC1: [180, Scotland]
+      D1: [78, Germany]
+      D2: [79, Germany]
+      I1: [135, Italy]
+      I2: [136, Italy]
+      SP1: [140, Spain]
+      SP2: [141, Spain]
+      F1: [61, France]
+      F2: [62, France]
+      N1: [88, Netherlands]
+      B1: [144, Belgium]
+      P1: [94, Portugal]
+      T1: [203, Turkey]
+      G1: [197, Greece]
+    extra:                   # /new/<kod>.csv (takvim yili ligleri dahil)
+      ARG: [128, Argentina]
+      AUT: [218, Austria]
+      BRA: [71, Brazil]
+      CHN: [169, China]
+      DNK: [119, Denmark]
+      FIN: [244, Finland]
+      IRL: [357, Ireland]
+      JPN: [98, Japan]
+      MEX: [262, Mexico]
+      NOR: [103, Norway]
+      POL: [106, Poland]
+      ROU: [283, Romania]
+      RUS: [235, Russia]
+      SWE: [113, Sweden]
+      SWZ: [207, Switzerland]
+      USA: [253, USA]
+  international:             # github.com/martj42/international_results (CC0), 1872'den beri milli maclar
+    since: "1990-01-01"
 
 collector:
   minutes_before_kickoff: 45
   daily_fixture_hour_utc: 6
-  competitions: [203, 2, 3]   # oran + resmi 11 toplanan turnuvalar
+  competitions: [203, 2, 3, 848, 1, 4, 5, 960, 32]   # oran + resmi 11 toplanan turnuvalar (mac basi 2 istek)
+  # Yaklasan mac kartlari icin fiksturu tutulan turnuvalar (gunluk fikstur istegi zaten tek; ek maliyet yok).
+  fixture_competitions: [203, 2, 3, 848, 39, 40, 140, 135, 78, 61, 94, 88, 144, 179, 197, 218, 207, 119,
+                         106, 71, 128, 253, 98, 262, 307, 1, 4, 5, 6, 7, 9, 10, 22, 29, 30, 31, 32, 33, 34,
+                         35, 36, 37, 536, 960]
   stats_competitions: [203]   # ertesi gun oyuncu istatistigi (once sadece Super Lig)
   backfill_competitions: [203] # guncel sezonun tum fiksturu (ucretsiz planda kimlik taramasi)
   # SL/AL takimlarinin yerel ligleri (Elo ve lig parametreleri icin). Kimlikler /leagues istegiyle dogrulandi.

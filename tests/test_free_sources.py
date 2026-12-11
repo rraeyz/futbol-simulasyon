@@ -1,0 +1,102 @@
+"""football-data.co.uk ve milli mac arsivi: ag yok, elle yazilmis CSV ornekleri."""
+
+from matchsim.db import aliases
+from matchsim.ingest import fixtures as store
+from matchsim.ingest import free_sources as fs
+from tests.conftest import make_fixture
+
+FD_CSV = (
+    "Div,Date,Time,HomeTeam,AwayTeam,FTHG,FTAG,HxG,AxG,PSCH,PSCD,PSCA,AvgCH,AvgCD,AvgCA\n"
+    "T1,08/08/2026,19:00,Karagumruk,Fenerbahce,1,2,0.9,1.8,4.5,3.9,1.8,4.2,3.8,1.75\n"
+    "T1,09/08/2026,18:30,Galatasaray,Amedspor,3,0,,,1.2,7,13,1.2,6.5,12\n"
+)
+INTL_CSV = (
+    "date,home_team,away_team,home_score,away_score,tournament,city,country,neutral\n"
+    "2024-06-18,Turkey,Georgia,3,1,UEFA Euro,Dortmund,Germany,TRUE\n"
+    "2026-12-20,Turkey,Spain,NA,NA,Friendly,Istanbul,Turkey,FALSE\n"
+)
+
+
+def _seed_api_teams(conn):
+    for api_id, name in ((611, "Fenerbahçe"), (645, "Galatasaray"), (66, "Fatih Karagümrük"), (58, "Amed")):
+        aliases.ensure_api_football_team(conn, api_id, name, "Turkey")
+
+
+def test_name_matching_across_sources(conn):
+    _seed_api_teams(conn)
+    ids = {
+        n: aliases.find_or_create(conn, "football_data_uk", n, n, "Turkey")
+        for n in ("Fenerbahce", "Karagumruk", "Amedspor", "Galatasaray")
+    }
+    api = {
+        n: aliases.lookup(conn, "api_football", i)
+        for n, i in (("Fenerbahce", 611), ("Karagumruk", 66), ("Amedspor", 58), ("Galatasaray", 645))
+    }
+    assert ids == api
+    # ayni ulkede bilinmeyen takim yeni takim olur, var olana yapistirilmaz
+    new = aliases.find_or_create(conn, "football_data_uk", "Kocaelispor", "Kocaelispor", "Turkey")
+    assert new not in ids.values()
+
+
+def test_load_rows_dedup_and_closing_odds(conn, monkeypatch):
+    _seed_api_teams(conn)
+    monkeypatch.setattr(fs, "_download", lambda *a, **k: FD_CSV)
+    real = fs.config.settings()
+    fd = {"seasons_back": 0, "refresh_hours": 1, "divisions": {"T1": [203, "Turkey"]}, "extra": {}}
+    monkeypatch.setattr(fs.config, "settings", lambda: {**real, "free_sources": {"football_data_uk": fd}})
+    monkeypatch.setattr(fs, "season_start", lambda today=None: 2026)
+    # ayni mac API-Football'dan zaten gelmis olsun (saat farki 0)
+    store.upsert_fixture(
+        conn,
+        make_fixture(
+            fid=9,
+            date="2026-08-08T18:00:00+00:00",
+            status="FT",
+            home=(66, "Fatih Karagümrük"),
+            away=(611, "Fenerbahçe"),
+            goals=(1, 2),
+        ),
+    )
+    assert fs.load_football_data_uk(conn) == {"T1-2026": 1}  # biri tekrar, biri yeni
+    assert conn.execute("SELECT count(*) FROM matches").fetchone()[0] == 2
+    xg = conn.execute("SELECT home_xg, away_xg FROM matches WHERE api_id = 9").fetchone()
+    assert tuple(xg) == (0.9, 1.8)
+    pin = conn.execute(
+        "SELECT outcome, price FROM odds WHERE bookmaker = 'Pinnacle' ORDER BY outcome"
+    ).fetchall()
+    assert [tuple(r) for r in pin][:3] == [("Away", 1.8), ("Away", 13.0), ("Draw", 3.9)]
+    assert fs.load_football_data_uk(conn) == {"T1-2026": 0}  # ikinci yukleme bir sey eklemez
+
+
+def test_kickoff_uk_time_to_utc():
+    assert fs._kickoff("08/08/2026", "19:00") == "2026-08-08T18:00:00+00:00"  # BST = UTC+1
+    assert fs._kickoff("10/01/23", "19:00") == "2023-01-10T19:00:00+00:00"
+
+
+def test_international(conn, monkeypatch):
+    monkeypatch.setattr(fs, "_download", lambda *a, **k: INTL_CSV)
+    assert fs.load_international(conn) == {"new": 1, "known": 0}
+    m = conn.execute("SELECT competition, neutral, home_goals FROM matches").fetchone()
+    assert tuple(m) == (4, 1, 3)
+    # API-Football'daki 'Türkiye' adi ayni milli takima baglanir, kulup takimina degil
+    tid = aliases.ensure_api_football_team(conn, 777, "Türkiye", None, national=True)
+    assert tid == aliases.lookup(conn, "intl", "Turkey")
+
+
+def test_uefa_team_without_country_links_to_league_team(conn):
+    fd = aliases.find_or_create(conn, "football_data_uk", "Arsenal", "Arsenal", "England")
+    assert aliases.ensure_api_football_team(conn, 42, "Arsenal", None) == fd  # UEFA maci: ulke yok
+
+
+def test_merge_moves_matches(conn):
+    # yaml'daki elle esleme sayesinde 'Man City' dogrudan 'Manchester City' olarak eslesir
+    assert aliases.find_or_create(conn, "football_data_uk", "Man City", "x", "England") == (
+        aliases.ensure_api_football_team(conn, 50, "Manchester City", None)
+    )
+    keep = aliases.find_or_create(conn, "football_data_uk", "Wolves", "Wolves", "England")
+    drop = aliases.ensure_api_football_team(conn, 51, "Wolverhampton Wanderers", None)
+    other = aliases.find_or_create(conn, "football_data_uk", "Chelsea", "Chelsea", "England")
+    fs.store_match(conn, 39, 2024, "2024-09-01T15:00:00+00:00", drop, other, 1, 0, "x")
+    aliases.merge(conn, keep, drop)
+    assert conn.execute("SELECT home_team_id FROM matches").fetchone()[0] == keep
+    assert aliases.lookup(conn, "api_football", 51) == keep  # silinen takimin adlari tasinir

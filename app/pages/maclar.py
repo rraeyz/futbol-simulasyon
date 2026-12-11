@@ -25,10 +25,16 @@ def close_sim():
 @st.cache_data(ttl=600)
 def team_options() -> list[tuple[int, str]]:
     rows = conn.execute(
-        "SELECT t.id, t.name, t.country FROM teams t WHERE EXISTS (SELECT 1 FROM matches m"
-        " WHERE t.id IN (m.home_team_id, m.away_team_id)) ORDER BY t.name COLLATE NOCASE"
+        "SELECT t.id, t.name, t.country, t.national FROM teams t WHERE EXISTS (SELECT 1 FROM matches m"
+        " WHERE t.id IN (m.home_team_id, m.away_team_id)) ORDER BY t.national, t.name COLLATE NOCASE"
     ).fetchall()
-    return [(r["id"], f"{r['name']}" + (f" · {r['country']}" if r["country"] else "")) for r in rows]
+
+    def label(r):
+        if r["national"]:
+            return f"{r['name']} · milli takım"
+        return r["name"] + (f" · {r['country']}" if r["country"] else "")
+
+    return [(r["id"], label(r)) for r in rows]
 
 
 # ---------------------------------------------------------------------------------------------

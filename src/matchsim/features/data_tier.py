@@ -29,5 +29,5 @@ def team_tier(conn: sqlite3.Connection, team_id: int, before_utc: str) -> tuple[
         (team_id, team_id, before_utc),
     ).fetchone()[0]
     if n >= MIN_LEAGUE_MATCHES:
-        return "C", f"ClubElo puanı yok; kendi liginin {n} maç sonucu"
+        return "C", f"{n} maç sonucu (Elo + gol modeli)"
     return "M", "yeterli veri yok; kullanıcı girişi önerilir"

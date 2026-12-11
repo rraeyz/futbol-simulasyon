@@ -1,0 +1,178 @@
+"""Hangi veri hangi kaynaktan: siradaki ilk kullanilabilir kaynak; kota dolar ya da hata verirse sonraki.
+
+Kullanilabilir = anahtari girilmis (ucretsizlerde gerekmez) + baglayicisi hazir + bugunku kotasi dolmamis.
+Varsayilan sira: daha zengin/guvenilir veren ucretli kaynak once, ucretsiz yedek sonra. Kullanici
+Ayarlar'dan sirayi degistirebilir (data/settings.local.yaml -> routing).
+Tum baglayicilar API-Football bicimine yakin sozluk dondurur; boylece kaydetme kodu tek.
+"""
+
+import logging
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from matchsim import config
+from matchsim.db import repo
+from matchsim.ingest.providers.api_football import ApiFootball
+from matchsim.ingest.providers.base import MissingKeyError, ProviderError, QuotaExceededError
+
+log = logging.getLogger("matchsim.router")
+
+
+@dataclass(frozen=True)
+class Source:
+    label: str
+    key_env: str | None
+    types: tuple[str, ...]
+    ready: bool  # baglayici yazildi ve gercek istekle dogrulandi
+    note: str = ""
+    signup: str = ""
+    quota_source: str | None = None
+    extra: dict = field(default_factory=dict)
+
+
+SOURCES = {
+    "api_football": Source(
+        "API-Football",
+        "API_FOOTBALL_KEY",
+        ("fixtures", "lineups", "player_stats", "odds", "results"),
+        True,
+        "Fikstür, resmi 11, oyuncu istatistiği, maç öncesi oranlar. Ücretsiz plan: 100 istek/gün.",
+        "https://dashboard.api-football.com",
+        "api_football",
+    ),
+    "football_data_uk": Source(
+        "football-data.co.uk",
+        None,
+        ("results", "closing_odds"),
+        True,
+        "33 lig: sonuçlar, bazı liglerde xG, kapanış oranları. Ücretsiz, anahtarsız, kotasız.",
+    ),
+    "intl": Source(
+        "Milli maç arşivi (martj42)",
+        None,
+        ("results",),
+        True,
+        "1872'den beri tüm milli maçlar. Ücretsiz, anahtarsız.",
+    ),
+    "sportmonks": Source(
+        "Sportmonks",
+        "SPORTMONKS_KEY",
+        ("fixtures", "lineups", "player_stats", "xg"),
+        False,
+        "Tutarlı oyuncu istatistiği ve xG (ücretli).",
+        "https://www.sportmonks.com",
+    ),
+    "football_data_org": Source(
+        "football-data.org",
+        "FOOTBALL_DATA_ORG_KEY",
+        ("fixtures", "results"),
+        False,
+        "12 büyük turnuvanın fikstür ve sonuçları; ücretsiz planı var (10 istek/dk).",
+        "https://www.football-data.org/client/register",
+        "football_data_org",
+    ),
+    "odds_api": Source(
+        "The Odds API",
+        "ODDS_API_KEY",
+        ("odds",),
+        False,
+        "Güncel oranlar; ücretli planda geçmiş oranlar.",
+        "https://the-odds-api.com",
+    ),
+    "thestatsapi": Source(
+        "TheStatsAPI", "THESTATSAPI_KEY", ("results", "player_stats"), False, "Uzun tarihsel veri (ücretli)."
+    ),
+}
+
+DATA_TYPES = {
+    "fixtures": "Fikstür (yaklaşan maçlar)",
+    "lineups": "Resmi 11",
+    "player_stats": "Oyuncu istatistiği",
+    "odds": "Maç öncesi oranlar",
+    "results": "Maç sonuçları",
+}
+DEFAULT_ORDER = {
+    "fixtures": ["sportmonks", "api_football", "football_data_org"],
+    "lineups": ["sportmonks", "api_football"],
+    "player_stats": ["sportmonks", "thestatsapi", "api_football"],
+    "odds": ["odds_api", "api_football"],
+    "results": ["football_data_uk", "intl", "api_football", "football_data_org", "thestatsapi"],
+}
+
+
+class NoSourceError(ProviderError):
+    """Bu veri turu icin kullanilabilir kaynak kalmadi."""
+
+
+def order(dtype: str) -> list[str]:
+    saved = (config.settings().get("routing") or {}).get(dtype) or []
+    default = DEFAULT_ORDER[dtype]
+    return [s for s in saved if s in default] + [s for s in default if s not in saved]
+
+
+def status(conn: sqlite3.Connection, name: str) -> tuple[bool, str]:
+    """(kullanilabilir_mi, aciklama)."""
+    src = SOURCES[name]
+    if src.key_env and not config.env(src.key_env):
+        return False, "anahtar yok"
+    if not src.ready:
+        return False, "anahtar kayıtlı; bağlayıcı ilk gerçek istekle doğrulanınca açılacak"
+    if src.quota_source:
+        q = config.settings()["quota"].get(src.quota_source, {})
+        limit = q.get("daily_limit")
+        if q.get("limit_env") and config.env(q["limit_env"]):
+            limit = int(config.env(q["limit_env"]))
+        used = repo.usage_today(conn, src.quota_source)
+        if limit is not None and used >= limit:
+            return False, f"bugünkü kota doldu ({used}/{limit})"
+        return True, f"hazır · bugün {used}/{limit} istek"
+    return True, "hazır · ücretsiz"
+
+
+def chain(conn: sqlite3.Connection, dtype: str) -> list[tuple[str, bool, str]]:
+    return [(n, *status(conn, n)) for n in order(dtype)]
+
+
+_FACTORIES: dict[str, Callable] = {"api_football": ApiFootball}
+
+
+def call(conn: sqlite3.Connection, dtype: str, method: str, *args, **kw):
+    """Siradaki kaynaklari dener; kota/hata/eksik baglayicida bir sonrakine gecer."""
+    tried = []
+    for name, ok, why in chain(conn, dtype):
+        if not ok or name not in _FACTORIES:
+            tried.append(f"{SOURCES[name].label}: {why}")
+            continue
+        try:
+            return getattr(_FACTORIES[name](conn), method)(*args, **kw)
+        except (QuotaExceededError, ProviderError, MissingKeyError, NotImplementedError) as e:
+            log.warning("%s %s basarisiz, siradakine geciliyor: %s", name, method, e)
+            tried.append(f"{SOURCES[name].label}: {e}")
+    raise NoSourceError(f"{DATA_TYPES[dtype]}: kullanılabilir kaynak yok ({'; '.join(tried)})")
+
+
+class Routed:
+    """Toplayicinin kullandigi saglayici: her cagri veri turune gore yonlendirilir."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn = conn
+
+    def fixtures_on(self, day):
+        return call(self.conn, "fixtures", "fixtures_on", day)
+
+    def fixtures(self, league, season):
+        return call(self.conn, "fixtures", "fixtures", league, season)
+
+    def lineups(self, fid, cache=True):
+        return call(self.conn, "lineups", "lineups", fid, cache=cache)
+
+    def player_stats(self, fid):
+        return call(self.conn, "player_stats", "player_stats", fid)
+
+    def odds(self, fid):
+        return call(self.conn, "odds", "odds", fid)
+
+    def call(self, *args, **kw):
+        """Kimlik taramasi API-Football'a ozgu (backfill)."""
+        return ApiFootball(self.conn).call(*args, **kw)

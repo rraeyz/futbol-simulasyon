@@ -9,7 +9,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 import numpy as np
+import yaml
 
+from matchsim import config
 from matchsim.features.data_tier import team_tier
 from matchsim.model import dixon_coles, elo
 
@@ -93,11 +95,50 @@ def _elo_state(conn, day: str):
     for r in rows:
         counts[r[0]] = counts.get(r[0], 0) + 1
         counts[r[1]] = counts.get(r[1], 0) + 1
-    euro = [r for r in rows if r[6] in (2, 3)]
+    euro = [r for r in rows if r[6] in (2, 3, 848)]
     goals_eu = (
         np.mean([r[2] + r[3] for r in euro]) if len(euro) > 30 else np.mean([r[2] + r[3] for r in rows])
     )
-    return ratings, per_100, counts, float(goals_eu)
+    since = (datetime.fromisoformat(f"{day}T00:00:00+00:00") - timedelta(days=4 * 365)).isoformat()
+    nat = {r[0] for r in conn.execute("SELECT id FROM teams WHERE national = 1")}
+    intl = [r[2] + r[3] for r in rows if r[0] in nat and r[5] >= since]
+    goals_intl = float(np.mean(intl)) if len(intl) > 30 else float(goals_eu)
+    offsets = _league_offsets(conn, rows, diffs, per_100)
+    return ratings, per_100, counts, {"club": float(goals_eu), "national": goals_intl}, offsets
+
+
+EURO_CUPS = (2, 3, 848)
+OFFSET_RIDGE = 4.0  # ulke basina ~4 macin agirligi kadar sifira cekme
+
+
+def _league_offsets(conn, rows, diffs, per_100: float) -> dict[str, float]:
+    """Ulke (lig) gucu farki, Elo puani cinsinden.
+
+    Her lig kendi icinde kapali bir Elo havuzu oldugundan ligler arasi fark Avrupa kupasi maclarindan
+    olculur: gol farki ~ per_100 * (Elo farki + ofset_ev - ofset_dep) / 100, ridge ile en kucuk kareler.
+    """
+    country = dict(conn.execute("SELECT id, country FROM teams WHERE national = 0 AND country IS NOT NULL"))
+    data = [
+        (country[r[0]], country[r[1]], d, r[2] - r[3])
+        for r, d in zip(rows, diffs, strict=True)
+        if r[6] in EURO_CUPS and r[0] in country and r[1] in country and country[r[0]] != country[r[1]]
+    ]
+    if len(data) < 30 or per_100 <= 0:  # Avrupa kupasi verisi yok: programla gelen olculmus degerler
+        path = config.ROOT / "config" / "league_offsets.yaml"
+        return (
+            (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("offsets", {})
+            if path.exists()
+            else {}
+        )
+    names = sorted({c for h, a, _, _ in data for c in (h, a)})
+    idx = {c: i for i, c in enumerate(names)}
+    x = np.zeros((len(data), len(names)))
+    y = np.empty(len(data))
+    for k, (h, a, d, gd) in enumerate(data):
+        x[k, idx[h]], x[k, idx[a]] = 1.0, -1.0
+        y[k] = gd * 100 / per_100 - d  # Elo farkinin aciklamadigi kisim, Elo puani cinsinden
+    off = np.linalg.solve(x.T @ x + OFFSET_RIDGE * np.eye(len(names)), x.T @ y)
+    return {c: float(off[i]) for c, i in idx.items()}
 
 
 def clubelo_rating(conn, team_id: int, before: str) -> float | None:
@@ -128,21 +169,36 @@ def predict(
             notes.append(f"{names[t]}: hiç maç sonucu yok; ortalama takım kabul edildi (Kademe M).")
         elif (datetime.fromisoformat(kickoff_utc) - datetime.fromisoformat(last)).days > STALE_DAYS:
             notes.append(
-                f"{names[t]}: son maç sonucu {last[:10]} tarihli; güncel sezon verisi eksik "
-                "(ücretsiz plan bu sezonu toplu vermiyor, toplayıcı/tarama tamamlanınca güncellenir)."
+                f"{names[t]}: son maç sonucu {last[:10]} tarihli; güncel sonuç verisi eksik "
+                "(takımın ligi ücretsiz kaynaklarda yok ya da takım uzun süredir maç oynamadı)."
             )
 
     model = None
     if leagues[home_id] is not None and leagues[home_id] == leagues[away_id]:
         model = _cached(conn, "league", leagues[home_id], day)
-    ratings, per_100, counts, goals_eu = _cached(conn, "elo", day)
+    ratings, per_100, counts, goal_levels, offsets = _cached(conn, "elo", day)
+    national = all(
+        conn.execute("SELECT national FROM teams WHERE id = ?", (t,)).fetchone()[0]
+        for t in (home_id, away_id)
+    )
+    goals_eu = goal_levels["national" if national else "club"]
     ce = (clubelo_rating(conn, home_id, kickoff_utc), clubelo_rating(conn, away_id, kickoff_utc))
     hfa = 0 if neutral else elo.HOME_ADV
     if None not in ce:
         diff, src = ce[0] - ce[1] + hfa, "ClubElo"
+    elif national:
+        diff = ratings.get(home_id, elo.START) - ratings.get(away_id, elo.START) + hfa
+        src = "milli takım Elo'su"
     else:
         diff = ratings.get(home_id, elo.START) - ratings.get(away_id, elo.START) + hfa
         src = "kendi Elo hesabımız"
+        countries = [
+            conn.execute("SELECT country FROM teams WHERE id = ?", (t,)).fetchone()[0]
+            for t in (home_id, away_id)
+        ]
+        if countries[0] != countries[1]:
+            diff += offsets.get(countries[0], 0.0) - offsets.get(countries[1], 0.0)
+            src += " + lig gücü farkı"
         notes.append(
             "ClubElo puanı yok (bu bilgisayardan erişilemedi veya takım listede değil); "
             f"Elo farkı kendi hesabımızdan ({counts.get(home_id, 0)} / {counts.get(away_id, 0)} maç)."
@@ -182,7 +238,7 @@ def predict(
 
     # Elo koprusu: gol farki Elo'dan, toplam gol lig parametrelerinden
     rel = {}
-    for t in (home_id, away_id):
+    for t in () if national else (home_id, away_id):
         lm = _cached(conn, "league", leagues[t], day) if leagues[t] is not None else None
         i = lm.index(t) if lm else None
         rel[t] = (float(np.exp(lm.att[i])), float(np.exp(lm.defence[i]))) if i is not None else (1.0, 1.0)
@@ -190,6 +246,8 @@ def predict(
             notes.append(
                 f"{names[t]}: kendi liginin sonuç verisi yok; hücum/savunma lig ortalaması kabul edildi."
             )
+    if national:
+        rel = {home_id: (1.0, 1.0), away_id: (1.0, 1.0)}
     total = goals_eu / 2 * (rel[home_id][0] / rel[away_id][1] + rel[away_id][0] / rel[home_id][1])
     lh, la = max((total + sup) / 2, LAMBDA_MIN), max((total - sup) / 2, LAMBDA_MIN)
     contrib = {

@@ -1,0 +1,21 @@
+# 2026-12-11: 1344 Avrupa kupasi macindan olculdu (matchsim offsets). Elo puani cinsinden.
+offsets:
+  Austria: -58.9
+  Belgium: -10.0
+  Denmark: -6.9
+  England: 196.3
+  France: 98.7
+  Germany: 139.3
+  Greece: -85.0
+  Ireland: -107.7
+  Italy: 139.2
+  Netherlands: 26.1
+  Norway: -11.1
+  Poland: -153.8
+  Portugal: 31.0
+  Romania: 23.6
+  Scotland: -106.7
+  Spain: 140.4
+  Sweden: -109.4
+  Switzerland: -78.6
+  Turkey: -66.2
