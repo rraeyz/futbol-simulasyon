@@ -1,0 +1,6 @@
+#!/bin/sh
+# Yapay zeka atif satirlarini reddeder.
+if grep -qiE '^(co-authored-by:|claude-session:)|generated with' "$1"; then
+  echo "HATA: Commit mesajinda yapay zeka atif satiri var. Kaldirip tekrar dene." >&2
+  exit 1
+fi
