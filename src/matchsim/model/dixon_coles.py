@@ -10,8 +10,10 @@ import numpy as np
 from scipy.optimize import minimize
 from scipy.special import gammaln
 
-XI = 0.0019  # gunluk zaman sonumu (~1 yil yari omur); backtest ile ayarlanir
-L2 = 0.5  # ridge cezasi; az maci olan takimi ortalamaya ceker
+# Super Lig 2023-24 kayan pencere backtest'iyle ayarlandi (2024-25 ayri test sezonu, Bolum 7).
+XI = 0.005  # gunluk zaman sonumu (~140 gun yari omur)
+L2 = 5.0  # ridge cezasi; az maci olan takimi ortalamaya ceker
+W_DC = 0.4  # lig icinde gol farkinin DC payi; kalani Elo (karma model)
 
 
 def tau(x, y, lh, la, rho):
@@ -77,3 +79,10 @@ def fit(home, away, hg, ag, days_ago, neutral=None, xi: float = XI, l2: float = 
     return DixonColes(
         teams, p[:n], p[n : 2 * n], float(p[2 * n]), float(p[2 * n + 1]), float(p[2 * n + 2]), counts
     )
+
+
+def blend_with_elo(lh: float, la: float, elo_supremacy: float, w_dc: float = W_DC) -> tuple[float, float]:
+    """Karma model: toplam gol DC'den; gol farki DC ve Elo'nun agirlikli ortalamasi."""
+    total = lh + la
+    sup = w_dc * (lh - la) + (1 - w_dc) * elo_supremacy
+    return max((total + sup) / 2, 0.15), max((total - sup) / 2, 0.15)

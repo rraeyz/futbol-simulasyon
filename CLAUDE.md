@@ -352,10 +352,21 @@ Her faz sonunda kullanıcıya kapı ölçümünü raporla ve onay bekle.
 - [x] Zaman ağırlıklı Dixon-Coles; lig bazlı μ, γ, ρ.
 - [x] ŞL/AL köprüsü: Elo'dan gol farkı, lig parametrelerinden toplam gol.
 - [x] Analitik skor matrisi ve tüm maç çıktıları.
-- [ ] Kayan pencere backtest; RPS, log-loss, Brier; kalibrasyon grafiği; Elo kıyası.
-- [ ] CLI: `python -m matchsim predict --home <takım> --away <takım>`.
+- [x] Kayan pencere backtest; RPS, log-loss, Brier; kalibrasyon grafiği; Elo kıyası.
+- [x] CLI: `python -m matchsim predict --home <takım> --away <takım>`.
 
 **Kapı:** RPS basit Elo'dan iyi mi?
+
+**Kapı ölçümü (2026-12-11, Süper Lig, kayan pencere, haftalık yeniden eğitim):** parametreler 2023-24'te ayarlandı (sönüm ξ = 0,005, ridge 5, gol farkında DC payı 0,4), 2024-25 ayrı test sezonu.
+
+| Model | RPS 2023-24 (ayar) | RPS 2024-25 (test) | log-loss 2024-25 | Brier Ü/A 2.5 2024-25 |
+| --- | --- | --- | --- | --- |
+| Ev sahibi ortalaması | — | 0,2267 | 1,0499 | — |
+| Basit Elo | 0,1977 | **0,1899** | 0,9435 | 0,2478 |
+| Sadece Dixon-Coles | 0,1986 | 0,1937 | 0,9540 | 0,2426 |
+| Karma (DC toplam gol + DC/Elo gol farkı) | **0,1958** | 0,1905 | **0,9434** | **0,2427** |
+
+Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**. 1-X-2'de karma ile Elo arasındaki fark gürültü düzeyinde (bir sezon önde, bir sezon çok az geride); Alt/Üst'te karma açıkça daha iyi. Kapı "anlamlı üstünlük" anlamında geçilmedi; kullanıcı onayıyla (karar günlüğü) devam edildi. İyileştirme yolları: güncel sezon verisi (tarama/ücretli plan), Avrupa liglerinin geçmişi (Elo ağı), ClubElo.
 
 ### Faz 2 — Kadro katmanı (Hafta 4–5)
 

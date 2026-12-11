@@ -65,6 +65,50 @@ def cmd_tier(conn, a):
         print(f"{r['name']}: Kademe {tier} ({why})")
 
 
+def find_team(conn, text: str) -> int:
+    from matchsim.db.aliases import normalize
+
+    rows = conn.execute("SELECT id, name FROM teams").fetchall()
+    exact = [r for r in rows if normalize(r["name"]) == normalize(text)]
+    hits = exact or [r for r in rows if normalize(text) in normalize(r["name"])]
+    if len(hits) != 1:
+        names = ", ".join(r["name"] for r in hits[:8]) or "yok"
+        raise SystemExit(f"'{text}' için {len(hits)} takım bulundu: {names}")
+    return hits[0]["id"]
+
+
+def cmd_predict(conn, a):
+    from matchsim.model.lambdas import predict
+    from matchsim.sim import analytic
+
+    h, aw = find_team(conn, a.home), find_team(conn, a.away)
+    ko = a.date or datetime.now(UTC).isoformat(timespec="seconds")
+    p = predict(conn, h, aw, ko, neutral=a.neutral)
+    m = analytic.markets(analytic.score_matrix(p.lambda_home, p.lambda_away, p.rho))
+    x = m["1x2"]
+    print(f"{p.method} | beklenen gol {p.lambda_home:.2f} - {p.lambda_away:.2f}")
+    print(
+        f"1: %{100 * x['1']:.1f}  X: %{100 * x['X']:.1f}  2: %{100 * x['2']:.1f}  "
+        f"2.5 Üst: %{100 * m['over_under']['2.5']['ust']:.1f}  KG Var: %{100 * m['btts']['var']:.1f}"
+    )
+    print("En olası skorlar:", ", ".join(f"{i}-{j} %{100 * q:.1f}" for i, j, q in m["top_scores"][:5]))
+    for n in p.notes:
+        print("Not:", n)
+    print("Bu bir bahis tavsiyesi değildir.")
+
+
+def cmd_backtest(conn, a):
+    from matchsim.eval import backtest
+
+    r = backtest.run(conn, a.league, a.start, a.end)
+    for k in ("home_avg", "elo", "dixon_coles", "hybrid"):
+        v = r[k]
+        print(
+            f"{k:12} RPS {v['rps']:.4f}  log-loss {v['log_loss']:.4f}  "
+            f"Brier(2.5) {v.get('brier_ou25', float('nan')):.4f}  n={v['n']}"
+        )
+
+
 def cmd_collect(conn, a):
     if a.once:
         scheduler.daily_job(conn, ApiFootball(conn))
@@ -83,6 +127,15 @@ def main(argv=None):
     s.add_argument("--date")
     s = sub.add_parser("tier", help="takimin veri kademesi")
     s.add_argument("team")
+    s = sub.add_parser("predict", help="iki takimin mac tahmini")
+    s.add_argument("--home", required=True)
+    s.add_argument("--away", required=True)
+    s.add_argument("--date", help="ISO tarih (varsayilan: simdi)")
+    s.add_argument("--neutral", action="store_true")
+    s = sub.add_parser("backtest", help="kayan pencere backtest")
+    s.add_argument("--league", type=int, default=203)
+    s.add_argument("--start", default="2024-08-01")
+    s.add_argument("--end", default="2025-07-01")
     s = sub.add_parser("collect", help="oran + kadro toplayici")
     s.add_argument("--once", action="store_true", help="gunluk isi bir kez calistir")
     a = p.parse_args(argv)
@@ -94,4 +147,6 @@ def main(argv=None):
         "elo": cmd_elo,
         "tier": cmd_tier,
         "collect": cmd_collect,
+        "predict": cmd_predict,
+        "backtest": cmd_backtest,
     }[a.cmd](conn, a)

@@ -47,6 +47,8 @@ def lookup(conn: sqlite3.Connection, source: str, key: str) -> int | None:
 def ensure_api_football_team(conn: sqlite3.Connection, api_id: int, name: str, country: str | None) -> int:
     """API-Football kimlikleri ana kimlik uzayidir: bilinmeyen takim burada olusturulur."""
     team_id = lookup(conn, "api_football", api_id)
+    if team_id is not None and country:  # Avrupa macindan ulkesiz gelen takim yerel ligle tamamlanir
+        conn.execute("UPDATE teams SET country = coalesce(country, ?) WHERE id = ?", (country, team_id))
     if team_id is None:
         team_id = conn.execute("INSERT INTO teams (name, country) VALUES (?, ?)", (name, country)).lastrowid
         add(conn, team_id, "api_football", api_id)

@@ -1,0 +1,96 @@
+"""Kayan pencere (walk-forward) backtest: her hafta yalnizca o haftadan onceki veriyle egitilir.
+
+Kiyas cubuklari: ev sahibi ortalamasi, basit Elo, Katman 1 (Dixon-Coles).
+"""
+
+import sqlite3
+from collections import defaultdict
+from datetime import datetime, timedelta
+
+import numpy as np
+
+from matchsim.eval import metrics
+from matchsim.model import dixon_coles, elo
+from matchsim.sim import analytic
+
+YEARS_BACK = 3
+
+
+def _probs(lh, la, rho=0.0):
+    m = analytic.score_matrix(lh, la, rho)
+    k = analytic.markets(m)
+    return [k["1x2"]["1"], k["1x2"]["X"], k["1x2"]["2"]], k["over_under"]["2.5"]["ust"]
+
+
+def run(
+    conn: sqlite3.Connection,
+    league: int,
+    start: str,
+    end: str,
+    xi: float = dixon_coles.XI,
+    l2: float = dixon_coles.L2,
+    w_dc: float = dixon_coles.W_DC,
+) -> dict:
+    rows = conn.execute(
+        "SELECT home_team_id, away_team_id, home_goals, away_goals, neutral, kickoff_utc, competition"
+        " FROM matches WHERE home_goals IS NOT NULL ORDER BY kickoff_utc"
+    ).fetchall()
+    # Elo: butun maclar sirayla; her macin ONCESINDEKI fark kaydedilir (sizinti yok)
+    _, diffs = elo.run([(r[0], r[1], r[2], r[3], bool(r[4])) for r in rows])
+    train_elo = [(d, r[2] - r[3]) for d, r in zip(diffs, rows, strict=True) if r[5] < start]
+    per_100 = elo.fit_per_100([d for d, _ in train_elo], [g for _, g in train_elo])
+
+    tests = [(i, r) for i, r in enumerate(rows) if r[6] == league and start <= r[5] < end]
+    weeks = defaultdict(list)
+    for i, r in tests:
+        d = datetime.fromisoformat(r[5])
+        weeks[(d - timedelta(days=d.weekday())).date().isoformat()].append((i, r))
+
+    out = {"home_avg": [], "elo": [], "dixon_coles": [], "hybrid": []}
+    ou = {"elo": [], "dixon_coles": [], "hybrid": []}
+    calib = {"p": [], "hit": []}
+    for wk in sorted(weeks):
+        cutoff = f"{wk}T00:00:00+00:00"
+        t0 = datetime.fromisoformat(cutoff)
+        since = (t0 - timedelta(days=365 * YEARS_BACK)).isoformat()
+        tr = [r for r in rows if r[6] == league and since <= r[5] < cutoff]
+        if len(tr) < 100:
+            continue
+        res = np.array([0 if r[2] > r[3] else 1 if r[2] == r[3] else 2 for r in tr])
+        base = np.bincount(res, minlength=3) / len(res)
+        mean_goals = np.mean([r[2] + r[3] for r in tr])
+        cols = list(zip(*tr, strict=True))
+        days = [(t0 - datetime.fromisoformat(r[5])).days for r in tr]
+        dc = dixon_coles.fit(cols[0], cols[1], cols[2], cols[3], days, cols[4], xi=xi, l2=l2)
+        for i, r in weeks[wk]:
+            o = 0 if r[2] > r[3] else 1 if r[2] == r[3] else 2
+            over = r[2] + r[3] > 2.5
+            out["home_avg"].append((base, o))
+            s = elo.to_goal_supremacy(diffs[i], per_100)
+            pe, oe = _probs(max((mean_goals + s) / 2, 0.15), max((mean_goals - s) / 2, 0.15))
+            out["elo"].append((pe, o))
+            ou["elo"].append((oe, over))
+            if dc.index(r[0]) is not None and dc.index(r[1]) is not None:
+                lh, la = dc.lambdas(r[0], r[1], bool(r[4]))
+            else:  # yeni cikan takim: lig ortalamasi
+                lh, la = np.exp(dc.mu + dc.home), np.exp(dc.mu)
+            pd, od = _probs(lh, la, dc.rho)
+            out["dixon_coles"].append((pd, o))
+            ou["dixon_coles"].append((od, over))
+            ph, oh = _probs(*dixon_coles.blend_with_elo(lh, la, s, w_dc), dc.rho)
+            out["hybrid"].append((ph, o))
+            ou["hybrid"].append((oh, over))
+            calib["p"].extend(ph)
+            calib["hit"].extend(np.eye(3)[o])
+
+    summary = {}
+    for name, preds in out.items():
+        summary[name] = {
+            "rps": float(np.mean([metrics.rps(p, o) for p, o in preds])),
+            "log_loss": float(np.mean([metrics.log_loss(p, o) for p, o in preds])),
+            "n": len(preds),
+        }
+        if name in ou:
+            summary[name]["brier_ou25"] = float(np.mean([metrics.brier(p, h) for p, h in ou[name]]))
+    summary["calibration"] = metrics.calibration(calib["p"], calib["hit"])
+    return summary

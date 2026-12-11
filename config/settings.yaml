@@ -20,6 +20,10 @@ collector:
   competitions: [203, 2, 3]   # oran + resmi 11 toplanan turnuvalar
   stats_competitions: [203]   # ertesi gun oyuncu istatistigi (once sadece Super Lig)
   backfill_competitions: [203] # guncel sezonun tum fiksturu (ucretsiz planda kimlik taramasi)
+  # SL/AL takimlarinin yerel ligleri (Elo ve lig parametreleri icin). Kimlikler /leagues istegiyle dogrulandi.
+  # ENG, ESP, ITA, GER, FRA, POR, NED, BEL, SCO, AUT, SUI, GRE, CZE, DEN, POL, CRO
+  history_leagues: [39, 140, 135, 78, 61, 94, 88, 144, 179, 218, 207, 197, 345, 119, 106, 210]
+  history_seasons: [2022, 2023, 2024]
 
 probability_tiers: {high: 0.75, balanced: 0.55}
 

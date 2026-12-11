@@ -87,6 +87,19 @@ def daily_job(conn: sqlite3.Connection, api: ApiFootball, scheduler=None) -> dic
                 report[f"backfill_{league}"] = backfill.load_season(conn, api, league, season)["matches"]
             except ProviderError as e:
                 log.warning("doldurma %s: %s", league, e)
+    have = {(r[0], r[1]) for r in conn.execute("SELECT DISTINCT competition, season FROM matches")}
+    for league in cfg.get("history_leagues", []):  # gecmis sezonlar: kalan toplu kotayla, sirayla
+        for season in cfg.get("history_seasons", []):
+            if (league, season) in have:
+                continue
+            try:
+                report["history"] = (
+                    report.get("history", 0) + backfill.load_season(conn, api, league, season)["matches"]
+                )
+            except (ProviderError, QuotaExceededError) as e:
+                log.info("gecmis doldurma durdu: %s", e)
+                log.info("gunluk is: %s", report)
+                return report
     log.info("gunluk is: %s", report)
     return report
 

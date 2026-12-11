@@ -135,51 +135,52 @@ def predict(
     model = None
     if leagues[home_id] is not None and leagues[home_id] == leagues[away_id]:
         model = _cached(conn, "league", leagues[home_id], day)
-    if model and all(model.n_matches.get(t, 0) >= MIN_TEAM_MATCHES for t in (home_id, away_id)):
-        h, a = model.index(home_id), model.index(away_id)
-        g = 0.0 if neutral else model.home
-        base = float(np.exp(model.mu))
-        lh, la = model.lambdas(home_id, away_id, neutral)
-        contrib = {
-            "home": [
-                ("Lig gol ortalaması", base),
-                ("Ev avantajı", base * (np.exp(g) - 1)),
-                ("Hücum gücü", base * np.exp(g) * (np.exp(model.att[h]) - 1)),
-                ("Rakip savunması", lh - base * np.exp(g + model.att[h])),
-            ],
-            "away": [
-                ("Lig gol ortalaması", base),
-                ("Hücum gücü", base * (np.exp(model.att[a]) - 1)),
-                ("Rakip savunması", la - base * np.exp(model.att[a])),
-            ],
-        }
-        return Prediction(
-            lh,
-            la,
-            model.rho,
-            "Dixon-Coles (lig içi)",
-            tiers,
-            notes,
-            {k: [(n, float(v)) for n, v in c] for k, c in contrib.items()},
-        )
-
-    # Elo koprusu: gol farki Elo'dan, toplam gol lig parametrelerinden
     ratings, per_100, counts, goals_eu = _cached(conn, "elo", day)
     ce = (clubelo_rating(conn, home_id, kickoff_utc), clubelo_rating(conn, away_id, kickoff_utc))
+    hfa = 0 if neutral else elo.HOME_ADV
     if None not in ce:
-        diff, src = ce[0] - ce[1] + (0 if neutral else elo.HOME_ADV), "ClubElo"
+        diff, src = ce[0] - ce[1] + hfa, "ClubElo"
     else:
-        diff = (
-            ratings.get(home_id, elo.START)
-            - ratings.get(away_id, elo.START)
-            + (0 if neutral else elo.HOME_ADV)
-        )
+        diff = ratings.get(home_id, elo.START) - ratings.get(away_id, elo.START) + hfa
         src = "kendi Elo hesabımız"
         notes.append(
             "ClubElo puanı yok (bu bilgisayardan erişilemedi veya takım listede değil); "
             f"Elo farkı kendi hesabımızdan ({counts.get(home_id, 0)} / {counts.get(away_id, 0)} maç)."
         )
     sup = elo.to_goal_supremacy(diff, per_100)
+
+    if model and all(model.n_matches.get(t, 0) >= MIN_TEAM_MATCHES for t in (home_id, away_id)):
+        h, a = model.index(home_id), model.index(away_id)
+        g = 0.0 if neutral else model.home
+        base = float(np.exp(model.mu))
+        dh, da = model.lambdas(home_id, away_id, neutral)
+        lh, la = dixon_coles.blend_with_elo(dh, da, sup)
+        contrib = {
+            "home": [
+                ("Lig gol ortalaması", base),
+                ("Ev avantajı", base * (np.exp(g) - 1)),
+                ("Hücum gücü", base * np.exp(g) * (np.exp(model.att[h]) - 1)),
+                ("Rakip savunması", dh - base * np.exp(g + model.att[h])),
+                (f"Güç farkı düzeltmesi ({src})", lh - dh),
+            ],
+            "away": [
+                ("Lig gol ortalaması", base),
+                ("Hücum gücü", base * (np.exp(model.att[a]) - 1)),
+                ("Rakip savunması", da - base * np.exp(model.att[a])),
+                (f"Güç farkı düzeltmesi ({src})", la - da),
+            ],
+        }
+        return Prediction(
+            lh,
+            la,
+            model.rho,
+            "Dixon-Coles + Elo (lig içi)",
+            tiers,
+            notes,
+            {k: [(n, float(v)) for n, v in c] for k, c in contrib.items()},
+        )
+
+    # Elo koprusu: gol farki Elo'dan, toplam gol lig parametrelerinden
     rel = {}
     for t in (home_id, away_id):
         lm = _cached(conn, "league", leagues[t], day) if leagues[t] is not None else None
