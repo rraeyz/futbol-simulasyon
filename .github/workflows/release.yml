@@ -40,7 +40,8 @@ jobs:
         run: |
           sh packaging/build_tree.sh
           curl -fsSL -o uv.zip https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip
-          unzip -o uv.zip -d build
+          powershell -NoProfile -Command "Expand-Archive -Force uv.zip build"
+          test -f build/uv.exe
       - name: Inno Setup
         shell: pwsh
         run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }

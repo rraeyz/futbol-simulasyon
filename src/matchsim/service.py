@@ -201,3 +201,57 @@ def suggest_coupon(
     chosen = sorted(cands, key=lambda c: -c["p"])[:picks]
     total = float(np.prod([c["p"] for c in chosen])) if chosen else 0.0
     return {"picks": sorted(chosen, key=lambda c: c["kickoff_utc"]), "p": total, "candidates": len(cands)}
+
+
+def season_outlook(conn: sqlite3.Connection, competition: int, n: int | None = None) -> dict:
+    """Ligin guncel sezonunu sonuna kadar simule eder (cift devreli lig: oynanmamis her ev-dep cifti kalan mac).
+
+    Kalan maclarin lambda'lari bugunku modelden; sezon icinde takim gucu belirsizligi season.simulate'te.
+    """
+    from pathlib import Path
+
+    import yaml
+
+    from matchsim.sim import season
+
+    cfg = config.settings()["simulation"]
+    year = conn.execute("SELECT max(season) FROM matches WHERE competition = ?", (competition,)).fetchone()[0]
+    rows = conn.execute(
+        "SELECT home_team_id, away_team_id, home_goals, away_goals FROM matches"
+        " WHERE competition = ? AND season = ?",
+        (competition, year),
+    ).fetchall()
+    teams = sorted({r[0] for r in rows} | {r[1] for r in rows})
+    played = [tuple(r) for r in rows if r[2] is not None]
+    done = {(r[0], r[1]) for r in played}
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    remaining = []
+    for h in teams:
+        for a in teams:
+            if h != a and (h, a) not in done:
+                p = predict(conn, h, a, now)
+                remaining.append((h, a, p.lambda_home, p.lambda_away))
+    rules_path = Path(config.ROOT / "config" / "seasons" / f"super_lig_{year}.yaml")
+    rules = yaml.safe_load(rules_path.read_text(encoding="utf-8")) if competition == 203 else {}
+    if rules.get("competition") != competition:  # kurallari yazilmamis lig: genel averaj, atilan gol
+        T = len(teams)
+        rules = {"tiebreakers": ["goal_difference", "goals_for"],
+                 "places": {"champion": [1], "top4": [1, 2, 3, 4], "relegation": [T - 2, T - 1, T]}}
+    res = season.simulate(teams, played, remaining, n or cfg["n_season"], cfg["seed"], rules["tiebreakers"])
+    names = {t: team_info(conn, t)["name"] for t in teams}
+    table = []
+    for i, t in enumerate(res.teams):
+        row = {"team": names[t], "points": int(res.current_points[i]), "xpts": float(res.expected_points[i])}
+        for key, places in rules["places"].items():
+            row[key] = float(res.prob(places)[i])
+        table.append(row)
+    order = np.argsort(-res.expected_points)
+    return {
+        "season": year,
+        "played": len(played),
+        "remaining": len(remaining),
+        "table": [table[i] for i in order],
+        "positions": res.position_probs[order].tolist(),
+        "places": list(rules["places"]),
+        "generic_rules": competition != 203,
+    }

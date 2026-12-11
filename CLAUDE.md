@@ -391,7 +391,7 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 - [x] Ayarlar sekmesi (anahtarlar, bağlantı testi, kota, öncelik sırası, eşikler).
 - [x] Otomatik kupon önerisi (her maçtan en fazla bir seçenek, olasılık sıralaması; piyasa kıyası değil).
 - [ ] Her tahmin için yapılandırılmış JSON çıktısı (`predictions` satırıyla aynı içerik): λ'lar, katkı dökümü, tüm pazarlar, katmanlar, veri kademesi.
-- [ ] Süper Lig sezon simülasyonu (ikili averaj, maç sabitleme), sıra ısı haritası.
+- [x] Süper Lig sezon simülasyonu (ikili averaj), sıra ısı haritası; diğer ligler genel kurallarla. (Maç sabitleme henüz arayüzde yok.)
 - [ ] Tahmin dondurma ve performans sayfası.
 
 **Kapı:** tahmin günlüğü 2 hafta boyunca otomatik çalışıyor mu?

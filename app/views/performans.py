@@ -1,0 +1,80 @@
+import altair as alt
+import pandas as pd
+import streamlit as st
+
+from matchsim.db import repo
+from matchsim.eval import backtest
+
+conn = repo.connect()
+st.title("📈 Model ne kadar doğru?")
+st.caption(
+    "Kayan pencere testi: her maç yalnızca o tarihten önceki veriyle tahmin edilir; sonra gerçek sonuçla "
+    "karşılaştırılır. Ölçü **RPS** (sıralı olasılık skoru): düşük olan daha iyi. Kapanış oranları, bahis "
+    "piyasasının maç başlamadan hemen önceki fiyatlarıdır (Pinnacle, marjı Shin yöntemiyle arındırılmış)."
+)
+
+leagues = conn.execute(
+    "SELECT l.id, l.name, l.country FROM leagues l WHERE coalesce(l.country, 'World') != 'World'"
+    " ORDER BY l.id != 203, l.name"
+).fetchall()
+label = {r["id"]: f"{r['name']} · {r['country']}" for r in leagues}
+c1, c2 = st.columns([3, 2])
+league = c1.selectbox("Lig", list(label), format_func=label.get)
+season = c2.selectbox("Test sezonu", [2025, 2024, 2023], format_func=lambda y: f"{y}-{y + 1}")
+
+
+@st.cache_data(ttl=24 * 3600, show_spinner="Sezonun bütün maçları yeniden tahmin ediliyor…")
+def run(league_id: int, year: int) -> dict:
+    return backtest.run(conn, league_id, f"{year}-07-01", f"{year + 1}-07-01")
+
+
+if st.button("Testi çalıştır", type="primary") or st.session_state.get("perf") == (league, season):
+    st.session_state["perf"] = (league, season)
+    r = run(league, season)
+    if not r["hybrid"]["n"]:
+        st.warning("Bu lig ve sezon için yeterli geçmiş veri yok.")
+        st.stop()
+    names = {
+        "home_avg": "Ev sahibi ortalaması",
+        "elo": "Basit Elo",
+        "dixon_coles": "Sadece Dixon-Coles",
+        "hybrid": "Bu model (karma)",
+    }
+    rows = [
+        {"Model": names[k], "RPS": r[k]["rps"], "Log-loss": r[k]["log_loss"], "Maç": r[k]["n"]} for k in names
+    ]
+    st.dataframe(
+        pd.DataFrame(rows),
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "RPS": st.column_config.NumberColumn(format="%.4f"),
+            "Log-loss": st.column_config.NumberColumn(format="%.4f"),
+        },
+    )
+    m = r.get("piyasa_kiyasi")
+    if m:
+        gap = m["hybrid"] - m["market"]
+        st.markdown(
+            f"**Kapanış oranlarıyla kıyas** ({m['n']} maç): bu model RPS {m['hybrid']:.4f}, piyasa "
+            f"{m['market']:.4f} → piyasa {abs(gap):.4f} {'daha iyi' if gap > 0 else 'daha kötü'}."
+        )
+    st.subheader("Kalibrasyon")
+    st.caption("'%60 dediklerimizin %60'ı oldu mu?' Noktalar köşegene ne kadar yakınsa o kadar iyi.")
+    cal = pd.DataFrame(r["calibration"], columns=["Tahmin", "Gerçekleşen", "Sayı"])
+    diag = alt.Chart(pd.DataFrame({"x": [0, 1], "y": [0, 1]})).mark_line(strokeDash=[4, 4], color="gray")
+    pts = (
+        alt.Chart(cal)
+        .mark_circle(color="#15803d")
+        .encode(
+            x=alt.X("Tahmin:Q", scale=alt.Scale(domain=[0, 1]), axis=alt.Axis(format="%")),
+            y=alt.Y("Gerçekleşen:Q", scale=alt.Scale(domain=[0, 1]), axis=alt.Axis(format="%")),
+            size=alt.Size("Sayı:Q", legend=None),
+            tooltip=[
+                alt.Tooltip("Tahmin:Q", format=".1%"),
+                alt.Tooltip("Gerçekleşen:Q", format=".1%"),
+                "Sayı",
+            ],
+        )
+    )
+    st.altair_chart((diag.encode(x="x", y="y") + pts).properties(height=380), width="stretch")

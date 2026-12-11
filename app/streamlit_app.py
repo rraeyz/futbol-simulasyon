@@ -4,11 +4,11 @@ st.set_page_config(page_title="Maç Simülasyonu", page_icon="⚽", layout="wide
 
 nav = st.navigation(
     [
-        st.Page("pages/maclar.py", title="Maçlar", icon="⚽", default=True),
-        st.Page("pages/sezon.py", title="Sezon", icon="🏆"),
-        st.Page("pages/performans.py", title="Performans", icon="📈"),
-        st.Page("pages/veri_durumu.py", title="Veri durumu", icon="📊"),
-        st.Page("pages/ayarlar.py", title="Ayarlar", icon="⚙️"),
+        st.Page("views/maclar.py", title="Maçlar", icon="⚽", default=True),
+        st.Page("views/sezon.py", title="Sezon", icon="🏆"),
+        st.Page("views/performans.py", title="Performans", icon="📈"),
+        st.Page("views/veri_durumu.py", title="Veri durumu", icon="📊"),
+        st.Page("views/ayarlar.py", title="Ayarlar", icon="⚙️"),
     ]
 )
 with st.sidebar:
