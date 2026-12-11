@@ -81,5 +81,5 @@ uv run matchsim predict --home Galatasaray --away Fenerbahçe
 uv run matchsim backtest --league 203 --start 2025-08-01 --end 2026-07-01
 uv run pytest && uv run ruff check src tests app
 ```
-Sürüm çıkarmak: `git tag v0.x.y && git push --tags`. GitHub Actions Windows kurulum dosyasını ve Linux
-paketini üretip Release'e ekler. Proje kuralları ve plan: [CLAUDE.md](CLAUDE.md).
+Sürüm çıkarmak: `pyproject.toml`'daki `version` değerini artırıp `main`'e push et. GitHub Actions
+Windows kurulum dosyasını ve Linux paketini üretip yeni Release'e ekler. Proje kuralları ve plan: [CLAUDE.md](CLAUDE.md).
