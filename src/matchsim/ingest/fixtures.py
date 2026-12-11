@@ -17,6 +17,9 @@ def to_utc(iso: str) -> str:
     return datetime.fromisoformat(iso).astimezone(UTC).isoformat(timespec="seconds")
 
 
+UEFA_CUPS = (2, 3, 848)  # finalleri tarafsiz sahada oynanir
+
+
 def find_duplicate(conn: sqlite3.Connection, home: int, away: int, kickoff_utc: str) -> int | None:
     """Ayni eslesmenin +-1 gun icindeki kaydi (kaynaklar arasi tekrar onlenir)."""
     row = conn.execute(
@@ -55,10 +58,11 @@ def upsert_fixture(conn: sqlite3.Connection, fx: dict) -> int:
         conn.execute("UPDATE matches SET api_id = ? WHERE id = ? AND api_id IS NULL", (f["id"], dup))
     conn.execute(
         "INSERT INTO matches (api_id, competition, season, round, kickoff_utc, home_team_id, away_team_id,"
-        " status, home_goals, away_goals, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'api_football') "
+        " status, home_goals, away_goals, neutral, source)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'api_football') "
         "ON CONFLICT (api_id) DO UPDATE SET kickoff_utc = excluded.kickoff_utc, status = excluded.status,"
         " home_goals = excluded.home_goals, away_goals = excluded.away_goals, round = excluded.round",
-        (f["id"], *row),
+        (f["id"], *row, int(lg.get("round") == "Final" and lg["id"] in UEFA_CUPS)),
     )
     conn.commit()
     return conn.execute("SELECT id FROM matches WHERE api_id = ?", (f["id"],)).fetchone()["id"]
