@@ -340,17 +340,17 @@ Her faz sonunda kullanıcıya kapı ölçümünü raporla ve onay bekle.
 - [x] Şema (`schema.sql`) ve `api_usage` kota sayacı.
 - [x] Sağlayıcı arayüzü (`ingest/providers/`); ilk uygulamalar ücretsiz kaynaklar (API-Football ücretsiz, ClubElo). Ücretli sağlayıcılar için sadece iskelet ve anahtar yoksa atlanan testler.
 - [x] API-Football: **güncel sezonun** kadro ve oyuncu istatistiği geliyor mu? (1 Süper Lig + 1 ŞL maçı)
-- [ ] API-Football oran güncelleme sıklığını ölç.
-- [ ] ClubElo: Elo ve geçmişi çek; Süper Lig ve bu sezonki tüm ŞL/AL takımlarının varlığını, TFF 1. Lig kapsamını raporla.
+- [ ] API-Football oran güncelleme sıklığını ölç. (Engelli: hesap askıda; kapanış oranları football-data.co.uk'tan.)
+- [ ] (Engelli: buluttan erişilemiyor) ClubElo: Elo ve geçmişi çek; Süper Lig ve bu sezonki tüm ŞL/AL takımlarının varlığını, TFF 1. Lig kapsamını raporla.
 - [x] `team_aliases` eşlemesi; eşleşmeyen isim = hata listesi (`tests/test_aliases.py`).
 - [x] Avrupa dışı bir takımla (örneğin bir Brezilya takımı) Kademe C düşüş yolunu uçtan uca dene.
-- [ ] Oran + kadro toplayıcı: günde 1 fikstür çekimi, her maç için başlamadan 45 dakika önce kayıt (APScheduler).
+- [x] Oran + kadro toplayıcı: günde 1 fikstür çekimi, her maç için başlamadan 45 dakika önce kayıt (APScheduler). Program açıkken başlatıcı içinde çalışır; API anahtarı gerekir.
 
 **Kapı:** güncel sezon için oyuncu bazında dakika ve şut geliyor mu (xG varsa o da)? Gelmiyorsa kullanıcıya rapor ver, Kademe M planını öner.
 
 ### Faz 1 — Baz model ve test hattı (Hafta 2–3)
 
-- [ ] Süper Lig son 3 sezon sonuçları; ŞL/AL rakiplerinin lig sonuçları.
+- [x] Süper Lig son 3 sezon sonuçları; ŞL/AL rakiplerinin lig sonuçları (football-data.co.uk, 33 lig).
 - [x] Zaman ağırlıklı Dixon-Coles; lig bazlı μ, γ, ρ.
 - [x] ŞL/AL köprüsü: Elo'dan gol farkı, lig parametrelerinden toplam gol.
 - [x] Analitik skor matrisi ve tüm maç çıktıları.
@@ -383,7 +383,7 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 
 ### Faz 3 — Streamlit arayüz ve Süper Lig sezon simülasyonu (Hafta 6–7)
 
-- [ ] Maç ekranı, otomatik varsayılan 11, veri kademesi rozeti, Elo modu.
+- [x] Maç ekranı, otomatik varsayılan 11 (son maçın 11'i), veri kademesi rozeti, Elo modu.
 - [ ] Kadro editörü: diziliş seçimi + mevki açılır listeleri, salt-okunur saha görseli, diziliş kontrolü.
 - [ ] "Metinden 11 yapıştır" (bulanık eşleştirme + onay).
 - [x] Sonuç paneli üç sekme; analitik anında, Monte Carlo düğmeyle; önbellek ve ilerleme göstergesi.
@@ -440,11 +440,9 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 
 ## 11. Açık sorular
 
-- Güncel sezon verisi ücretsiz planda geliyor mu? (Faz 0)
-- API-Football oran güncelleme sıklığı? (Faz 0)
-- ClubElo'da TFF 1. Lig kapsamı? (Faz 0)
-
----
+- ~~Güncel sezon verisi ücretsiz planda geliyor mu?~~ Toplu sorguyla hayır, maç kimliğiyle evet (Faz 0 ölçümü). Sonuçlar artık football-data.co.uk'tan güncel geliyor.
+- API-Football oran güncelleme sıklığı: ölçüm yarım kaldı (hesap 2026-12-11 16:15'te askıya alındı). Piyasa kıyası football-data.co.uk kapanış oranlarıyla yapılıyor.
+- ClubElo kapsamı (TFF 1. Lig dahil): bulut ortamından `api.clubelo.com` zaman aşımı/503 veriyor; kullanıcının bilgisayarında denenmeli. Yerine ülke ofsetli kendi Elo'muz kullanılıyor.
 
 ## 12. Karar günlüğü
 
