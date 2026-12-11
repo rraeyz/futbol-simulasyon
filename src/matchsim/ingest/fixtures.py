@@ -1,0 +1,145 @@
+"""API-Football fikstur, kadro, oyuncu istatistigi ve oran kayitlari."""
+
+import sqlite3
+from datetime import UTC, datetime
+
+from matchsim.db import aliases
+
+POS = {"G": "GK", "D": "DF", "M": "MF", "F": "FW"}
+
+
+def now_utc() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def to_utc(iso: str) -> str:
+    return datetime.fromisoformat(iso).astimezone(UTC).isoformat(timespec="seconds")
+
+
+def upsert_fixture(conn: sqlite3.Connection, fx: dict) -> int:
+    lg, f, t, g = fx["league"], fx["fixture"], fx["teams"], fx["goals"]
+    conn.execute(
+        "INSERT INTO leagues (id, name, country, season) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT (id) DO UPDATE SET season = max(season, excluded.season)",
+        (lg["id"], lg["name"], lg.get("country"), lg["season"]),
+    )
+    country = lg.get("country") if lg.get("country") != "World" else None
+    home = aliases.ensure_api_football_team(conn, t["home"]["id"], t["home"]["name"], country)
+    away = aliases.ensure_api_football_team(conn, t["away"]["id"], t["away"]["name"], country)
+    row = (
+        lg["id"],
+        lg["season"],
+        lg.get("round"),
+        to_utc(f["date"]),
+        home,
+        away,
+        f["status"]["short"],
+        g["home"],
+        g["away"],
+    )
+    conn.execute(
+        "INSERT INTO matches (api_id, competition, season, round, kickoff_utc, home_team_id, away_team_id,"
+        " status, home_goals, away_goals) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (api_id) DO UPDATE SET kickoff_utc = excluded.kickoff_utc, status = excluded.status,"
+        " home_goals = excluded.home_goals, away_goals = excluded.away_goals, round = excluded.round",
+        (f["id"], *row),
+    )
+    conn.commit()
+    return conn.execute("SELECT id FROM matches WHERE api_id = ?", (f["id"],)).fetchone()["id"]
+
+
+def _player(conn: sqlite3.Connection, p: dict, team_id: int, pos: str | None) -> int:
+    conn.execute(
+        "INSERT INTO players (api_id, team_id, name, position) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT (api_id) DO UPDATE SET team_id = excluded.team_id,"
+        " position = coalesce(excluded.position, position)",
+        (p["id"], team_id, p["name"], POS.get(pos or "")),
+    )
+    return conn.execute("SELECT id FROM players WHERE api_id = ?", (p["id"],)).fetchone()["id"]
+
+
+def store_lineups(conn: sqlite3.Connection, match_id: int, lineups: list) -> int:
+    """Resmi 11 + yedekler. Donen: kaydedilen oyuncu sayisi."""
+    n, fetched = 0, now_utc()
+    for side in lineups:
+        team_id = aliases.lookup(conn, "api_football", side["team"]["id"])
+        for starter, key in ((1, "startXI"), (0, "substitutes")):
+            for item in side.get(key) or []:
+                p = item["player"]
+                if p.get("id") is None:
+                    continue
+                pid = _player(conn, p, team_id, p.get("pos"))
+                conn.execute(
+                    "INSERT OR IGNORE INTO lineups (match_id, team_id, player_id, is_starter, position,"
+                    " source, fetched_at_utc) VALUES (?, ?, ?, ?, ?, 'api_football', ?)",
+                    (match_id, team_id, pid, starter, POS.get(p.get("pos") or ""), fetched),
+                )
+                n += 1
+    conn.commit()
+    return n
+
+
+def store_player_stats(conn: sqlite3.Connection, match_id: int, teams: list) -> int:
+    n = 0
+    for side in teams:
+        team_id = aliases.lookup(conn, "api_football", side["team"]["id"])
+        for item in side["players"]:
+            s = item["statistics"][0]
+            if item["player"].get("id") is None:
+                continue
+            pid = _player(conn, item["player"], team_id, s["games"].get("position"))
+            cards = (s["cards"].get("yellow") or 0) + (s["cards"].get("red") or 0)
+            conn.execute(
+                "INSERT OR REPLACE INTO player_match_stats (match_id, player_id, minutes, goals, assists,"
+                " shots, shots_on_target, xg, saves, cards) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
+                (
+                    match_id,
+                    pid,
+                    s["games"].get("minutes"),
+                    s["goals"].get("total"),
+                    s["goals"].get("assists"),
+                    s["shots"].get("total"),
+                    s["shots"].get("on"),
+                    s["goals"].get("saves"),
+                    cards,
+                ),
+            )
+            n += 1
+    conn.commit()
+    return n
+
+
+MARKETS = {"Match Winner": "1x2", "Goals Over/Under": "ou", "Both Teams Score": "btts"}
+
+
+def store_odds(conn: sqlite3.Connection, match_id: int, kickoff_utc: str, odds: list) -> int:
+    """Oran anlik goruntusu. Oran yoksa 'missing' satiri yazilir (Bolum 10: kacan mac isaretlenir)."""
+    captured = now_utc()
+    mins = round((datetime.fromisoformat(kickoff_utc) - datetime.now(UTC)).total_seconds() / 60)
+    rows = []
+    for entry in odds:
+        for bm in entry["bookmakers"]:
+            for bet in bm["bets"]:
+                market = MARKETS.get(bet["name"])
+                for v in bet["values"] if market else []:
+                    rows.append(
+                        (
+                            match_id,
+                            bm["name"],
+                            market,
+                            str(v["value"]),
+                            float(v["odd"]),
+                            captured,
+                            mins,
+                            to_utc(entry["update"]),
+                        )
+                    )
+    if not rows:
+        rows.append((match_id, "-", "-", "-", None, captured, mins, None))
+    conn.executemany(
+        "INSERT INTO odds (match_id, bookmaker, market, outcome, price, captured_at_utc,"
+        " minutes_before_kickoff, source_updated_utc, missing) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [(*r, int(r[4] is None)) for r in rows],
+    )
+    conn.commit()
+    return len(rows) if rows[0][4] is not None else 0

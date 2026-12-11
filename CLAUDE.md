@@ -316,11 +316,11 @@ Her faz sonunda kullanıcıya kapı ölçümünü raporla ve onay bekle.
 - [x] **İlk iş, koruyucular:** Ek A'daki `.claude/settings.json`, `.githooks/commit-msg`, `.githooks/pre-commit`; `git config` (Bölüm 0.1); `.gitignore`; `.env.example`. Hook'ların çalıştığını yanlış e-postalı ve `Co-Authored-By` satırlı deneme commitleriyle doğrula (denemeleri sonra geri al).
 - [x] Proje iskeleti: `pyproject.toml` (uv), ruff, pytest, `.github/workflows/ci.yml` (Windows + Linux matrisi).
 - [x] Şema (`schema.sql`) ve `api_usage` kota sayacı.
-- [ ] Sağlayıcı arayüzü (`ingest/providers/`); ilk uygulamalar ücretsiz kaynaklar (API-Football ücretsiz, ClubElo). Ücretli sağlayıcılar için sadece iskelet ve anahtar yoksa atlanan testler.
+- [x] Sağlayıcı arayüzü (`ingest/providers/`); ilk uygulamalar ücretsiz kaynaklar (API-Football ücretsiz, ClubElo). Ücretli sağlayıcılar için sadece iskelet ve anahtar yoksa atlanan testler.
 - [ ] API-Football: **güncel sezonun** kadro ve oyuncu istatistiği geliyor mu? (1 Süper Lig + 1 ŞL maçı)
 - [ ] API-Football oran güncelleme sıklığını ölç.
 - [ ] ClubElo: Elo ve geçmişi çek; Süper Lig ve bu sezonki tüm ŞL/AL takımlarının varlığını, TFF 1. Lig kapsamını raporla.
-- [ ] `team_aliases` eşlemesi; eşleşmeyen isim = hata listesi (`tests/test_aliases.py`).
+- [x] `team_aliases` eşlemesi; eşleşmeyen isim = hata listesi (`tests/test_aliases.py`).
 - [ ] Avrupa dışı bir takımla (örneğin bir Brezilya takımı) Kademe C düşüş yolunu uçtan uca dene.
 - [ ] Oran + kadro toplayıcı: günde 1 fikstür çekimi, her maç için başlamadan 45 dakika önce kayıt (APScheduler).
 

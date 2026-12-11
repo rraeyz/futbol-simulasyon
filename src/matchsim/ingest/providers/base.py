@@ -1,0 +1,109 @@
+"""Ortak saglayici arayuzu: onbellekli GET, kota sayaci, anahtar kontrolu."""
+
+import hashlib
+import json
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+
+import requests
+
+from matchsim import config
+from matchsim.db import repo
+
+
+class MissingKeyError(RuntimeError):
+    """Saglayicinin anahtari .env'de yok."""
+
+
+class QuotaExceededError(RuntimeError):
+    """Gunluk kota siniri doldu."""
+
+
+class ProviderError(RuntimeError):
+    """Kaynak hata dondu (HTTP veya govdedeki hata alani)."""
+
+
+class Provider:
+    """Her kaynak bu sinifi genisletir. Desteklemedigi veri turunde NotImplementedError verir."""
+
+    source: str = ""
+    key_env: str | None = None
+    timeout = 30
+
+    def __init__(self, conn: sqlite3.Connection, raw_dir: Path | None = None):
+        self.conn = conn
+        self.raw_dir = (raw_dir or config.RAW_DIR) / self.source
+
+    # --- ortak veri turleri -------------------------------------------------
+    def fixtures(self, **kw):
+        raise NotImplementedError
+
+    def lineups(self, fixture_id):
+        raise NotImplementedError
+
+    def player_stats(self, fixture_id):
+        raise NotImplementedError
+
+    def odds(self, fixture_id):
+        raise NotImplementedError
+
+    def elo(self, **kw):
+        raise NotImplementedError
+
+    # --- yardimcilar --------------------------------------------------------
+    @property
+    def key(self) -> str | None:
+        return config.env(self.key_env) if self.key_env else None
+
+    def has_key(self) -> bool:
+        return self.key_env is None or self.key is not None
+
+    def quota(self) -> dict:
+        q = dict(config.settings()["quota"].get(self.source, {}))
+        if q.get("limit_env") and config.env(q["limit_env"]):
+            q["daily_limit"] = int(config.env(q["limit_env"]))
+        return q
+
+    def used_today(self) -> int:
+        return repo.usage_today(self.conn, self.source)
+
+    def _check_quota(self, bulk: bool) -> None:
+        q, used = self.quota(), self.used_today()
+        limit = q.get("daily_limit")
+        if limit is not None and used >= limit:
+            raise QuotaExceededError(f"{self.source}: gunluk sinir doldu ({used}/{limit})")
+        stop = q.get("bulk_stop_at")
+        if bulk and stop is not None and used >= stop:
+            raise QuotaExceededError(f"{self.source}: toplu indirme durdu ({used}/{stop})")
+
+    def _cache_path(self, url: str, params: dict | None) -> Path:
+        ident = url + "?" + json.dumps(params or {}, sort_keys=True)
+        return self.raw_dir / f"{hashlib.sha256(ident.encode()).hexdigest()[:24]}.json"
+
+    def get(
+        self,
+        url: str,
+        params: dict | None = None,
+        headers: dict | None = None,
+        cache: bool = True,
+        bulk: bool = False,
+    ) -> tuple[bytes, bool]:
+        """(govde, onbellekten_mi) dondurur. cache=False: degisken veri (oran, gunun fikstur)."""
+        path = self._cache_path(url, params)
+        if cache and path.exists():
+            return path.read_bytes(), True
+        if not self.has_key():
+            raise MissingKeyError(f"{self.source}: {self.key_env} tanimli degil")
+        self._check_quota(bulk)
+        resp = requests.get(url, params=params, headers=headers, timeout=self.timeout)
+        repo.add_usage(self.conn, self.source)
+        if resp.status_code != 200:
+            raise ProviderError(f"{self.source}: HTTP {resp.status_code} {url}")
+        self.raw_dir.mkdir(parents=True, exist_ok=True)
+        if cache:
+            path.write_bytes(resp.content)
+        else:  # anlik goruntuyu zaman damgasiyla sakla, yeniden kullanma
+            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+            path.with_name(f"{path.stem}_{stamp}.json").write_bytes(resp.content)
+        return resp.content, False
