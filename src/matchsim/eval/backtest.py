@@ -58,7 +58,7 @@ def run(
         (league, start, end),
     ):
         closing[mid][outcome] = price
-    vs_market = {"hybrid": [], "market": []}
+    vs_market = {"hybrid": [], "market": [], "market_power": []}
     for wk in sorted(weeks):
         cutoff = f"{wk}T00:00:00+00:00"
         t0 = datetime.fromisoformat(cutoff)
@@ -92,7 +92,9 @@ def run(
             ou["hybrid"].append((oh, over))
             c = closing.get(r[7], {})
             if len(c) == 3:
-                vs_market["market"].append((analytic.shin([c["Home"], c["Draw"], c["Away"]]), o))
+                prices = [c["Home"], c["Draw"], c["Away"]]
+                vs_market["market"].append((analytic.shin(prices), o))
+                vs_market["market_power"].append((analytic.power(prices), o))  # duyarlilik kontrolu
                 vs_market["hybrid"].append((ph, o))
             calib["p"].extend(ph)
             calib["hit"].extend(np.eye(3)[o])

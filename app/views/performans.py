@@ -103,7 +103,9 @@ if st.button("Testi çalıştır", type="primary") or st.session_state.get("perf
         gap = m["hybrid"] - m["market"]
         st.markdown(
             f"**Kapanış oranlarıyla kıyas** ({m['n']} maç): bu model RPS {m['hybrid']:.4f}, piyasa "
-            f"{m['market']:.4f} → piyasa {abs(gap):.4f} {'daha iyi' if gap > 0 else 'daha kötü'}."
+            f"{m['market']:.4f} (Shin; power yöntemiyle {m['market_power']:.4f}) → piyasa {abs(gap):.4f} "
+            f"{'daha iyi' if gap > 0 else 'daha kötü'}. Model piyasayı geçmediği sürece \"değerli seçenek\" "
+            "işareti kapalı kalır."
         )
     st.subheader("Kalibrasyon")
     st.caption("'%60 dediklerimizin %60'ı oldu mu?' Noktalar köşegene ne kadar yakınsa o kadar iyi.")
