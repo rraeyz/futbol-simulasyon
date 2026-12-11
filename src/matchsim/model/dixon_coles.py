@@ -10,10 +10,10 @@ import numpy as np
 from scipy.optimize import minimize
 from scipy.special import gammaln
 
-# Super Lig 2023-24 kayan pencere backtest'iyle ayarlandi (2024-25 ayri test sezonu, Bolum 7).
-XI = 0.005  # gunluk zaman sonumu (~140 gun yari omur)
+# 10 ligin 2024-25 kayan pencere testiyle ayarlandi, 2025-26 ayri sezonda dogrulandi (RPS 0,2045 -> 0,2037).
+XI = 0.003  # gunluk zaman sonumu (~230 gun yari omur)
 L2 = 5.0  # ridge cezasi; az maci olan takimi ortalamaya ceker
-W_DC = 0.4  # lig icinde gol farkinin DC payi; kalani Elo (karma model)
+W_DC = 0.8  # lig icinde gol farkinin DC payi; kalani Elo (karma model)
 
 
 def tau(x, y, lh, la, rho):

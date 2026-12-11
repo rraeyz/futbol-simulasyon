@@ -470,6 +470,9 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 | 2026-12-11 | Otomatik kupon önerisi eklendi (olasılık sıralaması, her maçtan en fazla bir seçenek) | Kullanıcı isteği |
 | 2026-12-11 | Kurulum: Windows'ta Inno Setup `.exe` (yönetici izni yok), Linux'ta `curl … install.sh \| sh`; başlat menüsü/masaüstü kısayolu, tarayıcı kendiliğinden açılır; GitHub Release ile dağıtılır | Kullanıcı isteği |
 | 2026-12-11 | Ücretsiz planda güncel sezon, maç kimliği taramasıyla doldurulur (`ingest/backfill.py`); ücretli planda tek istek | Faz 0 ölçümü: kimlikler lig-sezon başına ardışık blokta; ücretsiz plan dakikada 10 istek |
+| 2026-12-11 | Model parametreleri: zaman sönümü ξ 0,005 → 0,003, gol farkında DC payı 0,4 → 0,8 (ridge 5 aynı) | 10 lig, 2024/25'te ayarlandı (RPS 0,2020 → 0,2005), 2025/26'da doğrulandı (0,2045 → 0,2037; Brier Ü/A 0,2473 → 0,2465) |
+| 2026-12-11 | Dinamik simülasyon katsayıları veriden: ilk yarı payı 0,446, geride +%15, önde −%3, kırmızı kart ×0,65 / ×1,40; etkiler beklenen golü değiştirmez | 19.505 maç (ilk yarı skoru + Pinnacle kapanış oranından çözülen λ) |
+| 2026-12-11 | Dinlenme günü bağlam terimi kapalı | Ablasyon: etki küçük ve anlamsız (−0,08 ± 0,05 gol), kupa maçları veride eksik |
 
 ---
 
