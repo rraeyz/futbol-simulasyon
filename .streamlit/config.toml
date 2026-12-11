@@ -1,0 +1,18 @@
+# Iki tema birlikte tanimli: gece/gunduz gecisi sag ustteki menu > Settings'ten (varsayilan: sistem).
+[theme.light]
+primaryColor = "#0b7a4b"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f1f5f2"
+textColor = "#14211a"
+
+[theme.dark]
+primaryColor = "#3ecf8e"
+backgroundColor = "#0f1512"
+secondaryBackgroundColor = "#1a231e"
+textColor = "#e6efe9"
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
