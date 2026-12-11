@@ -20,7 +20,7 @@ def team_tier(conn: sqlite3.Connection, team_id: int, before_utc: str) -> tuple[
         (team_id, before_utc),
     ).fetchone()
     if stats["n"] >= MIN_STAT_MATCHES:
-        return ("A" if stats["nxg"] else "B"), f"{stats['n']} macta oyuncu istatistigi"
+        return ("A" if stats["nxg"] else "B"), f"{stats['n']} maçta oyuncu istatistiği"
     if conn.execute("SELECT 1 FROM elo WHERE team_id = ? AND date < ?", (team_id, before_utc)).fetchone():
         return "C", "Elo modu (ClubElo)"
     n = conn.execute(
@@ -29,5 +29,5 @@ def team_tier(conn: sqlite3.Connection, team_id: int, before_utc: str) -> tuple[
         (team_id, team_id, before_utc),
     ).fetchone()[0]
     if n >= MIN_LEAGUE_MATCHES:
-        return "C", f"ClubElo'da yok; kendi liginin {n} mac sonucu"
-    return "M", "veri yok; kullanici girisi gerekli"
+        return "C", f"ClubElo puanı yok; kendi liginin {n} maç sonucu"
+    return "M", "yeterli veri yok; kullanıcı girişi önerilir"

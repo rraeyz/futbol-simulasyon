@@ -13,6 +13,10 @@ class FakeApi:
         self.calls.append(("fixtures", day))
         return self.by_day.get(day, [])
 
+    def fixtures(self, league, season):  # sezon doldurma: plan izin veriyormus gibi
+        self.calls.append(("season", league, season))
+        return []
+
     def player_stats(self, fid):
         self.calls.append(("stats", fid))
         return STATS
@@ -52,7 +56,8 @@ def test_daily_job(conn):
     )
     sched = FakeSched()
     rep = scheduler.daily_job(conn, api, sched)
-    assert rep == {"matches": 3, "scheduled": 1, "stats": 1, "missed": 0}
+    assert rep == {"matches": 3, "scheduled": 1, "stats": 1, "missed": 0, "backfill_203": 0}
+    assert ("season", 203, 2026) in api.calls
     assert ("stats", 1) in api.calls and ("stats", 2) not in api.calls  # sadece Super Lig
     run_at, fid = sched.jobs[0]
     assert fid == 3 and abs((datetime.fromisoformat(later) - run_at).total_seconds() - 45 * 60) < 1

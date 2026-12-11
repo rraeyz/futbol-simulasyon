@@ -130,7 +130,7 @@ match_simulator/
 | Kaynak | Ne verir | Sınır | Rol |
 | --- | --- | --- | --- |
 | API-Football (ücretsiz plan) | Fikstür, kadro, sakat/cezalı, oyuncu maç istatistikleri, maç öncesi oranlar | 100 istek/gün | Kadro katmanı ve oranlar; maç başına talep üzerine |
-| ClubElo (CSV API, `soccerdata` veya `penaltyblog` ile) | Avrupa kulüpleri için günlük Elo ve geçmişi, tek ölçekte | Ücretsiz; robots.txt otomatik çekmeye izin veriyor | Takım gücü başlangıcı; ŞL/AL için ligler arası köprü |
+| ClubElo (CSV API) | Avrupa kulüpleri için günlük Elo ve geçmişi, tek ölçekte | Ücretsiz; robots.txt otomatik çekmeye izin veriyor | Takım gücü başlangıcı; ŞL/AL için ligler arası köprü |
 | football-data.org (ücretsiz) | 12 büyük turnuvanın sonuç ve fikstürü | 10 istek/dakika, oyuncu istatistiği yok | Yedek sonuç verisi |
 | Open-Meteo | Maç saati hava durumu | Ticari olmayan kullanımda ücretsiz | İklim faktörü |
 | Kullanıcı girişi | Kadro, oyuncu puanı (1–10) | — | Kademe M |
@@ -158,7 +158,7 @@ match_simulator/
 
 **Oranlar:** ücretsiz geçmiş kapanış oranı arşivi yok. Arşivi **ileriye doğru kendimiz toplarız**: zamanlayıcı günde bir kez o günün maçlarını çeker; her maç için **başlamadan 45 dakika önce** tek seferlik görev oranları ve resmi 11'i birlikte kaydeder (maç başına ~2 istek). Toplama Faz 0'da başlar; piyasa kıyası birkaç ay veri biriktikten sonra anlamlıdır.
 
-**Marj temizleme:** oranlar `penaltyblog.implied.calculate_implied(..., method="shin")` ile olasılığa çevrilir. `power` yöntemi duyarlılık kontrolü olarak yan yana hesaplanır. Basit 1/oran normalizasyonu kullanılmaz (dengesiz maçlarda zayıf tarafı şişirir).
+**Marj temizleme:** oranlar Shin yöntemiyle (`sim/analytic.py: shin`) olasılığa çevrilir. `power` yöntemi duyarlılık kontrolü olarak yan yana hesaplanır. Basit 1/oran normalizasyonu kullanılmaz (dengesiz maçlarda zayıf tarafı şişirir).
 
 **Eşleşmeyen takım = hata.** ClubElo, API-Football ve oran kaynağındaki isim/ID'ler `team_aliases` tablosu üzerinden iç `team_id`'ye bağlanır. Eşleşmeyen bir isim **asla sessizce NULL olmaz**: yükleme durur, eşleşmeyenler listelenir, kullanıcı elle eşler.
 
@@ -210,7 +210,7 @@ Temel tablolar ve anahtar sütunlar (gerektikçe sütun eklenir, tablo çıkarı
 λ_dep = exp(μ_lig          + α_dep − β_ev  + Δkadro_dep + Δbağlam_dep)
 ```
 
-**Katman 1 — takım baz modeli.** Zaman ağırlıklı Dixon-Coles (`penaltyblog`): α (hücum), β (savunma), lige özgü μ (gol ortalaması), γ (ev avantajı; tarafsız sahada 0), ρ (düşük skor düzeltmesi). Veri: son 2–3 sezonun sonuçları (+ varsa takım xG'si). μ, γ, ρ her lig ve sezon için ayrı tahmin edilir.
+**Katman 1 — takım baz modeli.** Zaman ağırlıklı Dixon-Coles (`model/dixon_coles.py`, NumPy/SciPy): α (hücum), β (savunma), lige özgü μ (gol ortalaması), γ (ev avantajı; tarafsız sahada 0), ρ (düşük skor düzeltmesi). Veri: son 2–3 sezonun sonuçları (+ varsa takım xG'si). μ, γ, ρ her lig ve sezon için ayrı tahmin edilir.
 
 **ŞL/AL köprüsü (çekirdek parça).** ŞL/AL maçlarının neredeyse hepsi ligler arasıdır. Tek bir Elo puanı hücum ile savunmayı ayırmaz; bu yüzden iş ikiye bölünür:
 
@@ -349,9 +349,9 @@ Her faz sonunda kullanıcıya kapı ölçümünü raporla ve onay bekle.
 ### Faz 1 — Baz model ve test hattı (Hafta 2–3)
 
 - [ ] Süper Lig son 3 sezon sonuçları; ŞL/AL rakiplerinin lig sonuçları.
-- [ ] Zaman ağırlıklı Dixon-Coles; lig bazlı μ, γ, ρ.
-- [ ] ŞL/AL köprüsü: Elo'dan gol farkı, lig parametrelerinden toplam gol.
-- [ ] Analitik skor matrisi ve tüm maç çıktıları.
+- [x] Zaman ağırlıklı Dixon-Coles; lig bazlı μ, γ, ρ.
+- [x] ŞL/AL köprüsü: Elo'dan gol farkı, lig parametrelerinden toplam gol.
+- [x] Analitik skor matrisi ve tüm maç çıktıları.
 - [ ] Kayan pencere backtest; RPS, log-loss, Brier; kalibrasyon grafiği; Elo kıyası.
 - [ ] CLI: `python -m matchsim predict --home <takım> --away <takım>`.
 
@@ -444,6 +444,9 @@ Her faz sonunda kullanıcıya kapı ölçümünü raporla ve onay bekle.
 | 2026-12-11 | Eksik veride simülasyon durmaz; alt kademeye düşer, eksik olan ve nedeni ekranda yazar | Kullanıcı isteği |
 | 2026-12-11 | Arayüz: yaklaşan maç kartları + serbest takım arama, kalıcı simülasyon geçmişi, dizilişe göre karşılıklı kadro görünümü (fotoğraf, yoksa silüet) | Kullanıcı isteği |
 | 2026-12-11 | Kullanıcı gerekirse aylık en fazla 20 $'lık bir veri planı alabilir; satın alma kararı her zaman kullanıcınındır | Kullanıcı kararı |
+| 2026-12-11 | Kullanıcı tam yetki verdi: program tek bir veri sağlayıcısına bağlı kalmadan bitirilecek; fazlar onay beklemeden sırayla ilerler, her fazın kapı ölçümü yine yapılıp raporlanır | Kullanıcı kararı |
+| 2026-12-11 | `penaltyblog` yerine Dixon-Coles, Shin ve power yöntemleri NumPy/SciPy ile projede yazıldı (testli) | penaltyblog 1.13 yirmiden fazla ağır paket getiriyor (kazıma kütüphaneleri, Jupyter bileşenleri, kaleido); Bölüm 0.3 ağır bağımlılığı yasaklıyor |
+| 2026-12-11 | Ücretsiz planda güncel sezon, maç kimliği taramasıyla doldurulur (`ingest/backfill.py`); ücretli planda tek istek | Faz 0 ölçümü: kimlikler lig-sezon başına ardışık blokta; ücretsiz plan dakikada 10 istek |
 
 ---
 

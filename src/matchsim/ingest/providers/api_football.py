@@ -1,6 +1,7 @@
 """API-Football v3 (api-sports.io). Ucretsiz plan: 100 istek/gun."""
 
 import json
+import time
 
 from matchsim.ingest.providers.base import Provider, ProviderError
 
@@ -12,18 +13,22 @@ class ApiFootball(Provider):
     key_env = "API_FOOTBALL_KEY"
 
     def call(self, endpoint: str, params: dict, cache: bool = True, bulk: bool = False) -> list:
-        body, _ = self.get(
-            f"{BASE}/{endpoint}",
-            params,
-            headers={"x-apisports-key": self.key or ""},
-            cache=cache,
-            bulk=bulk,
-        )
-        data = json.loads(body)
-        if data.get("errors"):  # hata govdede, HTTP 200 ile gelir
-            self._cache_path(f"{BASE}/{endpoint}", params).unlink(missing_ok=True)
+        for attempt in range(3):
+            body, _ = self.get(
+                f"{BASE}/{endpoint}",
+                params,
+                headers={"x-apisports-key": self.key or ""},
+                cache=cache,
+                bulk=bulk,
+            )
+            data = json.loads(body)
+            if not data.get("errors"):  # hata govdede, HTTP 200 ile gelir
+                return data["response"]
+            self._cache_path(f"{BASE}/{endpoint}", params).unlink(missing_ok=True)  # hata onbellege girmez
+            if isinstance(data["errors"], dict) and "rateLimit" in data["errors"] and attempt < 2:
+                time.sleep(61)  # dakikalik sinir: bekle, tekrar dene
+                continue
             raise ProviderError(f"api_football {endpoint}: {data['errors']}")
-        return data["response"]
 
     def league(self, league_id: int) -> dict:
         """Lig ve sezonlari; her sezonun 'coverage' alani ucretsiz planda neyin geldigini soyler."""

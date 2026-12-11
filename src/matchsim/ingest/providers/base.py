@@ -3,6 +3,8 @@
 import hashlib
 import json
 import sqlite3
+import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -30,6 +32,8 @@ class Provider:
     source: str = ""
     key_env: str | None = None
     timeout = 30
+    _last_request: dict[str, float] = {}  # kaynak -> son istek zamani (dakikalik sinir icin)
+    _lock = threading.Lock()
 
     def __init__(self, conn: sqlite3.Connection, raw_dir: Path | None = None):
         self.conn = conn
@@ -77,6 +81,16 @@ class Provider:
         if bulk and stop is not None and used >= stop:
             raise QuotaExceededError(f"{self.source}: toplu indirme durdu ({used}/{stop})")
 
+    def _throttle(self) -> None:
+        per_minute = self.quota().get("per_minute")
+        if not per_minute:
+            return
+        with Provider._lock:
+            wait = Provider._last_request.get(self.source, 0) + 60 / per_minute - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            Provider._last_request[self.source] = time.monotonic()
+
     def _cache_path(self, url: str, params: dict | None) -> Path:
         ident = url + "?" + json.dumps(params or {}, sort_keys=True)
         return self.raw_dir / f"{hashlib.sha256(ident.encode()).hexdigest()[:24]}.json"
@@ -96,6 +110,7 @@ class Provider:
         if not self.has_key():
             raise MissingKeyError(f"{self.source}: {self.key_env} tanimli degil")
         self._check_quota(bulk)
+        self._throttle()
         resp = requests.get(url, params=params, headers=headers, timeout=self.timeout)
         repo.add_usage(self.conn, self.source)
         if resp.status_code != 200:

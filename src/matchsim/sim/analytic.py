@@ -1,0 +1,80 @@
+"""Analitik mod: lambda'lardan Dixon-Coles skor matrisi (0-10 x 0-10) ve tum pazarlar."""
+
+import numpy as np
+from scipy.stats import poisson
+
+from matchsim.model.dixon_coles import tau
+
+MAX_GOALS = 10
+GOALS = np.arange(MAX_GOALS + 1)
+
+
+def score_matrix(lh: float, la: float, rho: float = 0.0) -> np.ndarray:
+    m = np.outer(poisson.pmf(GOALS, lh), poisson.pmf(GOALS, la))
+    x, y = np.meshgrid(GOALS, GOALS, indexing="ij")
+    m *= tau(x, y, np.full_like(m, lh), np.full_like(m, la), rho)
+    return m / m.sum()
+
+
+def markets(m: np.ndarray) -> dict:
+    x, y = np.meshgrid(GOALS, GOALS, indexing="ij")
+    tot = x + y
+    p_home, p_draw, p_away = m[x > y].sum(), m[x == y].sum(), m[x < y].sum()
+    order = np.argsort(m, axis=None)[::-1][:10]
+    return {
+        "1x2": {"1": p_home, "X": p_draw, "2": p_away},
+        "double_chance": {"1X": p_home + p_draw, "12": p_home + p_away, "X2": p_draw + p_away},
+        "over_under": {f"{k}.5": {"alt": m[tot <= k].sum(), "ust": m[tot > k].sum()} for k in range(5)},
+        "btts": {"var": m[(x > 0) & (y > 0)].sum(), "yok": m[(x == 0) | (y == 0)].sum()},
+        "top_scores": [(int(i // m.shape[1]), int(i % m.shape[1]), float(m.flat[i])) for i in order],
+        "home_goals": m.sum(axis=1),
+        "away_goals": m.sum(axis=0),
+        "exp_goals": (float((m.sum(axis=1) * GOALS).sum()), float((m.sum(axis=0) * GOALS).sum())),
+    }
+
+
+def ht_ft(lh: float, la: float, first_half: float = 0.45) -> dict:
+    """Ilk yari / mac sonucu (yarilar bagimsiz Poisson kabul edilir; DC duzeltmesi uygulanmaz)."""
+    h1 = score_matrix(lh * first_half, la * first_half)
+    h2 = score_matrix(lh * (1 - first_half), la * (1 - first_half))
+    x, y = np.meshgrid(GOALS, GOALS, indexing="ij")
+    res = lambda d: np.where(d > 0, 0, np.where(d == 0, 1, 2))  # noqa: E731 0=1, 1=X, 2=2
+    r1 = res(x - y)
+    out = np.zeros((3, 3))
+    for i in range(3):
+        a = np.where(r1 == i, h1, 0)  # ilk yari skor dagilimi, bu sonucla
+        d1 = np.array([a[x - y == d].sum() for d in range(-MAX_GOALS, MAX_GOALS + 1)])
+        d2 = np.array([h2[x - y == d].sum() for d in range(-MAX_GOALS, MAX_GOALS + 1)])
+        total = np.convolve(d1, d2)  # mac sonu gol farki dagilimi
+        diffs = np.arange(-2 * MAX_GOALS, 2 * MAX_GOALS + 1)
+        out[i] = [total[diffs > 0].sum(), total[diffs == 0].sum(), total[diffs < 0].sum()]
+    labels = ["1", "X", "2"]
+    return {f"{labels[i]}/{labels[j]}": float(out[i, j]) for i in range(3) for j in range(3)}
+
+
+def fair_odds(p: float) -> float | None:
+    return round(1 / p, 2) if p > 0 else None
+
+
+def shin(odds: list[float]) -> list[float]:
+    """Shin (1993) yontemiyle marjdan arindirilmis olasiliklar (Jullien-Salanie cozumu)."""
+    pi = 1 / np.asarray(odds, float)
+    s = pi.sum()
+    if s <= 1:
+        return (pi / s).tolist()
+    lo, hi = 0.0, 0.5
+    for _ in range(100):  # z icin ikiye bolme: olasiliklarin toplami 1 olmali
+        z = (lo + hi) / 2
+        p = (np.sqrt(z**2 + 4 * (1 - z) * pi**2 / s) - z) / (2 * (1 - z))
+        lo, hi = (z, hi) if p.sum() > 1 else (lo, z)
+    return (p / p.sum()).tolist()
+
+
+def power(odds: list[float]) -> list[float]:
+    """Power yontemi (duyarlilik kontrolu): p_i = pi_i^k, toplam 1."""
+    pi = 1 / np.asarray(odds, float)
+    lo, hi = 1.0, 10.0
+    for _ in range(100):
+        k = (lo + hi) / 2
+        lo, hi = (k, hi) if (pi**k).sum() > 1 else (lo, k)
+    return (pi**k / (pi**k).sum()).tolist()

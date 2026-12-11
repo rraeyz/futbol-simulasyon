@@ -26,7 +26,7 @@ def test_tier_c_fallback_and_m(conn):
     team = _season(conn, 12)
     assert team_tier(conn, team, "2024-06-01T00:00:00+00:00") == (
         "C",
-        "ClubElo'da yok; kendi liginin 12 mac sonucu",
+        "ClubElo puanı yok; kendi liginin 12 maç sonucu",
     )
     assert team_tier(conn, team, "2024-05-01T00:00:00+00:00")[0] == "M"
 

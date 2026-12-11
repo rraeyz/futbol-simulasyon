@@ -2,8 +2,8 @@ timezone: Europe/Istanbul
 
 # Kaynak basina gunluk istek siniri (Ayarlar'dan degistirilebilir; .env degiskeni varsa o gecerli).
 quota:
-  api_football: {daily_limit: 100, bulk_stop_at: 80, limit_env: API_FOOTBALL_DAILY_LIMIT}
-  football_data_org: {daily_limit: 14400}
+  api_football: {daily_limit: 100, bulk_stop_at: 80, per_minute: 9, limit_env: API_FOOTBALL_DAILY_LIMIT}
+  football_data_org: {daily_limit: 14400, per_minute: 10}
   clubelo: {daily_limit: 1000}
 
 # API-Football lig kimlikleri (/leagues ve /fixtures istekleriyle dogrulandi, 2026-12-11).
@@ -19,5 +19,6 @@ collector:
   daily_fixture_hour_utc: 6
   competitions: [203, 2, 3]   # oran + resmi 11 toplanan turnuvalar
   stats_competitions: [203]   # ertesi gun oyuncu istatistigi (once sadece Super Lig)
+  backfill_competitions: [203] # guncel sezonun tum fiksturu (ucretsiz planda kimlik taramasi)
 
 probability_tiers: {high: 0.75, balanced: 0.55}

@@ -1,0 +1,70 @@
+import numpy as np
+import pytest
+
+from matchsim.model import dixon_coles, elo
+from matchsim.sim import analytic
+
+
+def synthetic_league(n_teams=12, seasons=3, seed=1):
+    rng = np.random.default_rng(seed)
+    att = rng.normal(0, 0.3, n_teams)
+    att -= att.mean()
+    dfn = rng.normal(0, 0.3, n_teams)
+    dfn -= dfn.mean()
+    mu, home = 0.15, 0.25
+    rows = []
+    for s in range(seasons):
+        for h in range(n_teams):
+            for a in range(n_teams):
+                if h != a:
+                    lh, la = np.exp(mu + home + att[h] - dfn[a]), np.exp(mu + att[a] - dfn[h])
+                    rows.append((h, a, rng.poisson(lh), rng.poisson(la), (seasons - s) * 120))
+    return att, dfn, mu, home, np.array(rows)
+
+
+def test_dixon_coles_recovers_parameters():
+    att, dfn, mu, home, r = synthetic_league()
+    m = dixon_coles.fit(r[:, 0], r[:, 1], r[:, 2], r[:, 3], r[:, 4], xi=0.0, l2=0.01)
+    assert abs(m.home - home) < 0.08
+    assert abs(m.mu - mu) < 0.08
+    assert np.corrcoef(m.att, att)[0, 1] > 0.8 and np.corrcoef(m.defence, dfn)[0, 1] > 0.8
+    lh, la = m.lambdas(0, 1)
+    assert lh > 0 and la > 0 and m.lambdas(0, 1, neutral=True)[0] < lh
+
+
+def test_score_matrix_and_markets_consistent():
+    m = analytic.score_matrix(1.6, 1.1, rho=-0.08)
+    assert m.shape == (11, 11) and abs(m.sum() - 1) < 1e-12
+    k = analytic.markets(m)
+    assert abs(sum(k["1x2"].values()) - 1) < 1e-9
+    assert k["1x2"]["1"] > k["1x2"]["2"]
+    for v in k["over_under"].values():
+        assert abs(v["alt"] + v["ust"] - 1) < 1e-9
+    assert abs(k["exp_goals"][0] - 1.6) < 0.05  # rho sadece dusuk skorlari kaydirir
+    ht = analytic.ht_ft(1.6, 1.1)
+    assert abs(sum(ht.values()) - 1) < 1e-6
+    mp = analytic.markets(analytic.score_matrix(1.6, 1.1))
+    assert abs(ht["1/1"] + ht["X/1"] + ht["2/1"] - mp["1x2"]["1"]) < 1e-3
+
+
+def test_rho_zero_is_independent_poisson():
+    from scipy.stats import poisson
+
+    m = analytic.score_matrix(1.3, 0.9, 0.0)
+    assert m[2, 1] == pytest.approx(poisson.pmf(2, 1.3) * poisson.pmf(1, 0.9), rel=1e-6)
+
+
+def test_shin_and_power_remove_margin():
+    odds = [1.25, 6.0, 12.0]
+    for f in (analytic.shin, analytic.power):
+        p = f(odds)
+        assert abs(sum(p) - 1) < 1e-9
+        naive = np.array([1 / o for o in odds]) / sum(1 / o for o in odds)
+        assert p[0] > naive[0] and p[2] < naive[2]  # favori-surpriz yanliligi duzeltilir
+    assert analytic.fair_odds(0.25) == 4.0
+
+
+def test_elo_updates_and_supremacy():
+    r, diffs = elo.run([(1, 2, 3, 0, False), (2, 1, 1, 1, False)])
+    assert r[1] > 1500 > r[2] and diffs[0] == elo.HOME_ADV
+    assert elo.fit_per_100([100, -100, 200], [1, -1, 2]) == pytest.approx(1.0)

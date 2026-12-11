@@ -14,6 +14,7 @@ from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
 
 from matchsim import config
+from matchsim.ingest import backfill
 from matchsim.ingest import fixtures as store
 from matchsim.ingest.providers.api_football import ApiFootball
 from matchsim.ingest.providers.base import ProviderError, QuotaExceededError
@@ -77,6 +78,15 @@ def daily_job(conn: sqlite3.Connection, api: ApiFootball, scheduler=None) -> dic
             elif kickoff <= now:
                 mark_missed(conn, match_id, kickoff.isoformat())
                 report["missed"] += 1
+    for league in cfg.get("backfill_competitions", []):  # kalan kotayla sezonu tamamla
+        season = conn.execute("SELECT max(season) FROM matches WHERE competition = ?", (league,)).fetchone()[
+            0
+        ]
+        if season is not None:
+            try:
+                report[f"backfill_{league}"] = backfill.load_season(conn, api, league, season)["matches"]
+            except ProviderError as e:
+                log.warning("doldurma %s: %s", league, e)
     log.info("gunluk is: %s", report)
     return report
 
