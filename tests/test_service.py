@@ -1,6 +1,7 @@
 import sqlite3
 
 import numpy as np
+import pytest
 
 from matchsim import service
 from matchsim.db import repo
@@ -131,3 +132,48 @@ def test_season_outlook_remaining_pairs(conn, monkeypatch):
     assert (r["played"], r["remaining"]) == (2, 10)  # 4 takim x 3 rakip - 2
     probs = [row["champion"] for row in r["table"]]
     assert abs(sum(probs) - 1) < 1e-9 and r["table"][0]["team"] == "t0"
+
+
+def test_refresh_predictions_locks_started(conn, monkeypatch):
+    from matchsim.model.lambdas import Prediction
+
+    h = conn.execute("INSERT INTO teams (name) VALUES ('h')").lastrowid
+    a = conn.execute("INSERT INTO teams (name) VALUES ('a')").lastrowid
+    mid = conn.execute(
+        "INSERT INTO matches (competition, kickoff_utc, home_team_id, away_team_id, status)"
+        " VALUES (203, strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now', '+2 hours'), ?, ?, 'NS')",
+        (h, a),
+    ).lastrowid
+    monkeypatch.setattr(
+        service,
+        "predict",
+        lambda *a, **k: Prediction(1.5, 1.0, 0.0, "t", {"home": ("C", ""), "away": ("B", "")}),
+    )
+    assert service.refresh_predictions(conn) == {"updated": 1, "locked": 0}
+    assert service.refresh_predictions(conn)["updated"] == 1  # ayni satir guncellenir, yenisi eklenmez
+    assert conn.execute("SELECT count(*), max(data_tier) FROM predictions").fetchone()[:] == (1, "C")
+    conn.execute("UPDATE matches SET kickoff_utc = '2020-01-01T00:00:00+00:00' WHERE id = ?", (mid,))
+    assert service.refresh_predictions(conn)["locked"] == 1
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE predictions SET p_home = 0.9")
+
+
+def test_season_outlook_pinned_changes_odds(conn, monkeypatch):
+    from matchsim.model.lambdas import Prediction
+
+    t = [
+        conn.execute("INSERT INTO teams (name, country) VALUES (?, 'X')", (f"t{i}",)).lastrowid
+        for i in range(4)
+    ]
+    conn.execute("INSERT INTO leagues (id, name, country, season) VALUES (500, 'L', 'X', 2026)")
+    for h, a in ((t[0], t[1]), (t[2], t[3])):
+        conn.execute(
+            "INSERT INTO matches (competition, season, kickoff_utc, home_team_id, away_team_id, status,"
+            " home_goals, away_goals) VALUES (500, 2026, '2026-09-01T15:00:00+00:00', ?, ?, 'FT', 1, 1)",
+            (h, a),
+        )
+    monkeypatch.setattr(service, "predict", lambda *a, **k: Prediction(1.4, 1.1, 0.0, "t", {}))
+    base = {r["team"]: r["champion"] for r in service.season_outlook(conn, 500, n=2000)["table"]}
+    pins = {(t[3], o): (5, 0) for o in t[:3]} | {(o, t[3]): (0, 5) for o in t[:3] if o != t[2]}
+    r = service.season_outlook(conn, 500, n=2000, pinned=pins)
+    assert r["pinned"] == len(pins) and {x["team"]: x["champion"] for x in r["table"]}["t3"] > base["t3"]

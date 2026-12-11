@@ -2,6 +2,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+from matchsim import service
 from matchsim.db import repo
 from matchsim.eval import backtest
 
@@ -13,6 +14,51 @@ st.caption(
     "piyasasının maç başlamadan hemen önceki fiyatlarıdır (Pinnacle, marjı Shin yöntemiyle arındırılmış)."
 )
 
+st.subheader("Tahmin günlüğü")
+st.caption(
+    "Program açıkken yaklaşan maçların tahmini her saat güncellenir ve maç başladığı anda kilitlenir; "
+    "kilitli tahmin bir daha değiştirilemez. Sonuçlar geldikçe gerçek başarı burada birikir."
+)
+log = service.prediction_log(conn)
+done = [r for r in log if "rps" in r]
+c1, c2, c3 = st.columns(3)
+c1.metric("Kilitli tahmin", len(log))
+c2.metric("Sonuçlanan", len(done))
+if done:
+    c3.metric("Ortalama RPS", f"{sum(r['rps'] for r in done) / len(done):.4f}")
+    both = [r for r in done if "market_rps" in r]
+    if both:
+        st.caption(
+            f"Kapanış oranı olan {len(both)} maçta: model {sum(r['rps'] for r in both) / len(both):.4f}, "
+            f"piyasa {sum(r['market_rps'] for r in both) / len(both):.4f}"
+        )
+    table = pd.DataFrame(
+        [
+            {
+                "Maç": f"{r['home']} – {r['away']}",
+                "Lig": r["league"],
+                "1": r["p_home"],
+                "X": r["p_draw"],
+                "2": r["p_away"],
+                "Skor": f"{r['home_goals']}-{r['away_goals']}",
+                "RPS": r["rps"],
+            }
+            for r in reversed(done[-200:])
+        ]
+    )
+    pcol = st.column_config.NumberColumn(format="percent")
+    st.dataframe(
+        table,
+        hide_index=True,
+        width="stretch",
+        column_config={"1": pcol, "X": pcol, "2": pcol, "RPS": st.column_config.NumberColumn(format="%.3f")},
+    )
+elif log:
+    st.info("Kilitlenen maçların sonuçları geldikçe başarı burada görünecek.")
+else:
+    st.info("Henüz kilitli tahmin yok. Program açık kaldıkça yaklaşan maçların tahminleri kaydedilir.")
+
+st.subheader("Geçmiş sezon testi")
 leagues = conn.execute(
     "SELECT l.id, l.name, l.country FROM leagues l WHERE coalesce(l.country, 'World') != 'World'"
     " ORDER BY l.id != 203, l.name"

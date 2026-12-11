@@ -203,7 +203,9 @@ def suggest_coupon(
     return {"picks": sorted(chosen, key=lambda c: c["kickoff_utc"]), "p": total, "candidates": len(cands)}
 
 
-def season_outlook(conn: sqlite3.Connection, competition: int, n: int | None = None) -> dict:
+def season_outlook(
+    conn: sqlite3.Connection, competition: int, n: int | None = None, pinned: dict | None = None
+) -> dict:
     """Ligin guncel sezonunu sonuna kadar simule eder.
 
     Cift devreli lig: oynanmamis her ev-deplasman cifti kalan mactir.
@@ -241,8 +243,19 @@ def season_outlook(conn: sqlite3.Connection, competition: int, n: int | None = N
             "tiebreakers": ["goal_difference", "goals_for"],
             "places": {"champion": [1], "top4": [1, 2, 3, 4], "relegation": [T - 2, T - 1, T]},
         }
-    res = season.simulate(teams, played, remaining, n or cfg["n_season"], cfg["seed"], rules["tiebreakers"])
+    pins = {i: pinned[(h, a)] for i, (h, a, _, _) in enumerate(remaining) if pinned and (h, a) in pinned}
+    res = season.simulate(
+        teams, played, remaining, n or cfg["n_season"], cfg["seed"], rules["tiebreakers"], pinned=pins
+    )
     names = {t: team_info(conn, t)["name"] for t in teams}
+    upcoming_pairs = [
+        (r[0], r[1], r[2])
+        for r in conn.execute(
+            "SELECT home_team_id, away_team_id, kickoff_utc FROM matches WHERE competition = ? AND season = ?"
+            " AND home_goals IS NULL ORDER BY kickoff_utc",
+            (competition, year),
+        )
+    ]
     table = []
     for i, t in enumerate(res.teams):
         row = {"team": names[t], "points": int(res.current_points[i]), "xpts": float(res.expected_points[i])}
@@ -258,4 +271,89 @@ def season_outlook(conn: sqlite3.Connection, competition: int, n: int | None = N
         "positions": res.position_probs[order].tolist(),
         "places": list(rules["places"]),
         "generic_rules": competition != 203,
+        "teams": {t: names[t] for t in teams},
+        "fixtures": upcoming_pairs,  # takvimi bilinen kalan maclar (sabitleme icin)
+        "pinned": len(pins),
     }
+
+
+def refresh_predictions(conn: sqlite3.Connection, hours: int = 48) -> dict:
+    """Yaklasan maclarin tahminlerini gunceller; baslamis maclarinkini kilitler (CLAUDE.md 0.3).
+
+    Kilitli satir veritabani tetikleyicisiyle korunur: mac basladiktan sonra degistirilemez/silinemez.
+    """
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    locked = conn.execute(
+        "UPDATE predictions SET locked = 1 WHERE locked = 0 AND match_id IN"
+        " (SELECT id FROM matches WHERE kickoff_utc <= ?)",
+        (now,),
+    ).rowcount
+    seed = config.settings()["simulation"]["seed"]
+    n = 0
+    for m in upcoming(conn, days=max(1, hours // 24), limit=2000):
+        p = predict(conn, m["home_team_id"], m["away_team_id"], m["kickoff_utc"])
+        k = analytic.markets(analytic.score_matrix(p.lambda_home, p.lambda_away, p.rho))
+        tier = max(p.tiers["home"][0], p.tiers["away"][0], key="ABCM".index)  # zayif olan belirler
+        values = (
+            p.model_version,
+            now,
+            seed,
+            p.lambda_home,
+            p.lambda_away,
+            k["1x2"]["1"],
+            k["1x2"]["X"],
+            k["1x2"]["2"],
+            k["over_under"]["2.5"]["ust"],
+            k["btts"]["var"],
+            json.dumps(_jsonable(k["top_scores"][:10])),
+            tier,
+        )
+        cur = conn.execute(
+            "UPDATE predictions SET model_version = ?, created_at_utc = ?, seed = ?, lambda_home = ?,"
+            " lambda_away = ?, p_home = ?, p_draw = ?, p_away = ?, p_over25 = ?, p_btts = ?, scores_json = ?,"
+            " data_tier = ? WHERE match_id = ? AND locked = 0",
+            (*values, m["id"]),
+        )
+        if cur.rowcount == 0:
+            conn.execute(
+                "INSERT INTO predictions (model_version, created_at_utc, seed, lambda_home, lambda_away,"
+                " p_home, p_draw, p_away, p_over25, p_btts, scores_json, data_tier, match_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (*values, m["id"]),
+            )
+        n += 1
+    conn.commit()
+    return {"updated": n, "locked": locked}
+
+
+def prediction_log(conn: sqlite3.Connection) -> list[dict]:
+    """Kilitli tahminler + gercek sonuc + varsa kapanis orani (Pinnacle, Shin)."""
+    rows = conn.execute(
+        "SELECT p.match_id, m.kickoff_utc, l.name AS league, m.home_team_id, m.away_team_id, m.home_goals,"
+        " m.away_goals, p.p_home, p.p_draw, p.p_away, p.p_over25, p.model_version FROM predictions p"
+        " JOIN matches m ON m.id = p.match_id LEFT JOIN leagues l ON l.id = m.competition"
+        " WHERE p.locked = 1 ORDER BY m.kickoff_utc"
+    ).fetchall()
+    from matchsim.eval import metrics
+
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["home"], d["away"] = (
+            team_info(conn, r["home_team_id"])["name"],
+            team_info(conn, r["away_team_id"])["name"],
+        )
+        if r["home_goals"] is not None:
+            o = 0 if r["home_goals"] > r["away_goals"] else 1 if r["home_goals"] == r["away_goals"] else 2
+            d["rps"] = metrics.rps([r["p_home"], r["p_draw"], r["p_away"]], o)
+            odds = dict(
+                conn.execute(
+                    "SELECT outcome, price FROM odds WHERE match_id = ? AND bookmaker = 'Pinnacle'"
+                    " AND market = '1x2' AND minutes_before_kickoff = 0",
+                    (r["match_id"],),
+                ).fetchall()
+            )
+            if len(odds) == 3:
+                d["market_rps"] = metrics.rps(analytic.shin([odds["Home"], odds["Draw"], odds["Away"]]), o)
+        out.append(d)
+    return out

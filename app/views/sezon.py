@@ -29,16 +29,42 @@ LABELS = {
 
 
 @st.cache_data(ttl=3600, show_spinner="10.000 sezon oynatılıyor…")
-def outlook(league_id: int) -> dict:
-    return service.season_outlook(conn, league_id)
+def outlook(league_id: int, pins: tuple = ()) -> dict:
+    return service.season_outlook(conn, league_id, pinned={(h, a): (x, y) for h, a, x, y in pins})
+
+
+def pin_editor(r: dict) -> None:
+    """Senaryo: kullanici kalan bir maci istedigi skorla sabitler."""
+    pins = st.session_state.setdefault("pins", {}).setdefault(league, [])
+    with st.expander(f"🎯 Senaryo: maç sabitle ({len(pins)} sabit)"):
+        teams = r["teams"]
+        ids = sorted(teams, key=lambda t: teams[t])
+        c1, c2, c3, c4, c5 = st.columns([4, 1, 1, 4, 2], vertical_alignment="bottom")
+        h = c1.selectbox("Ev sahibi", ids, format_func=teams.get, key="pin_h")
+        x = c2.number_input("Gol", 0, 15, 1, key="pin_x")
+        y = c3.number_input("Gol ", 0, 15, 0, key="pin_y")
+        a = c4.selectbox("Deplasman", [t for t in ids if t != h], format_func=teams.get, key="pin_a")
+        if c5.button("Sabitle", width="stretch"):
+            pins[:] = [p for p in pins if (p[0], p[1]) != (h, a)] + [(h, a, int(x), int(y))]
+            st.rerun()
+        for i, (ph, pa, px, py) in enumerate(pins):
+            d1, d2 = st.columns([8, 1])
+            d1.write(f"{teams[ph]} {px}-{py} {teams[pa]}")
+            if d2.button("Kaldır", key=f"unpin_{i}"):
+                pins.pop(i)
+                st.rerun()
+        st.caption("Sabitlenen maç oynanmışsa yok sayılır. Sabit varken sonuçlar 'senaryo'dur.")
 
 
 if st.button("Simüle et", type="primary") or st.session_state.get("season_league") == league:
     st.session_state["season_league"] = league
-    r = outlook(league)
+    r = outlook(league, tuple(st.session_state.get("pins", {}).get(league, [])))
     st.markdown(
         f"**{r['season']}-{r['season'] + 1} sezonu** · {r['played']} maç oynandı, {r['remaining']} maç kaldı"
     )
+    if r["pinned"]:
+        st.warning(f"Senaryo: {r['pinned']} maç elle sabitlendi; sonuçlar gerçek tahmin değildir.")
+    pin_editor(r)
     if r["generic_rules"]:
         st.caption(
             "Bu ligin puan eşitliği kuralları ayrıca yazılmadı; genel averaj ve atılan gol kullanıldı."

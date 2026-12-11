@@ -125,13 +125,25 @@ def free_job(conn: sqlite3.Connection) -> dict:
     return report
 
 
+def predictions_job(conn: sqlite3.Connection) -> None:
+    """Her saat: yaklasan maclarin tahmini guncellenir, baslayanlar kilitlenir (tahmin gunlugu)."""
+    from matchsim import service
+
+    try:
+        log.info("tahminler: %s", service.refresh_predictions(conn))
+    except Exception as e:  # tek bir macin hatasi toplayiciyi durdurmasin
+        log.warning("tahmin guncelleme hatasi: %s", e)
+
+
 def run(conn: sqlite3.Connection) -> None:
     api = router.Routed(conn)  # kota dolarsa / hata olursa siradaki kaynak
     sched = BlockingScheduler(timezone=UTC, executors={"default": ThreadPoolExecutor(1)})
     hour = config.settings()["collector"]["daily_fixture_hour_utc"]
     sched.add_job(daily_job, "cron", hour=hour, args=[conn, api, sched], id="daily", misfire_grace_time=3600)
     sched.add_job(free_job, "cron", hour=(hour + 1) % 24, args=[conn], id="free", misfire_grace_time=3600)
+    sched.add_job(predictions_job, "cron", minute=5, args=[conn], id="predictions", misfire_grace_time=1800)
     free_job(conn)
+    predictions_job(conn)
     daily_job(conn, api, sched)  # acilista bugunu hemen kur
     log.info("toplayici calisiyor (Ctrl+C ile durdur)")
     sched.start()
