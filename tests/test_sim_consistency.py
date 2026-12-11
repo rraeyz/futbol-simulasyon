@@ -22,8 +22,12 @@ def test_reproducible_with_seed():
 
 def test_effects_change_but_keep_scale():
     hg, ag = montecarlo.simulate(1.5, 1.5, 100_000, seed=2)
-    assert 2.6 < (hg + ag).mean() < 3.4
     assert abs(hg.mean() - ag.mean()) < 0.03  # simetrik
+    # etkiler aciksa da beklenen gol lambda kalir (pilot duzeltme); dagilim degisir
+    hg, ag = montecarlo.simulate(2.2, 0.7, 200_000, seed=4)
+    assert abs(hg.mean() / 2.2 - 1) < 0.015 and abs(ag.mean() / 0.7 - 1) < 0.02
+    off = montecarlo.simulate(2.2, 0.7, 200_000, seed=4, effects=montecarlo.OFF)
+    assert (hg == ag).mean() != (off[0] == off[1]).mean()
 
 
 def test_knockout():

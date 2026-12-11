@@ -28,10 +28,25 @@ def curve(slices: int, first_half: float) -> np.ndarray:
     return np.r_[np.full(half, first_half / half), np.full(slices - half, (1 - first_half) / (slices - half))]
 
 
+PILOT = 20000
+
+
 def simulate(lh: float, la: float, n: int, seed: int, effects: Effects = DEFAULT, minutes: int = 90):
-    """(ev_gol, dep_gol) dizileri. minutes=30: uzatma (lambda * 30/90)."""
+    """(ev_gol, dep_gol) dizileri. minutes=30: uzatma (lambda * 30/90).
+
+    Skor durumu ve kirmizi kart golu ortalamada artirir; lambda'lar gercek mac sonu gollerinden
+    ogrenildigi icin bir pilot kosuyla taban hiz duzeltilir: beklenen gol yine lambda olur.
+    """
     cfg = config.settings()["simulation"]
-    rng = np.random.default_rng(seed)
+    if effects.game_state or effects.red_cards:
+        eff = Effects(effects.game_state, effects.red_cards, 0.0)
+        ph, pa = _play(lh, la, PILOT, np.random.default_rng(seed + 99991), eff, minutes, cfg)
+        scale = minutes / 90
+        lh, la = lh * lh * scale / max(ph.mean(), 1e-9), la * la * scale / max(pa.mean(), 1e-9)
+    return _play(lh, la, n, np.random.default_rng(seed), effects, minutes, cfg)
+
+
+def _play(lh, la, n, rng, effects, minutes, cfg):
     slices = max(1, cfg["slices"] * minutes // 90)
     share = (
         curve(cfg["slices"], cfg["first_half_share"])[-slices:]

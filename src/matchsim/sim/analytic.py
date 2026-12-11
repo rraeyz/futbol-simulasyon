@@ -33,7 +33,7 @@ def markets(m: np.ndarray) -> dict:
     }
 
 
-def ht_ft(lh: float, la: float, first_half: float = 0.45) -> dict:
+def ht_ft(lh: float, la: float, first_half: float = 0.446) -> dict:
     """Ilk yari / mac sonucu (yarilar bagimsiz Poisson kabul edilir; DC duzeltmesi uygulanmaz)."""
     h1 = score_matrix(lh * first_half, la * first_half)
     h2 = score_matrix(lh * (1 - first_half), la * (1 - first_half))

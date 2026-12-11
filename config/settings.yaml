@@ -85,10 +85,11 @@ simulation:
   n_season: 10000
   seed: 20261211
   slices: 18                 # 5 dakikalik dilim
-  first_half_share: 0.45     # gol yogunlugu: ikinci yari biraz daha yuksek (dakika egrisi veriden kalibre edilecek)
-  trailing_boost: 0.12       # geride olan takimin hucum artisi (baslangic degeri; backtest ile ayarlanacak)
-  leading_drop: 0.08         # onde olan takimin geri cekilmesi
-  red_card_per_match: 0.10   # takim basina mac basi kirmizi kart olasiligi
-  red_card_own: 0.70         # kirmizi kart goren takimin lambda carpani
-  red_card_opp: 1.20         # rakibin lambda carpani
+  # Asagidaki degerler 19.505 mactan (ilk yari skoru + Pinnacle kapanis orani, 2022-2026) olculdu.
+  first_half_share: 0.446    # gollerin ilk yaridaki payi
+  trailing_boost: 0.15       # devrede geride olan takimin ikinci yari gol artisi (olculen +%15,5)
+  leading_drop: 0.03         # devrede onde olan takimin ikinci yari dususu (olculen %1-3,5)
+  red_card_per_match: 0.10   # takim basina mac basi kirmizi kart olasiligi (olculen 0,098)
+  red_card_own: 0.65         # kart sonrasi carpan; tum macta olculen 0,80 (kart ortalama mac ortasinda)
+  red_card_opp: 1.40         # rakibin carpani; tum macta olculen 1,22
   lambda_sd: {A: 0.06, B: 0.08, C: 0.12, M: 0.18}   # lambda belirsizligi (log-normal, kademe basina)
