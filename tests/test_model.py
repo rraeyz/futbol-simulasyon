@@ -85,3 +85,18 @@ def test_league_offsets_from_euro_cups(conn):
     rows = [(a[i % 6], b[(i * 5) % 6], 2, 0, 0, "2024-01-01", 2) for i in range(40)]
     off = lambdas._league_offsets(conn, rows, [0.0] * 40, 0.3)
     assert off["A"] > 100 > -100 > off["B"]
+
+
+def test_dixon_coles_gradient_matches_numeric():
+    from scipy.optimize import approx_fprime
+
+    _, _, _, _, r = synthetic_league()
+    r = r[:300]
+    rng = np.random.default_rng(1)
+    hi, ai = r[:, 0].astype(int), r[:, 1].astype(int)
+    n = int(max(hi.max(), ai.max())) + 1
+    f = dixon_coles.objective(hi, ai, r[:, 2].astype(float), r[:, 3].astype(float),
+                              np.exp(-0.005 * r[:, 4]), np.zeros(len(r)), n, 5.0)
+    p = np.concatenate([rng.normal(0, 0.2, 2 * n), [0.3, 0.25, -0.1]])
+    num = approx_fprime(p, lambda q: f(q)[0], 1e-6)
+    assert np.allclose(f(p)[1], num, rtol=1e-4, atol=1e-3)

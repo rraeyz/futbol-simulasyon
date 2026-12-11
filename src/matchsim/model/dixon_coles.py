@@ -50,6 +50,39 @@ class DixonColes:
         )
 
 
+def objective(hi, ai, hg, ag, w, nh, n: int, l2: float):
+    """Agirlikli negatif log-olabilirlik ve gradyani; p = [att(n), def(n), mu, gamma, rho]."""
+    lg_h, lg_a = gammaln(hg + 1), gammaln(ag + 1)
+    z00, z01 = (hg == 0) & (ag == 0), (hg == 0) & (ag == 1)
+    z10, z11 = (hg == 1) & (ag == 0), (hg == 1) & (ag == 1)
+
+    def nll(p):
+        att, dfn, mu, gam, rho = p[:n], p[n : 2 * n], p[2 * n], p[2 * n + 1], p[2 * n + 2]
+        llh = mu + gam * (1 - nh) + att[hi] - dfn[ai]
+        lla = mu + att[ai] - dfn[hi]
+        lh, la = np.exp(llh), np.exp(lla)
+        raw = tau(hg, ag, lh, la, rho)
+        t = np.clip(raw, 1e-10, None)
+        ll = np.log(t) + hg * llh - lh - lg_h + ag * lla - la - lg_a
+        f = -(w * ll).sum() + l2 * (att @ att + dfn @ dfn)
+        # analitik gradyan: sayisal turevden ~2n kat hizli (L-BFGS-B her adimda 2n+3 kez cagiriyordu)
+        live = raw > 1e-10
+        dt_h = np.where(z00, -la * rho, np.where(z01, rho, 0.0)) * live
+        dt_a = np.where(z00, -lh * rho, np.where(z10, rho, 0.0)) * live
+        dt_r = np.where(z00, -lh * la, np.where(z01, lh, np.where(z10, la, np.where(z11, -1.0, 0.0)))) * live
+        gh = w * (hg - lh + lh * dt_h / t)
+        ga = w * (ag - la + la * dt_a / t)
+        g = np.empty_like(p)
+        g[:n] = -np.bincount(hi, gh, n) - np.bincount(ai, ga, n) + 2 * l2 * att
+        g[n : 2 * n] = np.bincount(ai, gh, n) + np.bincount(hi, ga, n) + 2 * l2 * dfn
+        g[2 * n] = -(gh + ga).sum()
+        g[2 * n + 1] = -(gh * (1 - nh)).sum()
+        g[2 * n + 2] = -(w * dt_r / t).sum()
+        return f, g
+
+    return nll
+
+
 def fit(home, away, hg, ag, days_ago, neutral=None, xi: float = XI, l2: float = L2) -> DixonColes:
     home, away = np.asarray(home), np.asarray(away)
     hg, ag = np.asarray(hg, float), np.asarray(ag, float)
@@ -60,20 +93,11 @@ def fit(home, away, hg, ag, days_ago, neutral=None, xi: float = XI, l2: float = 
     hi = np.array([pos[t] for t in home])
     ai = np.array([pos[t] for t in away])
     n = len(teams)
-    lg_h, lg_a = gammaln(hg + 1), gammaln(ag + 1)
-
-    def nll(p):
-        att, dfn, mu, gam, rho = p[:n], p[n : 2 * n], p[2 * n], p[2 * n + 1], p[2 * n + 2]
-        llh = mu + gam * (1 - nh) + att[hi] - dfn[ai]
-        lla = mu + att[ai] - dfn[hi]
-        lh, la = np.exp(llh), np.exp(lla)
-        t = np.clip(tau(hg, ag, lh, la, rho), 1e-10, None)
-        ll = np.log(t) + hg * llh - lh - lg_h + ag * lla - la - lg_a
-        return -(w * ll).sum() + l2 * (att @ att + dfn @ dfn)
+    nll = objective(hi, ai, hg, ag, w, nh, n, l2)
 
     x0 = np.concatenate([np.zeros(2 * n), [np.log(max(hg.mean(), 0.1)), 0.2, -0.05]])
     bounds = [(None, None)] * (2 * n + 2) + [(-0.25, 0.25)]
-    res = minimize(nll, x0, method="L-BFGS-B", bounds=bounds)
+    res = minimize(nll, x0, jac=True, method="L-BFGS-B", bounds=bounds)
     p = res.x
     counts = {t: int(((home == t) | (away == t)).sum()) for t in teams}
     return DixonColes(
