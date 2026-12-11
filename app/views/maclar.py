@@ -252,6 +252,15 @@ def summary_tab(res: dict):
             f"{res['away']['name']} {ui.pct(1 - ko['advance_home'])} "
             f"(uzatmaya kalma {ui.pct(ko['extra_time'])}, penaltılar {ui.pct(ko['penalties'])})"
         )
+    st.markdown("**En olası skorlar**")
+    top = k["top_scores"][:5]
+    cols = st.columns(len(top))
+    for col, (i, j, p) in zip(cols, top, strict=True):
+        col.metric(f"{i}-{j}", ui.pct(p), f"adil oran {ui.odds(p)}", delta_color="off")
+    st.caption(
+        "Tek bir skorun olasılığı düşüktür: en olası skor bile genellikle 10 maçtan yalnızca 1'inde çıkar. "
+        "Bütün skorlar *Derin analiz* sekmesinde."
+    )
     st.markdown("**Olasılık katmanları**")
     lay = ui.layers(k)
     cols = st.columns(3)
@@ -403,12 +412,14 @@ def coupon_box(res: dict):
         "KG Var": lambda i, j: i > 0 and j > 0,
         "KG Yok": lambda i, j: i == 0 or j == 0,
     }
+    for i, j, _ in res["markets"]["top_scores"]:  # kesin skor: en olası 10 skor
+        preds[f"Skor {i}-{j}"] = lambda x, y, i=i, j=j: x == i and y == j
     coupon = st.session_state.setdefault("coupon", {})
     with st.expander("🎫 Kupon olasılığı hesapla"):
         picks = st.multiselect(
             "Bu maçtan seçenekler",
             list(preds),
-            default=coupon.get(res["id"], {}).get("picks", []),
+            default=[p for p in coupon.get(res["id"], {}).get("picks", []) if p in preds],
             key=f"cp_{res['id']}",
         )
         m = np.array(res["matrix"])
