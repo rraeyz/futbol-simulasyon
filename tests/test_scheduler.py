@@ -1,0 +1,65 @@
+from datetime import UTC, datetime, timedelta
+
+from matchsim.ingest import scheduler
+from tests.conftest import make_fixture
+from tests.test_fixtures_store import ODDS, STATS
+
+
+class FakeApi:
+    def __init__(self, by_day):
+        self.by_day, self.calls = by_day, []
+
+    def fixtures_on(self, day):
+        self.calls.append(("fixtures", day))
+        return self.by_day.get(day, [])
+
+    def player_stats(self, fid):
+        self.calls.append(("stats", fid))
+        return STATS
+
+    def odds(self, fid):
+        self.calls.append(("odds", fid))
+        return ODDS
+
+    def lineups(self, fid, cache=True):
+        self.calls.append(("lineups", fid))
+        return []
+
+
+class FakeSched:
+    def __init__(self):
+        self.jobs = []
+
+    def add_job(self, fn, trigger, run_date, args, **kw):
+        self.jobs.append((run_date, args[2]))
+
+
+def test_daily_job(conn):
+    now = datetime.now(UTC)
+    today, yday = now.date().isoformat(), (now.date() - timedelta(days=1)).isoformat()
+    later = (now + timedelta(hours=3)).isoformat()
+    api = FakeApi(
+        {
+            yday: [
+                make_fixture(1, status="FT", goals=(1, 0), date=(now - timedelta(days=1)).isoformat()),
+                make_fixture(
+                    2, league=2, status="FT", goals=(0, 0), date=(now - timedelta(days=1)).isoformat()
+                ),
+                make_fixture(9, league=999, status="FT"),
+            ],  # takip edilmeyen lig
+            today: [make_fixture(3, status="NS", date=later)],
+        }
+    )
+    sched = FakeSched()
+    rep = scheduler.daily_job(conn, api, sched)
+    assert rep == {"matches": 3, "scheduled": 1, "stats": 1, "missed": 0}
+    assert ("stats", 1) in api.calls and ("stats", 2) not in api.calls  # sadece Super Lig
+    run_at, fid = sched.jobs[0]
+    assert fid == 3 and abs((datetime.fromisoformat(later) - run_at).total_seconds() - 45 * 60) < 1
+    # oran toplanmamis biten maclar 'missing' olarak isaretlenir
+    assert conn.execute("SELECT count(*) FROM odds WHERE missing = 1").fetchone()[0] == 2
+    scheduler.prematch_job(conn, api, 3)
+    assert conn.execute("SELECT count(*) FROM odds WHERE missing = 0").fetchone()[0] == 3
+    # ikinci calisma ayni istatistigi tekrar cekmez
+    scheduler.daily_job(conn, api, sched)
+    assert api.calls.count(("stats", 1)) == 1

@@ -317,11 +317,11 @@ Her faz sonunda kullanıcıya kapı ölçümünü raporla ve onay bekle.
 - [x] Proje iskeleti: `pyproject.toml` (uv), ruff, pytest, `.github/workflows/ci.yml` (Windows + Linux matrisi).
 - [x] Şema (`schema.sql`) ve `api_usage` kota sayacı.
 - [x] Sağlayıcı arayüzü (`ingest/providers/`); ilk uygulamalar ücretsiz kaynaklar (API-Football ücretsiz, ClubElo). Ücretli sağlayıcılar için sadece iskelet ve anahtar yoksa atlanan testler.
-- [ ] API-Football: **güncel sezonun** kadro ve oyuncu istatistiği geliyor mu? (1 Süper Lig + 1 ŞL maçı)
+- [x] API-Football: **güncel sezonun** kadro ve oyuncu istatistiği geliyor mu? (1 Süper Lig + 1 ŞL maçı)
 - [ ] API-Football oran güncelleme sıklığını ölç.
 - [ ] ClubElo: Elo ve geçmişi çek; Süper Lig ve bu sezonki tüm ŞL/AL takımlarının varlığını, TFF 1. Lig kapsamını raporla.
 - [x] `team_aliases` eşlemesi; eşleşmeyen isim = hata listesi (`tests/test_aliases.py`).
-- [ ] Avrupa dışı bir takımla (örneğin bir Brezilya takımı) Kademe C düşüş yolunu uçtan uca dene.
+- [x] Avrupa dışı bir takımla (örneğin bir Brezilya takımı) Kademe C düşüş yolunu uçtan uca dene.
 - [ ] Oran + kadro toplayıcı: günde 1 fikstür çekimi, her maç için başlamadan 45 dakika önce kayıt (APScheduler).
 
 **Kapı:** güncel sezon için oyuncu bazında dakika ve şut geliyor mu (xG varsa o da)? Gelmiyorsa kullanıcıya rapor ver, Kademe M planını öner.

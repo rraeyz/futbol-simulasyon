@@ -1,0 +1,91 @@
+"""Oran + kadro toplayici (APScheduler, Windows ve Linux'ta ayni).
+
+- Gunluk is: dunun ve bugunun maclari (2 istek). Bugunun maclari icin baslamadan N dakika once
+  tek seferlik is kurulur. Dunun biten Super Lig maclarinin oyuncu istatistikleri cekilir.
+- Mac oncesi is: oranlar + resmi 11 (2 istek).
+Bilgisayar kapaliyken kacan mac 'odds' tablosunda missing=1 olarak isaretlenir.
+"""
+
+import logging
+import sqlite3
+from datetime import UTC, datetime, timedelta
+
+from apscheduler.executors.pool import ThreadPoolExecutor
+from apscheduler.schedulers.blocking import BlockingScheduler
+
+from matchsim import config
+from matchsim.ingest import fixtures as store
+from matchsim.ingest.providers.api_football import ApiFootball
+from matchsim.ingest.providers.base import ProviderError, QuotaExceededError
+
+log = logging.getLogger("matchsim.collector")
+FINISHED = {"FT", "AET", "PEN"}
+
+
+def prematch_job(conn: sqlite3.Connection, api: ApiFootball, fixture_api_id: int) -> None:
+    m = conn.execute("SELECT id, kickoff_utc FROM matches WHERE api_id = ?", (fixture_api_id,)).fetchone()
+    try:
+        n_odds = store.store_odds(conn, m["id"], m["kickoff_utc"], api.odds(fixture_api_id))
+        n_xi = store.store_lineups(conn, m["id"], api.lineups(fixture_api_id, cache=False))
+        log.info("mac %s: %s oran, %s oyuncu kaydedildi", fixture_api_id, n_odds, n_xi)
+    except (ProviderError, QuotaExceededError) as e:
+        log.warning("mac %s: kayit basarisiz: %s", fixture_api_id, e)
+
+
+def mark_missed(conn: sqlite3.Connection, match_id: int, kickoff_utc: str) -> None:
+    if not conn.execute("SELECT 1 FROM odds WHERE match_id = ?", (match_id,)).fetchone():
+        store.store_odds(conn, match_id, kickoff_utc, [])
+
+
+def daily_job(conn: sqlite3.Connection, api: ApiFootball, scheduler=None) -> dict:
+    cfg = config.settings()["collector"]
+    comps, stats_comps = set(cfg["competitions"]), set(cfg["stats_competitions"])
+    lead = timedelta(minutes=cfg["minutes_before_kickoff"])
+    now = datetime.now(UTC)
+    report = {"matches": 0, "scheduled": 0, "stats": 0, "missed": 0}
+    for day in (now.date() - timedelta(days=1), now.date()):
+        for fx in api.fixtures_on(day.isoformat()):
+            if fx["league"]["id"] not in comps:
+                continue
+            match_id = store.upsert_fixture(conn, fx)
+            report["matches"] += 1
+            fid, status = fx["fixture"]["id"], fx["fixture"]["status"]["short"]
+            kickoff = datetime.fromisoformat(fx["fixture"]["date"]).astimezone(UTC)
+            if status in FINISHED:
+                mark_missed(conn, match_id, kickoff.isoformat())
+                has_stats = conn.execute(
+                    "SELECT 1 FROM player_match_stats WHERE match_id = ?", (match_id,)
+                ).fetchone()
+                if fx["league"]["id"] in stats_comps and not has_stats:
+                    try:
+                        report["stats"] += store.store_player_stats(conn, match_id, api.player_stats(fid)) > 0
+                    except QuotaExceededError as e:
+                        log.warning("oyuncu istatistigi atlandi: %s", e)
+            elif status == "NS" and kickoff > now:
+                run_at = max(kickoff - lead, now + timedelta(seconds=5))
+                if scheduler is not None:
+                    scheduler.add_job(
+                        prematch_job,
+                        "date",
+                        run_date=run_at,
+                        args=[conn, api, fid],
+                        id=f"prematch-{fid}",
+                        replace_existing=True,
+                        misfire_grace_time=600,
+                    )
+                report["scheduled"] += 1
+            elif kickoff <= now:
+                mark_missed(conn, match_id, kickoff.isoformat())
+                report["missed"] += 1
+    log.info("gunluk is: %s", report)
+    return report
+
+
+def run(conn: sqlite3.Connection) -> None:
+    api = ApiFootball(conn)
+    sched = BlockingScheduler(timezone=UTC, executors={"default": ThreadPoolExecutor(1)})
+    hour = config.settings()["collector"]["daily_fixture_hour_utc"]
+    sched.add_job(daily_job, "cron", hour=hour, args=[conn, api, sched], id="daily", misfire_grace_time=3600)
+    daily_job(conn, api, sched)  # acilista bugunu hemen kur
+    log.info("toplayici calisiyor (Ctrl+C ile durdur)")
+    sched.start()
