@@ -67,7 +67,7 @@ Bu dosya projenin **ana kural ve plan dosyasıdır**. Her oturumun başında tam
 
 ### 0.4 Çalışma şekli
 
-- **Dil: kullanıcıyla her zaman Türkçe konuşulur.** Ara durum mesajları, kısa notlar, rapor ve sorular dahil kullanıcının gördüğü her metin Türkçedir; tek bir İngilizce cümle bile yazılmaz. (Kod, değişken ve fonksiyon adları İngilizce kalır; Bölüm 0.3.)
+- **Dil: kullanıcıyla her zaman Türkçe konuşulur.** Ara durum mesajları, kısa notlar, rapor, sorular ve **çalıştırılan komutların/araçların açıklama satırları** dahil kullanıcının gördüğü her metin Türkçedir; tek bir İngilizce cümle bile yazılmaz. (Kod, değişken ve fonksiyon adları İngilizce kalır; Bölüm 0.3.)
 - Fazlar sırayla ilerler. Bir fazın **kapısı ölçülüp geçilmeden ve kullanıcı onaylamadan** sonraki faza geçilmez.
 - İş küçük commitlerle yapılır. Her committen önce `ruff check` ve `pytest` geçer.
 - Bir görev bitince bu dosyadaki kutusunu işaretle (`- [x]`) ve aynı committe güncelle.
