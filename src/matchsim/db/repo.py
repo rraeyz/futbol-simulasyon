@@ -24,7 +24,8 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 COLUMNS = {
     "lineups": {"grid": "TEXT", "number": "INTEGER", "formation": "TEXT"},
     "teams": {"national": "INTEGER NOT NULL DEFAULT 0"},
-    "matches": {"home_xg": "REAL", "away_xg": "REAL", "source": "TEXT"},
+    "matches": {"home_xg": "REAL", "away_xg": "REAL", "source": "TEXT"}
+    | {f"{side}_{k}": "INTEGER" for side in ("home", "away") for k in ("ht", "sot", "red")},
 }
 
 

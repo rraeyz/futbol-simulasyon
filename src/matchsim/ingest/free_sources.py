@@ -104,8 +104,13 @@ def store_match(
     neutral: bool = False,
     xg: tuple[float | None, float | None] = (None, None),
     round_: str | None = None,
+    stats: dict | None = None,
 ) -> tuple[int, bool]:
-    """(match_id, yeni_mi). Var olan kayitta yalniz eksik skor/xG tamamlanir."""
+    """(match_id, yeni_mi). Var olan kayitta yalniz eksik skor/xG tamamlanir.
+
+    stats: {home_ht, away_ht, home_sot, away_sot, home_red, away_red} (ilk yari golu, isabetli sut, kirmizi).
+    """
+    stats = {k: v for k, v in (stats or {}).items() if v is not None}
     dup = find_duplicate(conn, home, away, kickoff)
     if dup is not None:
         conn.execute(
@@ -114,14 +119,35 @@ def store_match(
             " status = CASE WHEN home_goals IS NULL THEN 'FT' ELSE status END WHERE id = ?",
             (hg, ag, xg[0], xg[1], dup),
         )
-        return dup, False
-    cur = conn.execute(
-        "INSERT INTO matches (competition, season, round, kickoff_utc, home_team_id, away_team_id, neutral,"
-        " status, home_goals, away_goals, home_xg, away_xg, source)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, 'FT', ?, ?, ?, ?, ?)",
-        (competition, season, round_, kickoff, home, away, int(neutral), hg, ag, *xg, source),
-    )
-    return cur.lastrowid, True
+        mid = dup
+    else:
+        mid = conn.execute(
+            "INSERT INTO matches (competition, season, round, kickoff_utc, home_team_id, away_team_id,"
+            " neutral, status, home_goals, away_goals, home_xg, away_xg, source)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 'FT', ?, ?, ?, ?, ?)",
+            (competition, season, round_, kickoff, home, away, int(neutral), hg, ag, *xg, source),
+        ).lastrowid
+    if stats:  # sutun adlari sabit kumeden (STATS), kullanici girdisi degil
+        cols = ", ".join(f"{k} = coalesce({k}, ?)" for k in stats if k in STATS)
+        conn.execute(
+            f"UPDATE matches SET {cols} WHERE id = ?", (*[stats[k] for k in stats if k in STATS], mid)
+        )
+    return mid, dup is None
+
+
+STATS = {  # matches sutunu -> football-data.co.uk sutunu
+    "home_ht": "HTHG",
+    "away_ht": "HTAG",
+    "home_sot": "HST",
+    "away_sot": "AST",
+    "home_red": "HR",
+    "away_red": "AR",
+}
+
+
+def _int(v):
+    f = _float(v)
+    return None if f is None else int(f)
 
 
 CLOSING = {  # (bahisci, pazar, sonuc) -> sutun
@@ -177,6 +203,7 @@ def _load_rows(conn, rows: list[dict], league: int, country: str, season_of, src
             int(float(ag)),
             source,
             xg=(_float(r.get("HxG")), _float(r.get("AxG"))),
+            stats={k: _int(r.get(c)) for k, c in STATS.items()},
         )
         _store_closing(conn, mid, kickoff, r)
         out["new" if new else "known"] += 1

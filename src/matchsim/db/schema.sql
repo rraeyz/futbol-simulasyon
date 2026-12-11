@@ -42,7 +42,13 @@ CREATE TABLE IF NOT EXISTS matches (
     away_goals INTEGER,
     home_xg REAL,
     away_xg REAL,
-    source TEXT
+    source TEXT,
+    home_ht INTEGER,
+    away_ht INTEGER,
+    home_sot INTEGER,
+    away_sot INTEGER,
+    home_red INTEGER,
+    away_red INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_matches_pair ON matches (home_team_id, away_team_id);
 CREATE INDEX IF NOT EXISTS idx_matches_kickoff ON matches (kickoff_utc);

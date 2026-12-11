@@ -38,6 +38,14 @@ tarayıcıda açılır. Kaldırmak için: `sh install.sh --uninstall`.
   (dakika dakika Monte Carlo).
 - **Otomatik kupon önerisi:** seçtiğin liglerin yaklaşan maçlarından, modelin en olası bulduğu seçenekleri
   toplar ve hepsinin birlikte tutma olasılığını gösterir.
+- **Senaryo:** iki takımın hücum ve savunma gücünü kaydırıcıyla değiştir (örneğin "golcü oynamıyor");
+  sonuç anında önce / sonra farkıyla güncellenir ve "senaryo" etiketi alır.
+- **Sezon:** bir ligin kalan maçlarını 10.000 kez oynatır; şampiyonluk, Avrupa, küme düşme olasılığı ve
+  sıra dağılımı. İstediğin maçın sonucunu sabitleyip "ya şöyle biterse" denemesi yapabilirsin.
+- **Avrupa kupaları:** Şampiyonlar Ligi, Avrupa Ligi ve Konferans Ligi için 36 takımlı lig aşaması,
+  play-off ve eleme ağacı (kura dahil); ilk 8, ilk 24, her turu geçme ve kupayı kazanma olasılığı.
+- **Performans:** program yaklaşan maçların tahminini kendiliğinden kaydeder, maç başlayınca dondurur
+  ve sonuç gelince isabetini ölçer. Geçmiş sezon testi ve kalibrasyon grafiği de buradadır.
 - **Son simülasyonlar** sen silene kadar saklanır.
 - **Gece / gündüz görünümü:** sağ üstteki ⋮ menüsü → *Settings* → *Theme*.
 

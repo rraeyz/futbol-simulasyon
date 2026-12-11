@@ -6,9 +6,9 @@ from matchsim.ingest import free_sources as fs
 from tests.conftest import make_fixture
 
 FD_CSV = (
-    "Div,Date,Time,HomeTeam,AwayTeam,FTHG,FTAG,HxG,AxG,PSCH,PSCD,PSCA,AvgCH,AvgCD,AvgCA\n"
-    "T1,08/08/2026,19:00,Karagumruk,Fenerbahce,1,2,0.9,1.8,4.5,3.9,1.8,4.2,3.8,1.75\n"
-    "T1,09/08/2026,18:30,Galatasaray,Amedspor,3,0,,,1.2,7,13,1.2,6.5,12\n"
+    "Div,Date,Time,HomeTeam,AwayTeam,FTHG,FTAG,HTHG,HTAG,HST,AST,HR,AR,HxG,AxG,PSCH,PSCD,PSCA,AvgCH,AvgCD,AvgCA\n"
+    "T1,08/08/2026,19:00,Karagumruk,Fenerbahce,1,2,0,1,3,6,1,0,0.9,1.8,4.5,3.9,1.8,4.2,3.8,1.75\n"
+    "T1,09/08/2026,18:30,Galatasaray,Amedspor,3,0,,,,,,,,,1.2,7,13,1.2,6.5,12\n"
 )
 INTL_CSV = (
     "date,home_team,away_team,home_score,away_score,tournament,city,country,neutral\n"
@@ -66,6 +66,10 @@ def test_load_rows_dedup_and_closing_odds(conn, monkeypatch):
     assert conn.execute("SELECT count(*) FROM matches").fetchone()[0] == 2
     xg = conn.execute("SELECT home_xg, away_xg FROM matches WHERE api_id = 9").fetchone()
     assert tuple(xg) == (0.9, 1.8)
+    st = conn.execute(
+        "SELECT home_ht, away_ht, home_sot, away_sot, home_red, away_red FROM matches WHERE api_id = 9"
+    )
+    assert tuple(st.fetchone()) == (0, 1, 3, 6, 1, 0)
     pin = conn.execute(
         "SELECT outcome, price FROM odds WHERE bookmaker = 'Pinnacle' ORDER BY outcome"
     ).fetchall()
