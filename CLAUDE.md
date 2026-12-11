@@ -67,6 +67,7 @@ Bu dosya projenin **ana kural ve plan dosyasıdır**. Her oturumun başında tam
 
 ### 0.4 Çalışma şekli
 
+- **Dil: kullanıcıyla her zaman Türkçe konuşulur.** Ara durum mesajları, kısa notlar, rapor ve sorular dahil kullanıcının gördüğü her metin Türkçedir; tek bir İngilizce cümle bile yazılmaz. (Kod, değişken ve fonksiyon adları İngilizce kalır; Bölüm 0.3.)
 - Fazlar sırayla ilerler. Bir fazın **kapısı ölçülüp geçilmeden ve kullanıcı onaylamadan** sonraki faza geçilmez.
 - İş küçük commitlerle yapılır. Her committen önce `ruff check` ve `pytest` geçer.
 - Bir görev bitince bu dosyadaki kutusunu işaretle (`- [x]`) ve aynı committe güncelle.
@@ -475,6 +476,7 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 | 2026-12-11 | Model parametreleri: zaman sönümü ξ 0,005 → 0,003, gol farkında DC payı 0,4 → 0,8 (ridge 5 aynı) | 10 lig, 2024/25'te ayarlandı (RPS 0,2020 → 0,2005), 2025/26'da doğrulandı (0,2045 → 0,2037; Brier Ü/A 0,2473 → 0,2465) |
 | 2026-12-11 | Dinamik simülasyon katsayıları veriden: ilk yarı payı 0,446, geride +%15, önde −%3, kırmızı kart ×0,65 / ×1,40; etkiler beklenen golü değiştirmez | 19.505 maç (ilk yarı skoru + Pinnacle kapanış oranından çözülen λ) |
 | 2026-12-11 | Dixon-Coles eğitim hedefi: %50 gol + %50 xG (yoksa isabetli şut × lig gol/şut oranı) | 10 lig: 2024/25 RPS 0,2004 → 0,1995, 2025/26 0,2037 → 0,2033; Brier Ü/A 0,2436 → 0,2420 ve 0,2465 → 0,2447 |
+| 2026-12-12 | Kullanıcıyla bütün yazışma (ara mesajlar dahil) Türkçe | Kullanıcı kararı (kesin) |
 | 2026-12-11 | Dinlenme günü bağlam terimi kapalı | Ablasyon: etki küçük ve anlamsız (−0,08 ± 0,05 gol), kupa maçları veride eksik |
 
 ---
