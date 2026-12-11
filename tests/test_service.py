@@ -120,13 +120,14 @@ def test_season_outlook_remaining_pairs(conn, monkeypatch):
         for i in range(4)
     ]
     conn.execute("INSERT INTO leagues (id, name, country, season) VALUES (500, 'L', 'X', 2026)")
-    conn.execute(
-        "INSERT INTO matches (competition, season, kickoff_utc, home_team_id, away_team_id, status,"
-        " home_goals, away_goals) VALUES (500, 2026, '2026-09-01T15:00:00+00:00', ?, ?, 'FT', 3, 0)",
-        (t[0], t[1]),
-    )
+    for h, a, hg, ag in ((t[0], t[1], 3, 0), (t[2], t[3], 1, 1)):  # takimlar sezon maclarindan bulunur
+        conn.execute(
+            "INSERT INTO matches (competition, season, kickoff_utc, home_team_id, away_team_id, status,"
+            " home_goals, away_goals) VALUES (500, 2026, '2026-09-01T15:00:00+00:00', ?, ?, 'FT', ?, ?)",
+            (h, a, hg, ag),
+        )
     monkeypatch.setattr(service, "predict", lambda *a, **k: Prediction(1.4, 1.1, 0.0, "t", {}))
     r = service.season_outlook(conn, 500, n=2000)
-    assert (r["played"], r["remaining"]) == (1, 11)  # 4 takim x 3 rakip x 2 - 1
+    assert (r["played"], r["remaining"]) == (2, 10)  # 4 takim x 3 rakip - 2
     probs = [row["champion"] for row in r["table"]]
     assert abs(sum(probs) - 1) < 1e-9 and r["table"][0]["team"] == "t0"
