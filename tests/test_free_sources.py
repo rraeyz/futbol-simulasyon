@@ -151,3 +151,48 @@ def test_football_data_org_champions_league(conn, monkeypatch):
     rows = conn.execute("SELECT round, home_goals, status FROM matches ORDER BY kickoff_utc").fetchall()
     assert [tuple(r) for r in rows] == [("League Stage - 7", 2, "FT"), ("League Stage - 7", None, "NS")]
     assert fs.load_football_data_org(conn) == {"CL": 0}  # ikinci yukleme tekrar eklemez
+
+
+def test_odds_api_links_existing_teams_and_stores_odds(conn, monkeypatch):
+    import json
+
+    gs = aliases.find_or_create(conn, "football_data_uk", "Galatasaray", "Galatasaray", "Turkey")
+    fb = aliases.find_or_create(conn, "football_data_uk", "Fenerbahce", "Fenerbahçe", "Turkey")
+    ev = {
+        "commence_time": "2099-01-20T20:00:00Z",
+        "home_team": "Galatasaray",
+        "away_team": "Fenerbahce",
+        "bookmakers": [
+            {
+                "title": "Pinnacle",
+                "last_update": "2099-01-19T10:00:00Z",
+                "markets": [
+                    {
+                        "key": "h2h",
+                        "outcomes": [
+                            {"name": "Galatasaray", "price": 2.0},
+                            {"name": "Draw", "price": 3.5},
+                            {"name": "Fenerbahce", "price": 3.8},
+                        ],
+                    },
+                    {
+                        "key": "totals",
+                        "outcomes": [
+                            {"name": "Over", "price": 1.9, "point": 2.5},
+                            {"name": "Under", "price": 1.95, "point": 2.5},
+                        ],
+                    },
+                ],
+            }
+        ],
+    }
+    unknown = {**ev, "home_team": "Bilinmeyen FK", "bookmakers": []}
+    monkeypatch.setattr(fs, "ODDS_SPORTS", {"soccer_uefa_europa_league": 3})
+    monkeypatch.setattr(fs, "_download", lambda *a, **k: json.dumps([ev, unknown]))
+    monkeypatch.setenv("ODDS_API_KEY", "x")
+    r = fs.load_odds_api(conn)
+    assert r["fikstur"] == 1 and r["oran"] == 5 and r["eslesmeyen"] == ["Bilinmeyen FK"]
+    m = conn.execute("SELECT competition, home_team_id, away_team_id, status FROM matches").fetchone()
+    assert tuple(m) == (3, gs, fb, "NS")
+    assert conn.execute("SELECT count(*) FROM teams").fetchone()[0] == 2  # yeni takim acilmadi
+    assert fs.load_odds_api(conn)["oran"] == 0  # ayni oran ikinci kez yazilmaz

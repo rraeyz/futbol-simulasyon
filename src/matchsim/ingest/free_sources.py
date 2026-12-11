@@ -9,6 +9,7 @@ Ayni mac API-Football'dan da geldiyse tekrar yazilmaz (takim + tarih eslemesi).
 """
 
 import csv
+import difflib
 import io
 import json
 import logging
@@ -64,7 +65,8 @@ def _download(
     repo.add_usage(conn, source)
     if resp.status_code == 404:
         return ""
-    resp.raise_for_status()
+    if not resp.ok:  # adresi hata metnine koyma: bazi kaynaklarda anahtar adreste (loga dusmesin)
+        raise RuntimeError(f"{source}: HTTP {resp.status_code}")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(resp.content)
     return resp.content.decode("utf-8-sig", errors="replace")
@@ -411,4 +413,133 @@ def load_football_data_org(conn: sqlite3.Connection) -> dict:
         out[code] = new
     conn.commit()
     log.info("football-data.org: %s", out)
+    return out
+
+
+ODDS_BASE = "https://api.the-odds-api.com/v4/sports"
+# spor -> yarisma; /odds pazar basina 1 kredi (h2h + totals = 2), gunde bir: ~240/ay (500 ucretsiz)
+ODDS_SPORTS = {
+    "soccer_turkey_super_league": 203,
+    "soccer_uefa_champs_league": 2,
+    "soccer_uefa_europa_league": 3,
+    "soccer_uefa_europa_conference_league": 848,
+}
+UEFA_TITLES = {2: "UEFA Champions League", 3: "UEFA Europa League", 848: "UEFA Europa Conference League"}
+
+
+def _resolve_team(conn: sqlite3.Connection, name: str, candidates: list[int] | None = None) -> int | None:
+    """Var olan takima bagla; emin olunamazsa None (yeni takim acilmaz, eslesmeyen listelenir)."""
+    team_id = aliases.lookup(conn, "odds_api", name)
+    if team_id is not None:
+        return team_id
+    source_name, name = name, aliases._manual_name("odds_api", name) or name
+    where = f"id IN ({','.join('?' * len(candidates))})" if candidates else "national = 0"
+    rows = conn.execute(f"SELECT id, name FROM teams WHERE {where}", tuple(candidates or ())).fetchall()
+    keys: dict[str, list[int]] = {}
+    for r in rows:
+        keys.setdefault(aliases._key(r["name"]), []).append(r["id"])
+    target = aliases._key(name)
+    hit = keys.get(target, [])
+    if not hit:
+        close = difflib.get_close_matches(target, list(keys), n=2, cutoff=0.88)
+        if len(close) != 1:
+            close = [k for k in keys if aliases._contains(target, k)]
+        hit = keys[close[0]] if len(close) == 1 else []
+    if len(hit) != 1:
+        return None
+    aliases.add(conn, hit[0], "odds_api", source_name)
+    return hit[0]
+
+
+def load_odds_api(conn: sqlite3.Connection) -> dict:
+    """The Odds API (ucretsiz anahtar): UEFA kalan fikstur (kredisiz) ve mac oncesi oranlar (gunde bir)."""
+    key = os.environ.get("ODDS_API_KEY")
+    if not key:
+        return {}
+    now = datetime.now(UTC)
+    out = {"fikstur": 0, "oran": 0, "eslesmeyen": []}
+    for sport, league in ODDS_SPORTS.items():
+        events = json.loads(
+            _download(
+                f"{ODDS_BASE}/{sport}/odds?apiKey={key}&regions=eu&markets=h2h,totals&oddsFormat=decimal",
+                f"{sport}_{now:%Y%m%d}.json",
+                20,
+                conn,
+                "odds_api",
+            )
+            or "[]"
+        )
+        for ev in events:
+            kickoff = datetime.fromisoformat(ev["commence_time"].replace("Z", "+00:00"))
+            ko = kickoff.isoformat(timespec="seconds")
+            near = conn.execute(
+                "SELECT id, home_team_id, away_team_id FROM matches"
+                " WHERE abs(julianday(kickoff_utc) - julianday(?)) < 0.3",
+                (ko,),
+            ).fetchall()
+            pool = [t for r in near for t in (r[1], r[2])]
+            home = _resolve_team(conn, ev["home_team"], pool) or _resolve_team(conn, ev["home_team"])
+            away = _resolve_team(conn, ev["away_team"], pool) or _resolve_team(conn, ev["away_team"])
+            if home is None or away is None:
+                out["eslesmeyen"] += [
+                    n for n, t in ((ev["home_team"], home), (ev["away_team"], away)) if t is None
+                ]
+                continue
+            mid = find_duplicate(conn, home, away, ko)
+            if mid is None:
+                if league not in UEFA_TITLES:  # lig fiksturu football-data.co.uk'tan gelir
+                    continue
+                _ensure_league(conn, league, UEFA_TITLES[league], "World", season_start(kickoff.date()))
+                mid = conn.execute(
+                    "INSERT INTO matches (competition, season, round, kickoff_utc, home_team_id,"
+                    " away_team_id, status, source) VALUES (?, ?, 'League Stage', ?, ?, ?, 'NS', 'odds_api')",
+                    (league, season_start(kickoff.date()), ko, home, away),
+                ).lastrowid
+                out["fikstur"] += 1
+            if kickoff <= now:
+                continue
+            rows = []
+            for bm in ev.get("bookmakers", []):
+                if conn.execute(  # ayni guncelleme zamanli oran zaten kayitli (onbellekten tekrar okuma)
+                    "SELECT 1 FROM odds WHERE match_id = ? AND bookmaker = ? AND source_updated_utc = ?",
+                    (mid, bm["title"], bm.get("last_update")),
+                ).fetchone():
+                    continue
+                for mk in bm["markets"]:
+                    for o in mk["outcomes"]:
+                        if mk["key"] == "h2h":
+                            outcome = {ev["home_team"]: "Home", ev["away_team"]: "Away", "Draw": "Draw"}.get(
+                                o["name"]
+                            )
+                            market = "1x2"
+                        elif mk["key"] == "totals" and o.get("point") == 2.5:
+                            outcome, market = f"{o['name']} 2.5", "ou"
+                        else:
+                            continue
+                        if outcome:
+                            rows.append(
+                                (
+                                    mid,
+                                    bm["title"],
+                                    market,
+                                    outcome,
+                                    o["price"],
+                                    now.isoformat(timespec="seconds"),
+                                    int((kickoff - now).total_seconds() // 60),
+                                    bm.get("last_update"),
+                                )
+                            )
+            conn.executemany(
+                "INSERT INTO odds (match_id, bookmaker, market, outcome, price, captured_at_utc,"
+                " minutes_before_kickoff, source_updated_utc, missing) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)",
+                rows,
+            )
+            out["oran"] += len(rows)
+    conn.commit()
+    if out["eslesmeyen"]:
+        log.warning(
+            "The Odds API: eslesmeyen takimlar (config/team_aliases.yaml'a eklenmeli): %s",
+            sorted(set(out["eslesmeyen"])),
+        )
+    log.info("The Odds API: %s", out)
     return out

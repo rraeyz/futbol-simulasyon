@@ -359,9 +359,12 @@ def prediction_log(conn: sqlite3.Connection) -> list[dict]:
             d["rps"] = metrics.rps([r["p_home"], r["p_draw"], r["p_away"]], o)
             odds = dict(
                 conn.execute(
+                    # kapanis orani varsa o, yoksa maca en yakin alinan Pinnacle orani (The Odds API)
                     "SELECT outcome, price FROM odds WHERE match_id = ? AND bookmaker = 'Pinnacle'"
-                    " AND market = '1x2' AND minutes_before_kickoff = 0",
-                    (r["match_id"],),
+                    " AND market = '1x2' AND minutes_before_kickoff = (SELECT min(minutes_before_kickoff)"
+                    " FROM odds WHERE match_id = ? AND bookmaker = 'Pinnacle' AND market = '1x2'"
+                    " AND minutes_before_kickoff >= 0)",
+                    (r["match_id"], r["match_id"]),
                 ).fetchall()
             )
             if len(odds) == 3:

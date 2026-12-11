@@ -76,8 +76,8 @@ SOURCES = {
         "The Odds API",
         "ODDS_API_KEY",
         ("odds",),
-        False,
-        "Güncel oranlar; ücretli planda geçmiş oranlar.",
+        True,
+        "Ücretsiz anahtar (aylık 500 kredi): Süper Lig ve UEFA maç öncesi oranları + UEFA fikstürü.",
         "https://the-odds-api.com",
     ),
     "thestatsapi": Source(

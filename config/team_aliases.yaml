@@ -26,3 +26,16 @@ football_data_org:           # football-data.org takim kimligi -> kanonik ad (ot
   "674": PSV Eindhoven
   "7397": Como
   "546": Lens
+
+odds_api:                    # The Odds API adi -> kanonik ad (otomatik eslesmeyenler)
+  Çaykur Rizespor: Rizespor
+  LASK: Lask Linz
+  Sporting Lisbon: Sporting CP
+  RC Lens: Lens
+  TSG Hoffenheim: 1899 Hoffenheim
+  Sparta Prague: Sparta Praha
+  Omonoia FC: Omonia Nicosia
+  Universitatea Craiova: Univ. Craiova
+  KuPS Kuopio: KuPS
+  Hearts: Heart Of Midlothian
+  KF Egnatia: Egnatia Rrogozhinë
