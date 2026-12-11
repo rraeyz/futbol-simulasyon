@@ -47,8 +47,10 @@ def _single(rng, a, b, lam_neutral, n):
     return np.where(a_wins, a, b)
 
 
-def simulate(teams, played, remaining, lam, n: int, seed: int, rules: dict) -> TournamentResult:
+def simulate(teams, played, remaining, lam, n: int, seed: int, rules: dict, base=None) -> TournamentResult:
     """played: [(ev, dep, ev_gol, dep_gol)] lig asamasi; remaining: [(ev, dep)] lig asamasi kalan maclar.
+
+    base: {takim: (puan, atilan, yenilen, galibiyet)} elle girilen puan durumu (played'e eklenir).
 
     lam: {"home": (LH, LA), "neutral": (NH, NA)} takim indeksine gore matrisler (lambdas.pair_matrix).
     """
@@ -73,6 +75,11 @@ def simulate(teams, played, remaining, lam, n: int, seed: int, rules: dict) -> T
         h = np.array([ix[r[0]] for r in played])
         a = np.array([ix[r[1]] for r in played])
         add(h, a, np.tile([r[2] for r in played], (n, 1)), np.tile([r[3] for r in played], (n, 1)))
+    for t, (p, f, g, w) in (base or {}).items():  # deplasman golu/galibiyeti bilinmiyor: 0 sayilir
+        pts[:, ix[t]] += p
+        gf[:, ix[t]] += f
+        ga[:, ix[t]] += g
+        wins[:, ix[t]] += w
     current = pts[0].copy()
     if remaining:
         h = np.array([ix[r[0]] for r in remaining])

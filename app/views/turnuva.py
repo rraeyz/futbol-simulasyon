@@ -56,7 +56,17 @@ if st.button("Simüle et", type="primary") or st.session_state.get("tour") == (c
     st.markdown(
         f"**{year}-{year + 1}** · lig aşamasında {r['played']} maç oynandı, {r['remaining']} maç kaldı"
     )
-    if not r["complete_teams"]:
+    if r["manual_table"]:
+        st.caption(
+            f"Puan durumu elle girildi ({r['manual_table'][:10]}); sonraki maçlar programın verisinden."
+        )
+    if r["missing_games"] > 0:
+        st.warning(
+            f"Lig aşamasının {r['missing_games']} maçının fikstürü henüz yok; bu maçlar simüle edilmedi. "
+            "Bu yüzden ilk 8 / ilk 24 olasılıkları olduğundan kesin görünebilir. Fikstür açıklanınca "
+            "program kendisi alır."
+        )
+    elif not r["complete_teams"]:
         st.warning("Lig aşaması fikstürü eksik; sonuçlar yaklaşık.")
     if not r["bracket_verified"]:
         st.caption(
@@ -86,3 +96,26 @@ if st.button("Simüle et", type="primary") or st.session_state.get("tour") == (c
             **{v: pcol for k, v in labels.items() if k not in ("team", "points", "xpts")},
         },
     )
+
+
+with st.expander("📋 Puan durumunu yapıştır (otomatik sonucu olmayan turnuvalar)"):
+    st.caption(
+        "Bir siteden puan tablosunu kopyalayıp yapıştır. Her satır: sıra, takım, O, G, B, M, atılan:yenilen, "
+        "puan (ör. `7 USG 6 3 3 0 14:6 12`). Tablodaki maçlar sayılır, sonraki maçlar programın verisinden "
+        "simüle edilir."
+    )
+    text = st.text_area("Puan durumu", height=240, key=f"standings_{comp}", label_visibility="collapsed")
+    if st.button("Kaydet", disabled=not text.strip()):
+        rows, bad = service.parse_standings(text)
+        if bad:
+            st.error(
+                "Okunamayan ya da tutarsız satırlar (O = G+B+M ve puan = 3G+B olmalı):\n\n" + "\n\n".join(bad)
+            )
+        else:
+            rep = service.save_standings(
+                conn, comp, year, text, datetime.now(UTC).isoformat(timespec="seconds")
+            )
+            st.success(f"{rep['saved']} takım kaydedildi.")
+            if rep["new_teams"]:
+                st.info("Bu takımların geçmiş maçı yok, güçleri kaba tahmin: " + ", ".join(rep["new_teams"]))
+            outlook.clear()

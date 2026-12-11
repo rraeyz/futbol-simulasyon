@@ -199,6 +199,7 @@ def merge(conn: sqlite3.Connection, keep: int, drop: int) -> None:
         "lineups": ("team_id",),
         "elo": ("team_id",),
         "simulations": ("home_team_id", "away_team_id"),
+        "standings_base": ("team_id",),
     }.items():
         for col in cols:
             conn.execute(f"UPDATE OR IGNORE {table} SET {col} = ? WHERE {col} = ?", (keep, drop))
@@ -207,5 +208,6 @@ def merge(conn: sqlite3.Connection, keep: int, drop: int) -> None:
         (drop, keep),
     )
     conn.execute("DELETE FROM team_aliases WHERE team_id = ?", (drop,))
+    conn.execute("DELETE FROM standings_base WHERE team_id = ?", (drop,))  # keep'in ayni turnuva satiri kalir
     conn.execute("DELETE FROM teams WHERE id = ?", (drop,))
     conn.commit()

@@ -132,3 +132,19 @@ CREATE TABLE IF NOT EXISTS simulations (
     match_type TEXT NOT NULL DEFAULT 'league',
     result_json TEXT NOT NULL
 );
+
+-- Elle girilen puan durumu (otomatik sonucu olmayan turnuvalar): bu andan onceki maclar tabloda sayilir.
+CREATE TABLE IF NOT EXISTS standings_base (
+    competition INTEGER NOT NULL,
+    season INTEGER NOT NULL,
+    team_id INTEGER NOT NULL REFERENCES teams(id),
+    played INTEGER NOT NULL,
+    wins INTEGER NOT NULL,
+    draws INTEGER NOT NULL,
+    losses INTEGER NOT NULL,
+    goals_for INTEGER NOT NULL,
+    goals_against INTEGER NOT NULL,
+    points INTEGER NOT NULL,
+    captured_utc TEXT NOT NULL,
+    UNIQUE (competition, season, team_id)
+);

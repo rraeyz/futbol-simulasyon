@@ -427,12 +427,14 @@ ODDS_SPORTS = {
 UEFA_TITLES = {2: "UEFA Champions League", 3: "UEFA Europa League", 848: "UEFA Europa Conference League"}
 
 
-def _resolve_team(conn: sqlite3.Connection, name: str, candidates: list[int] | None = None) -> int | None:
+def _resolve_team(
+    conn: sqlite3.Connection, name: str, candidates: list[int] | None = None, source: str = "odds_api"
+) -> int | None:
     """Var olan takima bagla; emin olunamazsa None (yeni takim acilmaz, eslesmeyen listelenir)."""
-    team_id = aliases.lookup(conn, "odds_api", name)
+    team_id = aliases.lookup(conn, source, name)
     if team_id is not None:
         return team_id
-    source_name, name = name, aliases._manual_name("odds_api", name) or name
+    source_name, name = name, aliases._manual_name(source, name) or name
     where = f"id IN ({','.join('?' * len(candidates))})" if candidates else "national = 0"
     rows = conn.execute(f"SELECT id, name FROM teams WHERE {where}", tuple(candidates or ())).fetchall()
     keys: dict[str, list[int]] = {}
@@ -447,7 +449,7 @@ def _resolve_team(conn: sqlite3.Connection, name: str, candidates: list[int] | N
         hit = keys[close[0]] if len(close) == 1 else []
     if len(hit) != 1:
         return None
-    aliases.add(conn, hit[0], "odds_api", source_name)
+    aliases.add(conn, hit[0], source, source_name)
     return hit[0]
 
 

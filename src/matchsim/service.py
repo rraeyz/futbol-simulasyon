@@ -1,12 +1,14 @@
 """Arayuz ve komut satiri icin tek giris: tahmin + simulasyon + kalici gecmis."""
 
 import json
+import re
 import sqlite3
 from datetime import UTC, datetime
 
 import numpy as np
 
 from matchsim import config
+from matchsim.db import aliases
 from matchsim.model.lambdas import Prediction, predict
 from matchsim.sim import analytic, montecarlo
 
@@ -398,16 +400,27 @@ def tournament_outlook(
         " WHERE competition = ? AND season = ? AND round LIKE 'League Stage%'",
         (competition, year),
     ).fetchall()
-    teams = sorted({r[0] for r in rows} | {r[1] for r in rows})
+    snap = conn.execute(
+        "SELECT team_id, points, goals_for, goals_against, wins, played, captured_utc FROM standings_base"
+        " WHERE competition = ? AND season = ?",
+        (competition, year),
+    ).fetchall()
+    base, base_games = {}, 0
+    if snap and snap[0][6][:10] <= as_of[:10]:  # elle girilen tablo (gun bazinda)
+        base = {r[0]: tuple(r[1:5]) for r in snap}
+        base_games = sum(r[5] for r in snap) // 2
+        rows = [r for r in rows if r[4] >= snap[0][6]]
+    teams = sorted({r[0] for r in rows} | {r[1] for r in rows} | set(base))
     played = [tuple(r[:4]) for r in rows if r[2] is not None and r[4] < as_of]
     remaining = [(r[0], r[1]) for r in rows if r[2] is None or r[4] >= as_of]
     rules = yaml.safe_load(
         Path(config.ROOT / "config" / "seasons" / "uefa_2026.yaml").read_text(encoding="utf-8")
     )
+    lp = rules["league_phase"]
     lam = pair_matrix(conn, teams, as_of)
     lam = {k: (v[0], v[1]) for k, v in lam.items()}
     cfg = config.settings()["simulation"]
-    res = tournament.simulate(teams, played, remaining, lam, n or cfg["n_season"], cfg["seed"], rules)
+    res = tournament.simulate(teams, played, remaining, lam, n or cfg["n_season"], cfg["seed"], rules, base)
     names = {t: team_info(conn, t)["name"] for t in teams}
     table = [
         {
@@ -422,10 +435,78 @@ def tournament_outlook(
     return {
         "competition": competition,
         "season": year,
-        "played": len(played),
+        "played": len(played) + base_games,
         "remaining": len(remaining),
+        "manual_table": snap[0][6] if base else None,
+        "missing_games": rules["league_phase"]["teams"]
+        * lp.get("matches_per_team_by_competition", {}).get(competition, lp["matches_per_team"])
+        // 2
+        - len(played)
+        - base_games
+        - len(remaining),
         "as_of": as_of,
         "table": table,
         "complete_teams": len(teams) == rules["league_phase"]["teams"],
         "bracket_verified": rules.get("bracket_verified", False),
     }
+
+
+STANDING_LINE = re.compile(
+    r"^\s*(?:\d+[.)]?\s+)?(?P<name>.+?)\s+(?P<p>\d+)\s+(?P<w>\d+)\s+(?P<d>\d+)\s+(?P<l>\d+)"
+    r"\s+(?P<gf>\d+)\s*[:\-]\s*(?P<ga>\d+)\s+(?P<pts>\d+)\s*$"
+)
+
+
+def parse_standings(text: str) -> tuple[list[dict], list[str]]:
+    """'sira takim O G B M atilan:yenilen puan' satirlari. Donen: (satirlar, okunamayan/tutarsiz satirlar)."""
+    rows, bad = [], []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        m = STANDING_LINE.match(line)
+        if not m:
+            bad.append(line.strip())
+            continue
+        r = {k: (v.strip() if k == "name" else int(v)) for k, v in m.groupdict().items()}
+        if r["p"] != r["w"] + r["d"] + r["l"] or r["pts"] != 3 * r["w"] + r["d"]:
+            bad.append(line.strip())  # oynanan = G+B+M ve puan = 3G+B olmali
+            continue
+        rows.append(r)
+    return rows, bad
+
+
+def save_standings(conn: sqlite3.Connection, competition: int, season: int, text: str, captured: str) -> dict:
+    """Elle girilen puan durumunu kaydeder. Takim adi once bu turnuvanin takimlariyla eslenir.
+
+    Eslesmeyen ad yeni takim olur (gecmisi olmadigi icin gucu kaba tahmindir) ve raporda listelenir.
+    """
+    from matchsim.ingest.free_sources import _resolve_team
+
+    rows, bad = parse_standings(text)
+    if bad:
+        return {"saved": 0, "bad": bad, "new_teams": []}
+    pool = [
+        t
+        for r in conn.execute(
+            "SELECT home_team_id, away_team_id FROM matches WHERE competition = ? AND season = ?",
+            (competition, season),
+        )
+        for t in r
+    ]
+    new = []
+    conn.execute("DELETE FROM standings_base WHERE competition = ? AND season = ?", (competition, season))
+    for r in rows:
+        tid = _resolve_team(conn, r["name"], pool, source="standings") or _resolve_team(
+            conn, r["name"], source="standings"
+        )
+        if tid is None:
+            tid = conn.execute("INSERT INTO teams (name) VALUES (?)", (r["name"],)).lastrowid
+            aliases.add(conn, tid, "standings", r["name"])
+            new.append(r["name"])
+        conn.execute(
+            "INSERT INTO standings_base (competition, season, team_id, played, wins, draws, losses,"
+            " goals_for, goals_against, points, captured_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (competition, season, tid, r["p"], r["w"], r["d"], r["l"], r["gf"], r["ga"], r["pts"], captured),
+        )
+    conn.commit()
+    return {"saved": len(rows), "bad": [], "new_teams": new}

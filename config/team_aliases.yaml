@@ -39,3 +39,21 @@ odds_api:                    # The Odds API adi -> kanonik ad (otomatik eslesmey
   KuPS Kuopio: KuPS
   Hearts: Heart Of Midlothian
   KF Egnatia: Egnatia Rrogozhinë
+  Red Star Belgrade: FK Crvena Zvezda
+
+standings:                   # elle yapistirilan puan durumundaki kisa adlar -> kanonik ad
+  Ferencváros: Ferencvarosi TC
+  NEC: NEC Nijmegen
+  USG: Union St. Gilloise
+  AZ: AZ Alkmaar
+  Olympiacos: Olympiakos Piraeus
+  RB Salzburg: Red Bull Salzburg
+  Lech: Lech Poznan
+  H. Be'er Sheva: Hapoel Beer Sheva
+  OFI: OFI Crete
+  AGF: Aarhus
+  København: FC Copenhagen
+  Hearts: Heart Of Midlothian
+  Lincoln RI: Lincoln Red Imps FC
+  U. Craiova: Univ. Craiova
+  Crvena zvezda: FK Crvena Zvezda

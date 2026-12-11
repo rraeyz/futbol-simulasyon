@@ -3,6 +3,7 @@
 league_phase:
   teams: 36
   matches_per_team: 8
+  matches_per_team_by_competition: {848: 6}   # Konferans Ligi lig asamasi 6 mac
   direct_round_of_16: [1, 8]
   playoff: [9, 24]
   eliminated: [25, 36]

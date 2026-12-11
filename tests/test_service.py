@@ -196,3 +196,18 @@ def test_scenario_shifts_probabilities():
     weaker = service.scenario(base, -0.3, 0, 0, 0)  # ev sahibinin golcusu yok
     assert weaker["markets"]["1x2"]["1"] < base["markets"]["1x2"]["1"] and weaker["scenario"]
     assert abs(weaker["lambda_home"] - 1.05) < 1e-12
+
+
+def test_save_standings_links_and_reports_new_teams(conn):
+    from matchsim.db import aliases
+
+    juv = aliases.find_or_create(conn, "football_data_uk", "Juventus", "Juventus", "Italy")
+    text = "1 Juventus 6 5 1 0 20:6 16\n2 Yepyeni FK 6 0 0 6 1:20 0\n"
+    rep = service.save_standings(conn, 3, 2026, text, "2026-12-11T12:00:00+00:00")
+    assert rep == {"saved": 2, "bad": [], "new_teams": ["Yepyeni FK"]}
+    rows = conn.execute("SELECT team_id, points FROM standings_base ORDER BY points DESC").fetchall()
+    assert rows[0][0] == juv and rows[0][1] == 16
+    assert service.save_standings(conn, 3, 2026, text, "2026-12-12T12:00:00+00:00")["new_teams"] == []
+    assert (
+        service.save_standings(conn, 3, 2026, "1 X 6 5 1 0 20:6 99", "t")["saved"] == 0
+    )  # tutarsiz: kaydedilmez
