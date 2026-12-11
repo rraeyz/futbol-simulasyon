@@ -255,3 +255,32 @@ def predict(
         "away": [("Toplam gol seviyesi / 2", total / 2), (f"Elo farkı ({src})", la - total / 2)],
     }
     return Prediction(lh, la, -0.05, f"Elo köprüsü ({src})", tiers, notes, contrib)
+
+
+def pair_matrix(conn: sqlite3.Connection, teams: list[int], kickoff_utc: str) -> dict[str, np.ndarray]:
+    """Turnuva simulasyonu icin her takim cifti icin lambda (Elo koprusu, vektorize).
+
+    Donen: home[i, j] = (i evinde j'ye karsi) lambda_i, lambda_j; neutral[i, j] ayni, tarafsiz sahada.
+    shortcut: ayni ligden iki takimda da kopru kullanilir (predict karma modeli kullanir); turnuva
+    eslesmelerinin cogu ligler arasi oldugu icin fark kucuk.
+    """
+    day = kickoff_utc[:10]
+    ratings, per_100, _, goal_levels, offsets = _cached(conn, "elo", day)
+    e, att, dfn = [], [], []
+    for t in teams:
+        country = conn.execute("SELECT country FROM teams WHERE id = ?", (t,)).fetchone()[0]
+        e.append(ratings.get(t, elo.START) + offsets.get(country, 0.0))
+        lg = domestic_league(conn, t, kickoff_utc)
+        lm = _cached(conn, "league", lg, day) if lg is not None else None
+        i = lm.index(t) if lm else None
+        att.append(float(np.exp(lm.att[i])) if i is not None else 1.0)
+        dfn.append(float(np.exp(lm.defence[i])) if i is not None else 1.0)
+    e, att, dfn = np.array(e), np.array(att), np.array(dfn)
+    total = goal_levels["club"] / 2 * (att[:, None] / dfn[None, :] + att[None, :] / dfn[:, None])
+    out = {}
+    for name, hfa in (("home", elo.HOME_ADV), ("neutral", 0.0)):
+        sup = per_100 * (e[:, None] - e[None, :] + hfa) / 100
+        out[name] = np.stack(
+            [np.maximum((total + sup) / 2, LAMBDA_MIN), np.maximum((total - sup) / 2, LAMBDA_MIN)]
+        )
+    return out

@@ -400,7 +400,7 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 
 - [ ] Dakika bazlı Monte Carlo (skor durumu, kırmızı kart, değişiklik, λ belirsizliği).
 - [x] Eleme kuralları (uzatma, penaltı, çift maç, tarafsız saha).
-- [ ] ŞL/AL lig aşaması + eleme ağacı + kura simülasyonu.
+- [x] ŞL/AL lig aşaması + eleme ağacı + kura simülasyonu (Ek B ağaç görseli okunamadı; ağaç 2024/25 eşleşmelerinden, `bracket_verified: false`).
 - [ ] Bağlam faktörleri ablasyonla.
 - [ ] Piyasa kıyası (Shin + power). Model en az piyasa kadar kalibre çıkarsa kullanıcı onayıyla "değerli seçenek" işareti açılır.
 

@@ -357,3 +357,61 @@ def prediction_log(conn: sqlite3.Connection) -> list[dict]:
                 d["market_rps"] = metrics.rps(analytic.shin([odds["Home"], odds["Draw"], odds["Away"]]), o)
         out.append(d)
     return out
+
+
+UEFA_NAMES = {2: "Şampiyonlar Ligi", 3: "Avrupa Ligi", 848: "Konferans Ligi"}
+
+
+def tournament_outlook(
+    conn: sqlite3.Connection, competition: int, as_of: str | None = None, n: int | None = None
+) -> dict | None:
+    """UEFA turnuvasinin son sezonu: lig asamasi + eleme. as_of: bu andan sonraki her sey simule edilir."""
+    from pathlib import Path
+
+    import yaml
+
+    from matchsim.model.lambdas import pair_matrix
+    from matchsim.sim import tournament
+
+    as_of = as_of or datetime.now(UTC).isoformat(timespec="seconds")
+    year = conn.execute(
+        "SELECT max(season) FROM matches WHERE competition = ? AND round LIKE 'League Stage%'", (competition,)
+    ).fetchone()[0]
+    if year is None:
+        return None
+    rows = conn.execute(
+        "SELECT home_team_id, away_team_id, home_goals, away_goals, kickoff_utc FROM matches"
+        " WHERE competition = ? AND season = ? AND round LIKE 'League Stage%'",
+        (competition, year),
+    ).fetchall()
+    teams = sorted({r[0] for r in rows} | {r[1] for r in rows})
+    played = [tuple(r[:4]) for r in rows if r[2] is not None and r[4] < as_of]
+    remaining = [(r[0], r[1]) for r in rows if r[2] is None or r[4] >= as_of]
+    rules = yaml.safe_load(
+        Path(config.ROOT / "config" / "seasons" / "uefa_2026.yaml").read_text(encoding="utf-8")
+    )
+    lam = pair_matrix(conn, teams, as_of)
+    lam = {k: (v[0], v[1]) for k, v in lam.items()}
+    cfg = config.settings()["simulation"]
+    res = tournament.simulate(teams, played, remaining, lam, n or cfg["n_season"], cfg["seed"], rules)
+    names = {t: team_info(conn, t)["name"] for t in teams}
+    table = [
+        {
+            "team": names[t],
+            "points": int(res.current_points[i]),
+            "xpts": float(res.expected_points[i]),
+            **{k: float(v[i]) for k, v in res.probs.items()},
+        }
+        for i, t in enumerate(res.teams)
+    ]
+    table.sort(key=lambda r: (-r["winner"], -r["xpts"]))
+    return {
+        "competition": competition,
+        "season": year,
+        "played": len(played),
+        "remaining": len(remaining),
+        "as_of": as_of,
+        "table": table,
+        "complete_teams": len(teams) == rules["league_phase"]["teams"],
+        "bracket_verified": rules.get("bracket_verified", False),
+    }
