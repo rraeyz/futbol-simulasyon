@@ -60,6 +60,10 @@ Bu dosya projenin **ana kural ve plan dosyasıdır**. Her oturumun başında tam
 - **Tahminler dondurulur:** `predictions` satırı maç başladıktan sonra değiştirilemez; model sürümü, oluşturulma zamanı ve kullanılan kadro saklanır.
 - Kurallar (puan eşitliği, eleme ağacı, puan silme, ertelenen maç) koda gömülmez; `config/seasons/<sezon>.yaml` ayar dosyalarında tutulur.
 - Yeni bağımlılık eklerken gerekçesini commit mesajında yaz. Ağır bağımlılık (TensorFlow, PyTorch vb.) eklenmez.
+- **Hız:** simülasyonlar NumPy ile vektörize yazılır; maçlar tek tek Python döngüsüyle oynatılmaz.
+  - Süre hedefleri: tek maç **< 10 ms**, 50.000 maçlık simülasyon **< 1 s**, 10.000 sezon **< 3 s**.
+  - Bu sınırları otomatik bir test denetler (`tests/test_performance.py`).
+  - Yine de yavaş bir yer çıkarsa önce **Numba** denenir (Python kodunu neredeyse C hızına çıkarır, başka bir dile geçmeyi gerektirmez).
 
 ### 0.4 Çalışma şekli
 
@@ -142,6 +146,15 @@ match_simulator/
 - API-Football ücretsiz planı **güncel sezonun** kadro ve oyuncu istatistiğini veriyor mu? Kaynaklar çelişiyor. Vermiyorsa kadro katmanı Kademe M'ye (kullanıcı girişi) düşer; kullanıcıya rapor edilir.
 - API-Football oranları ne sıklıkla güncelliyor? Seyrekse kaydedilen değer "son mevcut oran" olarak etiketlenir, gerçek kapanış değil.
 - ClubElo kapsamı: Süper Lig'in ve bu sezonki tüm ŞL/AL takımlarının listede olduğu; TFF 1. Lig takımlarının ne kadarının bulunduğu.
+
+**Faz 0 ölçümü (2026-12-11, API-Football ücretsiz plan):**
+
+- Lig + sezon sorgusu yalnızca **2022–2024** sezonlarını veriyor; güncel sezon (2026) reddediliyor.
+- Tarih sorgusu yalnızca **dün / bugün / yarın** için çalışıyor; `last` ve `ids` parametreleri kapalı.
+- **Maç kimliğiyle** güncel sezonun maçı, kadrosu (diziliş, `grid` konumu, forma no), oyuncu bazında dakika, şut, isabetli şut, gol, asist, kart geliyor. **xG yok.**
+- Oranlar maç kimliğiyle geliyor (10 bahisçi, Pinnacle dahil), her kayıtta kaynağın `update` zamanı var.
+- Fotoğraf ve logo istekleri (`media.api-sports.io`) günlük kotadan düşmüyor (sunucu sayacıyla ölçüldü).
+- Sonuç: güncel sezon verisi geriye dönük toplanamıyor; günlük toplayıcıyla **ileriye doğru** birikir (Kademe B). Geçmiş sezonlar (2022–2024) toplu olarak çekilebilir.
 
 **Oranlar:** ücretsiz geçmiş kapanış oranı arşivi yok. Arşivi **ileriye doğru kendimiz toplarız**: zamanlayıcı günde bir kez o günün maçlarını çeker; her maç için **başlamadan 45 dakika önce** tek seferlik görev oranları ve resmi 11'i birlikte kaydeder (maç başına ~2 istek). Toplama Faz 0'da başlar; piyasa kıyası birkaç ay veri biriktikten sonra anlamlıdır.
 
@@ -275,7 +288,14 @@ Yabancı takımların lig sonuçları ucuzdur (lig-sezon başına 1 istek).
 
 ## 8. Arayüz (Streamlit, Türkçe, yerel)
 
-Hedef: kullanıcı hiçbir ayara dokunmadan maçı seçip sonucu görebilmeli; sadece değiştirmek istediğine dokunmalı.
+Hedef: kullanıcı hiçbir ayara dokunmadan maçı seçip sonucu görebilmeli; sadece değiştirmek istediğine dokunmalı. Arayüz özenli ve kullanımı kolay olur; kaba ve kalabalık ekran yapılmaz.
+
+- **Ana ekran, iki yol:**
+  1. **Yaklaşan maçlar:** toplayıcının kaydettiği maçlar kart olarak listelenir (lig, saat, takım logoları). Karta tıklanınca maç açılır ve simüle edilir.
+  2. **Serbest eşleşme:** arama kutusuna takım adı yazılıp seçilir, karşı takım da aynı şekilde seçilir; birbiriyle alakası olmayan iki takım da olur (ör. farklı liglerden). Sonra "Simüle et".
+- **Önceki simülasyonlar silinmez:** her simülasyon sonucu yerel veritabanında saklanır ve "Son simülasyonlar" listesinde durur; kullanıcı kendisi silene kadar kalır. Listeden birine tıklanınca sonuç yeniden açılır.
+- **Karşılıklı kadro görünümü:** maç açıldığında iki takım bir saha çiziminde karşılıklı gösterilir; oyuncular dizilişe uygun yerleşir (API-Football kadro yanıtındaki `grid` = satır:sütun alanı), forma numarası ve kısa adıyla. Oyuncu fotoğrafı varsa gösterilir (`media.api-sports.io`, günlük kotadan düşmez; `data/media/` altında yerel önbelleğe alınır); fotoğrafı olmayan oyuncuya nötr bir insan silüeti konur. Takım logoları da aynı yoldan gelir. Görünüm herhangi bir sitenin tasarımının kopyası değildir, özgün çizilir.
+- **Eksik veriyle de çalışır:** bir maçta veri eksikse (resmi 11 yok, oyuncu istatistiği yok, oran yok, takım ClubElo'da yok vb.) simülasyon yine yapılır; sistem bir alt veri kademesine düşer ve ekranda **neyin eksik olduğu ve nedeni** kısa bir notla gösterilir (ör. "Resmi 11 henüz açıklanmadı; tahmini 11 kullanıldı", "Ücretsiz plan bu sezonun oyuncu istatistiğini vermiyor; Kademe C"). Bu notlar veri kademesi mantığından otomatik üretilir.
 
 - **Maç ekranı:** takım arama veya fikstürden seçim; maç tipi (lig, kupa, tarafsız saha); her takımın veri kademesi rozeti; set dışı takımlarda "Elo modu" etiketi.
 - **Varsayılan 11 otomatik dolar:** resmi 11 açıklandıysa o; yoksa ağırlıklı referans 11'den (Bölüm 5) sakat ve cezalılar çıkarılır, boşalan yere aynı mevkide en çok oynayan gelir. Ekranda kaynağı yazar: "Resmi 11" / "Tahmini 11". Bağlam kaydırıcıları da modelin kendi varsayılanlarıyla gelir.
@@ -420,6 +440,10 @@ Her faz sonunda kullanıcıya kapı ölçümünü raporla ve onay bekle.
 | 2026-12-11 | Faz 3'te saha çizimi yerine mevki açılır listeleri; sonuçlar üç sekmede | Streamlit sürükle-bırak için uygun değil; tek ekran kalabalık |
 | 2026-12-11 | Olasılık katmanları + kupon olasılık hesabı; "garanti" yok; "değer" etiketi piyasa kapısından sonra | Kullanıcı isteği; yanıltıcı kesinlikten kaçınmak |
 | 2026-12-11 | Dil modeli sadece JSON'u yorumlar, sayı üretmez; önce şablon metin | Uydurma istatistik riski; sıfır maliyet |
+| 2026-12-11 | Simülasyon NumPy vektörize; hız hedefleri (tek maç < 10 ms, 50.000 maç < 1 s, 10.000 sezon < 3 s) otomatik testle denetlenir; yavaş yerde önce Numba | Kullanıcı kararı |
+| 2026-12-11 | Eksik veride simülasyon durmaz; alt kademeye düşer, eksik olan ve nedeni ekranda yazar | Kullanıcı isteği |
+| 2026-12-11 | Arayüz: yaklaşan maç kartları + serbest takım arama, kalıcı simülasyon geçmişi, dizilişe göre karşılıklı kadro görünümü (fotoğraf, yoksa silüet) | Kullanıcı isteği |
+| 2026-12-11 | Kullanıcı gerekirse aylık en fazla 20 $'lık bir veri planı alabilir; satın alma kararı her zaman kullanıcınındır | Kullanıcı kararı |
 
 ---
 
