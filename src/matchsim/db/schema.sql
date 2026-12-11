@@ -48,6 +48,9 @@ CREATE TABLE IF NOT EXISTS lineups (
     position TEXT,
     source TEXT NOT NULL,
     fetched_at_utc TEXT NOT NULL,
+    grid TEXT,
+    number INTEGER,
+    formation TEXT,
     UNIQUE (match_id, player_id, source)
 );
 CREATE TABLE IF NOT EXISTS player_match_stats (
@@ -104,4 +107,15 @@ CREATE TABLE IF NOT EXISTS api_usage (
     source TEXT NOT NULL,
     requests INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (date_utc, source)
+);
+-- Kullanicinin calistirdigi simulasyonlar; kullanici silene kadar durur.
+CREATE TABLE IF NOT EXISTS simulations (
+    id INTEGER PRIMARY KEY,
+    created_at_utc TEXT NOT NULL,
+    home_team_id INTEGER NOT NULL REFERENCES teams(id),
+    away_team_id INTEGER NOT NULL REFERENCES teams(id),
+    match_id INTEGER REFERENCES matches(id),
+    kickoff_utc TEXT NOT NULL,
+    match_type TEXT NOT NULL DEFAULT 'league',
+    result_json TEXT NOT NULL
 );

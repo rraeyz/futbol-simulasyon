@@ -1,0 +1,91 @@
+import sqlite3
+
+from matchsim import service
+from matchsim.db import repo
+from matchsim.features.typical_xi import lineup_for
+from matchsim.ingest import fixtures as store
+from tests.conftest import make_fixture
+
+
+def _league(conn, n_rounds=3):
+    teams = [(10 + i, f"Takım {i}") for i in range(6)]
+    fid, day = 1, 1
+    for _ in range(n_rounds):
+        for h in teams:
+            for a in teams:
+                if h != a:
+                    g = (fid % 3, (fid * 7) % 3)
+                    store.upsert_fixture(
+                        conn,
+                        make_fixture(
+                            fid,
+                            date=f"2024-{1 + day // 28:02d}-{1 + day % 28:02d}T18:00:00+00:00",
+                            status="FT",
+                            home=h,
+                            away=a,
+                            goals=g,
+                        ),
+                    )
+                    fid += 1
+                    day += 1
+    return [
+        conn.execute("SELECT team_id FROM team_aliases WHERE source_key = ?", (str(t[0]),)).fetchone()[0]
+        for t in teams
+    ]
+
+
+def test_run_saves_history_and_delete(conn):
+    ids = _league(conn)
+    res = service.run(conn, ids[0], ids[1], "league", "2025-01-01T18:00:00+00:00")
+    assert abs(sum(res["markets"]["1x2"].values()) - 1) < 1e-9 and len(res["matrix"]) == 11
+    assert service.load(conn, res["id"])["home"]["name"] == "Takım 0"
+    cup = service.run(conn, ids[2], ids[3], "cup", "2025-01-01T18:00:00+00:00")
+    assert 0 < cup["knockout"]["advance_home"] < 1
+    assert [h["id"] for h in service.history(conn)] == [cup["id"], res["id"]]
+    service.monte_carlo(conn, res)
+    assert service.load(conn, res["id"])["mc"]["n"] == 50_000
+    service.delete(conn, res["id"])
+    assert service.load(conn, res["id"]) is None and len(service.history(conn)) == 1
+
+
+def test_lineup_official_then_estimated(conn):
+    m1 = store.upsert_fixture(
+        conn, make_fixture(1, date="2026-12-01T17:00:00+00:00", status="FT", goals=(1, 0))
+    )
+    m2 = store.upsert_fixture(conn, make_fixture(2, date="2026-12-08T17:00:00+00:00"))
+    xi = [
+        {
+            "player": {
+                "id": 100 + i,
+                "name": f"O{i}",
+                "pos": "G" if i == 0 else "D",
+                "grid": f"{1 + (i > 0)}:{i}",
+                "number": i + 1,
+            }
+        }
+        for i in range(11)
+    ]
+    store.store_lineups(
+        conn, m1, [{"team": {"id": 10}, "formation": "4-4-2", "startXI": xi, "substitutes": []}]
+    )
+    team = conn.execute("SELECT team_id FROM team_aliases WHERE source_key = '10'").fetchone()[0]
+    est = lineup_for(conn, team, "2026-12-08T17:00:00+00:00", m2)
+    assert est["source"] == "Tahmini 11" and len(est["starters"]) == 11 and est["formation"] == "4-4-2"
+    store.store_lineups(
+        conn, m2, [{"team": {"id": 10}, "formation": "4-3-3", "startXI": xi, "substitutes": []}]
+    )
+    assert lineup_for(conn, team, "2026-12-08T17:00:00+00:00", m2)["source"] == "Resmi 11"
+    assert lineup_for(conn, 999, "2026-12-08T17:00:00+00:00")["source"] is None
+
+
+def test_migration_adds_columns(tmp_path):
+    path = tmp_path / "old.sqlite"
+    old = sqlite3.connect(path)
+    old.execute(
+        "CREATE TABLE lineups (match_id INTEGER, team_id INTEGER, player_id INTEGER, is_starter INTEGER,"
+        " position TEXT, source TEXT, fetched_at_utc TEXT)"
+    )
+    old.commit()
+    old.close()
+    c = repo.connect(path)
+    assert {"grid", "number", "formation"} <= {r[1] for r in c.execute("PRAGMA table_info(lineups)")}

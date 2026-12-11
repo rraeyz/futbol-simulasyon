@@ -16,7 +16,21 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA.read_text(encoding="utf-8"))
+    migrate(conn)
     return conn
+
+
+# Eski veritabanlarina sonradan eklenen sutunlar (tablo cikarilmaz, sutun eklenir).
+COLUMNS = {"lineups": {"grid": "TEXT", "number": "INTEGER", "formation": "TEXT"}}
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    for table, cols in COLUMNS.items():
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for name, kind in cols.items():
+            if name not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+    conn.commit()
 
 
 def today_utc() -> str:

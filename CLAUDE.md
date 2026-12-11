@@ -382,8 +382,8 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 - [ ] Maç ekranı, otomatik varsayılan 11, veri kademesi rozeti, Elo modu.
 - [ ] Kadro editörü: diziliş seçimi + mevki açılır listeleri, salt-okunur saha görseli, diziliş kontrolü.
 - [ ] "Metinden 11 yapıştır" (bulanık eşleştirme + onay).
-- [ ] Sonuç paneli üç sekme; analitik anında, Monte Carlo düğmeyle; önbellek ve ilerleme göstergesi.
-- [ ] Olasılık katmanları ve kupon olasılık hesabı (aynı maçta ortak olasılık skor matrisinden).
+- [x] Sonuç paneli üç sekme; analitik anında, Monte Carlo düğmeyle; önbellek ve ilerleme göstergesi.
+- [x] Olasılık katmanları ve kupon olasılık hesabı (aynı maçta ortak olasılık skor matrisinden).
 - [ ] Ayarlar sekmesi (anahtarlar, bağlantı testi, kota, öncelik sırası, eşikler).
 - [ ] Her tahmin için yapılandırılmış JSON çıktısı (`predictions` satırıyla aynı içerik): λ'lar, katkı dökümü, tüm pazarlar, katmanlar, veri kademesi.
 - [ ] Süper Lig sezon simülasyonu (ikili averaj, maç sabitleme), sıra ısı haritası.

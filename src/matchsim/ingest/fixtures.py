@@ -70,9 +70,20 @@ def store_lineups(conn: sqlite3.Connection, match_id: int, lineups: list) -> int
                     continue
                 pid = _player(conn, p, team_id, p.get("pos"))
                 conn.execute(
-                    "INSERT OR IGNORE INTO lineups (match_id, team_id, player_id, is_starter, position,"
-                    " source, fetched_at_utc) VALUES (?, ?, ?, ?, ?, 'api_football', ?)",
-                    (match_id, team_id, pid, starter, POS.get(p.get("pos") or ""), fetched),
+                    "INSERT OR REPLACE INTO lineups (match_id, team_id, player_id, is_starter, position,"
+                    " source, fetched_at_utc, grid, number, formation)"
+                    " VALUES (?, ?, ?, ?, ?, 'api_football', ?, ?, ?, ?)",
+                    (
+                        match_id,
+                        team_id,
+                        pid,
+                        starter,
+                        POS.get(p.get("pos") or ""),
+                        fetched,
+                        p.get("grid"),
+                        p.get("number"),
+                        side.get("formation"),
+                    ),
                 )
                 n += 1
     conn.commit()

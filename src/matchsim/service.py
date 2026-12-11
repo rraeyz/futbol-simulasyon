@@ -1,0 +1,145 @@
+"""Arayuz ve komut satiri icin tek giris: tahmin + simulasyon + kalici gecmis."""
+
+import json
+import sqlite3
+from datetime import UTC, datetime
+
+import numpy as np
+
+from matchsim import config
+from matchsim.model.lambdas import Prediction, predict
+from matchsim.sim import analytic, montecarlo
+
+MATCH_TYPES = {"league": "Lig maçı", "cup": "Kupa (tek maç, eleme)", "neutral": "Tarafsız saha"}
+
+
+def team_info(conn: sqlite3.Connection, team_id: int) -> dict:
+    row = conn.execute(
+        "SELECT t.id, t.name, t.country, a.source_key AS api_id FROM teams t"
+        " LEFT JOIN team_aliases a ON a.team_id = t.id AND a.source = 'api_football' WHERE t.id = ?",
+        (team_id,),
+    ).fetchone()
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "country": row["country"],
+        "api_id": int(row["api_id"]) if row["api_id"] else None,
+    }
+
+
+def _jsonable(x):
+    if isinstance(x, dict):
+        return {str(k): _jsonable(v) for k, v in x.items()}
+    if isinstance(x, list | tuple):
+        return [_jsonable(v) for v in x]
+    if isinstance(x, np.ndarray):
+        return [float(v) for v in x]
+    if isinstance(x, np.floating | np.integer):
+        return x.item()
+    return x
+
+
+def analyse(p: Prediction, match_type: str) -> dict:
+    """Analitik sonuc (aninda): tum pazarlar, ilk yari/mac sonu, eleme ise tur atlama."""
+    m = analytic.score_matrix(p.lambda_home, p.lambda_away, p.rho)
+    out = {
+        "markets": analytic.markets(m),
+        "ht_ft": analytic.ht_ft(p.lambda_home, p.lambda_away),
+        "matrix": m.tolist(),
+    }
+    if match_type == "cup":
+        cfg = config.settings()["simulation"]
+        out["knockout"] = montecarlo.knockout_single(p.lambda_home, p.lambda_away, 20_000, cfg["seed"])
+    return out
+
+
+def run(
+    conn: sqlite3.Connection,
+    home_id: int,
+    away_id: int,
+    match_type: str = "league",
+    kickoff_utc: str | None = None,
+    match_id: int | None = None,
+    save: bool = True,
+) -> dict:
+    kickoff_utc = kickoff_utc or datetime.now(UTC).isoformat(timespec="seconds")
+    p = predict(conn, home_id, away_id, kickoff_utc, neutral=match_type == "neutral")
+    res = {
+        "home": team_info(conn, home_id),
+        "away": team_info(conn, away_id),
+        "match_type": match_type,
+        "match_id": match_id,
+        "kickoff_utc": kickoff_utc,
+        "created_at_utc": datetime.now(UTC).isoformat(timespec="seconds"),
+        "method": p.method,
+        "model_version": p.model_version,
+        "lambda_home": p.lambda_home,
+        "lambda_away": p.lambda_away,
+        "rho": p.rho,
+        "tiers": p.tiers,
+        "notes": p.notes,
+        "contributions": p.contributions,
+        "seed": config.settings()["simulation"]["seed"],
+        **analyse(p, match_type),
+        "mc": None,
+    }
+    res = _jsonable(res)
+    if save:
+        res["id"] = conn.execute(
+            "INSERT INTO simulations (created_at_utc, home_team_id, away_team_id, match_id, kickoff_utc,"
+            " match_type, result_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (res["created_at_utc"], home_id, away_id, match_id, kickoff_utc, match_type, json.dumps(res)),
+        ).lastrowid
+        conn.execute("UPDATE simulations SET result_json = ? WHERE id = ?", (json.dumps(res), res["id"]))
+        conn.commit()
+    return res
+
+
+def monte_carlo(conn, res: dict, progress=None) -> dict:
+    """Dinamik simulasyon (skor durumu, kirmizi kart, lambda belirsizligi); sonucu gecmise yazar."""
+    cfg = config.settings()["simulation"]
+    worst = max(res["tiers"]["home"][0], res["tiers"]["away"][0])  # A < B < C < M
+    eff = montecarlo.Effects(lambda_sd=cfg["lambda_sd"][worst])
+    hs, as_ = [], []
+    for i, n, (hg, ag) in montecarlo.chunks(
+        res["lambda_home"], res["lambda_away"], cfg["n_match"], res["seed"], eff
+    ):
+        hs.append(hg)
+        as_.append(ag)
+        if progress:
+            progress(i / n)
+    hg, ag = np.concatenate(hs), np.concatenate(as_)
+    k = analytic.markets(montecarlo.to_matrix(hg, ag))
+    res["mc"] = _jsonable({"n": len(hg), "markets": k, "effects": eff.__dict__})
+    if res.get("id"):
+        conn.execute("UPDATE simulations SET result_json = ? WHERE id = ?", (json.dumps(res), res["id"]))
+        conn.commit()
+    return res
+
+
+def history(conn, limit: int = 50) -> list[dict]:
+    rows = conn.execute(
+        "SELECT id, result_json FROM simulations ORDER BY id DESC LIMIT ?", (limit,)
+    ).fetchall()
+    return [json.loads(r["result_json"]) | {"id": r["id"]} for r in rows]
+
+
+def load(conn, sim_id: int) -> dict | None:
+    row = conn.execute("SELECT result_json FROM simulations WHERE id = ?", (sim_id,)).fetchone()
+    return json.loads(row[0]) | {"id": sim_id} if row else None
+
+
+def delete(conn, sim_id: int) -> None:
+    conn.execute("DELETE FROM simulations WHERE id = ?", (sim_id,))
+    conn.commit()
+
+
+def upcoming(conn, days: int = 7, limit: int = 30) -> list[sqlite3.Row]:
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    return conn.execute(
+        "SELECT m.id, m.kickoff_utc, m.home_team_id, m.away_team_id, m.competition, l.name AS league, m.round"
+        " FROM matches m LEFT JOIN leagues l ON l.id = m.competition"
+        " WHERE m.kickoff_utc >= ? AND m.kickoff_utc < datetime(?, ?) AND m.home_goals IS NULL"
+        " ORDER BY m.kickoff_utc LIMIT ?",
+        (now, now, f"+{days} days", limit),
+    ).fetchall()
