@@ -14,7 +14,7 @@ from scipy.special import gammaln
 XI = 0.003  # gunluk zaman sonumu (~230 gun yari omur)
 L2 = 5.0  # ridge cezasi; az maci olan takimi ortalamaya ceker
 W_DC = 0.8  # lig icinde gol farkinin DC payi; kalani Elo (karma model)
-GOAL_W = 1.0  # (dogrulama bekleniyor) egitim hedefi: GOAL_W * gol + (1 - GOAL_W) * xG (yoksa isabetli suttan sozde-xG)
+GOAL_W = 0.5  # 2024-25 ve 2025-26da dogrulandi; egitim hedefi: GOAL_W * gol + (1 - GOAL_W) * xG (yoksa isabetli suttan sozde-xG)
 
 
 def tau(x, y, lh, la, rho):
