@@ -370,6 +370,8 @@ Her faz sonunda kullanıcıya kapı ölçümünü raporla ve onay bekle.
 
 **İkinci ölçüm (2026-12-11, football-data.co.uk verisiyle, 2025-26 sezonu, 6 lig):** karma model bütün liglerde Elo'yu geçti (Süper Lig 0,1941 / Elo 0,1959; PL 0,2094 / 0,2132; La Liga 0,2018 / 0,2038; Serie A 0,2040 / 0,2083; Bundesliga 0,1953 / 0,1954; Ligue 1 0,2065 / 0,2085). Pinnacle kapanış oranları (Shin) aynı maçlarda daha iyi: fark PL'de 0,001, diğerlerinde 0,002–0,010. Kapı geçildi; "değerli seçenek" işareti kapalı kalır.
 
+**Üçüncü ölçüm (2026-12-11, yeni parametreler + sözde-xG, 2025-26):** 6 ligin ortalama RPS'i 0,2019 → 0,2009. Süper Lig 0,1948 / Elo 0,1959; PL 0,2066 / 0,2133; La Liga 0,2008 / 0,2039; Serie A 0,2021 / 0,2084; Bundesliga 0,1958 / 0,1954 (Elo önde, fark 0,0004); Ligue 1 0,2054 / 0,2085. Kesin skor kalibrasyonu: en olası skora verilen ortalama olasılık Süper Lig'de %14,3, gerçekleşen %13,4 (PL %11,9 / %12,9).
+
 Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**. 1-X-2'de karma ile Elo arasındaki fark gürültü düzeyinde (bir sezon önde, bir sezon çok az geride); Alt/Üst'te karma açıkça daha iyi. Kapı "anlamlı üstünlük" anlamında geçilmedi; kullanıcı onayıyla (karar günlüğü) devam edildi. İyileştirme yolları: güncel sezon verisi (tarama/ücretli plan), Avrupa liglerinin geçmişi (Elo ağı), ClubElo.
 
 ### Faz 2 — Kadro katmanı (Hafta 4–5)

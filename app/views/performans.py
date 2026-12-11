@@ -1,6 +1,7 @@
 import altair as alt
 import pandas as pd
 import streamlit as st
+import ui
 
 from matchsim import service
 from matchsim.db import repo
@@ -106,6 +107,13 @@ if st.button("Testi çalıştır", type="primary") or st.session_state.get("perf
             f"{m['market']:.4f} (Shin; power yöntemiyle {m['market_power']:.4f}) → piyasa {abs(gap):.4f} "
             f"{'daha iyi' if gap > 0 else 'daha kötü'}. Model piyasayı geçmediği sürece \"değerli seçenek\" "
             "işareti kapalı kalır."
+        )
+    sk = r.get("skor")
+    if sk:
+        st.markdown(
+            f"**Kesin skor:** model en olası skora ortalama {ui.pct(sk['en_olasi_skor_olasiligi'])} verdi; "
+            f"bu skor maçların {ui.pct(sk['en_olasi_skor_tuttu'])}'inde çıktı ({sk['n']} maç). "
+            "İki sayı birbirine yakınsa skor olasılıkları gerçekçidir."
         )
     st.subheader("Kalibrasyon")
     st.caption("'%60 dediklerimizin %60'ı oldu mu?' Noktalar köşegene ne kadar yakınsa o kadar iyi.")

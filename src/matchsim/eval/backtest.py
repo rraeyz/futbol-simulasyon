@@ -60,6 +60,7 @@ def run(
     ):
         closing[mid][outcome] = price
     vs_market = {"hybrid": [], "market": [], "market_power": []}
+    scores = {"p_top": [], "hit": []}
     for wk in sorted(weeks):
         cutoff = f"{wk}T00:00:00+00:00"
         t0 = datetime.fromisoformat(cutoff)
@@ -89,7 +90,12 @@ def run(
             pd, od = _probs(lh, la, dc.rho)
             out["dixon_coles"].append((pd, o))
             ou["dixon_coles"].append((od, over))
-            ph, oh = _probs(*dixon_coles.blend_with_elo(lh, la, s, w_dc), dc.rho)
+            bh, ba = dixon_coles.blend_with_elo(lh, la, s, w_dc)
+            ph, oh = _probs(bh, ba, dc.rho)
+            sm = analytic.score_matrix(bh, ba, dc.rho)
+            top = np.unravel_index(sm.argmax(), sm.shape)
+            scores["p_top"].append(float(sm[top]))
+            scores["hit"].append(top == (min(r[2], 10), min(r[3], 10)))
             out["hybrid"].append((ph, o))
             ou["hybrid"].append((oh, over))
             c = closing.get(r[7], {})
@@ -115,4 +121,10 @@ def run(
             k: float(np.mean([metrics.rps(p, o) for p, o in v])) for k, v in vs_market.items()
         } | {"n": len(vs_market["market"])}
     summary["calibration"] = metrics.calibration(calib["p"], calib["hit"])
+    if scores["hit"]:  # en olasi skor: verilen olasilik ve gerceklesme orani (iyi kalibrasyonda esit)
+        summary["skor"] = {
+            "en_olasi_skor_olasiligi": float(np.mean(scores["p_top"])),
+            "en_olasi_skor_tuttu": float(np.mean(scores["hit"])),
+            "n": len(scores["hit"]),
+        }
     return summary

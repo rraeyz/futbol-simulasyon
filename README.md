@@ -70,15 +70,21 @@ veriyle tahmin edildi. Ölçü RPS'tir; düşük değer daha iyidir.
 
 | Lig | Basit Elo | Bu model | Kapanış oranları (aynı maçlar) |
 | --- | --- | --- | --- |
-| Süper Lig | 0,1959 | **0,1941** | 0,1769 / model 0,1847 |
-| Premier League | 0,2132 | **0,2094** | 0,1993 / model 0,2003 |
-| La Liga | 0,2038 | **0,2018** | 0,1864 / model 0,1888 |
-| Serie A | 0,2083 | **0,2040** | 0,1933 / model 0,2014 |
-| Bundesliga | 0,1954 | **0,1953** | 0,1851 / model 0,1950 |
-| Ligue 1 | 0,2085 | **0,2065** | 0,2017 / model 0,2080 |
+| Süper Lig | 0,1959 | **0,1948** | 0,1769 / model 0,1885 |
+| Premier League | 0,2133 | **0,2066** | 0,1993 / model 0,2001 |
+| La Liga | 0,2039 | **0,2008** | 0,1864 / model 0,1915 |
+| Serie A | 0,2084 | **0,2021** | 0,1933 / model 0,1990 |
+| Bundesliga | **0,1954** | 0,1958 | 0,1851 / model 0,1952 |
+| Ligue 1 | 0,2085 | **0,2054** | 0,2017 / model 0,2078 |
 
-Model basit Elo'yu bütün liglerde geçiyor. Kapanış oranlarına yaklaşıyor ama onları geçmiyor.
-Bu yüzden program "değerli seçenek" işareti vermez.
+Model basit Elo'yu Bundesliga dışındaki liglerde geçiyor (Bundesliga'da fark 0,0004). Kapanış oranlarına
+yaklaşıyor ama onları geçmiyor. Bu yüzden program "değerli seçenek" işareti vermez.
+
+**Kesin skor:** model en olası skora Süper Lig'de ortalama %14,3 olasılık verdi, bu skor maçların %13,4'ünde
+çıktı (Premier League: %11,9 / %12,9). Skor olasılıkları gerçekçi, ama tek bir skor yine de düşük olasılıktır.
+
+Model gol sayısının yanında isabetli şut ve xG'den de öğrenir (şans eseri atılan ya da kaçan goller takımın
+gücünü daha az etkiler). Parametreler 10 ligde bir sezonda ayarlanıp başka bir sezonda doğrulandı.
 
 ## Geliştirici
 ```bash
