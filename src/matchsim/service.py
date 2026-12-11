@@ -204,7 +204,9 @@ def suggest_coupon(
 
 
 def season_outlook(conn: sqlite3.Connection, competition: int, n: int | None = None) -> dict:
-    """Ligin guncel sezonunu sonuna kadar simule eder (cift devreli lig: oynanmamis her ev-dep cifti kalan mac).
+    """Ligin guncel sezonunu sonuna kadar simule eder.
+
+    Cift devreli lig: oynanmamis her ev-deplasman cifti kalan mactir.
 
     Kalan maclarin lambda'lari bugunku modelden; sezon icinde takim gucu belirsizligi season.simulate'te.
     """
@@ -235,8 +237,10 @@ def season_outlook(conn: sqlite3.Connection, competition: int, n: int | None = N
     rules = yaml.safe_load(rules_path.read_text(encoding="utf-8")) if competition == 203 else {}
     if rules.get("competition") != competition:  # kurallari yazilmamis lig: genel averaj, atilan gol
         T = len(teams)
-        rules = {"tiebreakers": ["goal_difference", "goals_for"],
-                 "places": {"champion": [1], "top4": [1, 2, 3, 4], "relegation": [T - 2, T - 1, T]}}
+        rules = {
+            "tiebreakers": ["goal_difference", "goals_for"],
+            "places": {"champion": [1], "top4": [1, 2, 3, 4], "relegation": [T - 2, T - 1, T]},
+        }
     res = season.simulate(teams, played, remaining, n or cfg["n_season"], cfg["seed"], rules["tiebreakers"])
     names = {t: team_info(conn, t)["name"] for t in teams}
     table = []

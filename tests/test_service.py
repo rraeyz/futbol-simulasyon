@@ -110,3 +110,23 @@ def test_suggest_coupon_one_pick_per_match(conn, monkeypatch):
     assert len(c["picks"]) == 3 and len({p["match_id"] for p in c["picks"]}) == 3
     assert abs(c["p"] - np.prod([p["p"] for p in c["picks"]])) < 1e-12
     assert all(0.6 <= p["p"] <= 0.95 for p in c["picks"])
+
+
+def test_season_outlook_remaining_pairs(conn, monkeypatch):
+    from matchsim.model.lambdas import Prediction
+
+    t = [
+        conn.execute("INSERT INTO teams (name, country) VALUES (?, 'X')", (f"t{i}",)).lastrowid
+        for i in range(4)
+    ]
+    conn.execute("INSERT INTO leagues (id, name, country, season) VALUES (500, 'L', 'X', 2026)")
+    conn.execute(
+        "INSERT INTO matches (competition, season, kickoff_utc, home_team_id, away_team_id, status,"
+        " home_goals, away_goals) VALUES (500, 2026, '2026-09-01T15:00:00+00:00', ?, ?, 'FT', 3, 0)",
+        (t[0], t[1]),
+    )
+    monkeypatch.setattr(service, "predict", lambda *a, **k: Prediction(1.4, 1.1, 0.0, "t", {}))
+    r = service.season_outlook(conn, 500, n=2000)
+    assert (r["played"], r["remaining"]) == (1, 11)  # 4 takim x 3 rakip x 2 - 1
+    probs = [row["champion"] for row in r["table"]]
+    assert abs(sum(probs) - 1) < 1e-9 and r["table"][0]["team"] == "t0"
