@@ -398,13 +398,15 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 
 ### Faz 4 — Dinamik simülasyon ve ŞL/AL turnuvası (Hafta 8–9)
 
-- [ ] Dakika bazlı Monte Carlo (skor durumu, kırmızı kart, değişiklik, λ belirsizliği).
+- [x] Dakika bazlı Monte Carlo (skor durumu, kırmızı kart, λ belirsizliği; katsayılar 19.505 maçlık ilk yarı verisinden). Oyuncu değişikliği etkisi kadro verisi gelince (Faz 2'ye bağlı).
 - [x] Eleme kuralları (uzatma, penaltı, çift maç, tarafsız saha).
 - [x] ŞL/AL lig aşaması + eleme ağacı + kura simülasyonu (Ek B ağaç görseli okunamadı; ağaç 2024/25 eşleşmelerinden, `bracket_verified: false`).
-- [ ] Bağlam faktörleri ablasyonla.
-- [ ] Piyasa kıyası (Shin + power). Model en az piyasa kadar kalibre çıkarsa kullanıcı onayıyla "değerli seçenek" işareti açılır.
+- [x] Bağlam faktörleri ablasyonla: dinlenme günü farkı ölçüldü (25.396 maç; 3+ gün eksik dinlenme −0,08 ± 0,05 gol, anlamlı değil, kupa maçları veride eksik) → kapalı. Seyahat/iklim/motivasyon/hoca için veri yok → kapalı.
+- [x] Piyasa kıyası (Shin + power, Performans sayfasında). Model piyasayı geçmedi → "değerli seçenek" işareti kapalı.
 
 **Kapı:** dinamik mod (etkiler kapalıyken) analitikle tutarlı mı; ligler arası maçlarda RPS kabul edilebilir mi?
+
+**Kapı ölçümü (2026-12-11):** etkiler kapalıyken dinamik mod analitikle örtüşüyor (`tests/test_sim_consistency.py`); etkiler açıkken de beklenen gol λ'da kalıyor (pilot düzeltme). Ligler arası: 2024/25 ŞL/AL 540 maçta RPS 0,2137 (ülke ofsetiyle; ofsetsiz 0,2199).
 
 ### Faz 5 — Genişleme (Hafta 10+, her kalem kullanıcı onayıyla tek tek açılır)
 
