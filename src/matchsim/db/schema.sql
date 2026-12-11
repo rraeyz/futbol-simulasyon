@@ -1,0 +1,107 @@
+-- Butun saatler UTC (ISO 8601). Tablolar cikarilmaz, gerektikce sutun eklenir.
+CREATE TABLE IF NOT EXISTS leagues (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    country TEXT,
+    season INTEGER,
+    data_tier TEXT CHECK (data_tier IN ('A', 'B', 'C', 'M'))
+);
+CREATE TABLE IF NOT EXISTS teams (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    country TEXT,
+    league_id INTEGER REFERENCES leagues(id)
+);
+CREATE TABLE IF NOT EXISTS team_aliases (
+    team_id INTEGER NOT NULL REFERENCES teams(id),
+    source TEXT NOT NULL CHECK (source IN ('clubelo', 'api_football', 'odds', 'football_data_org')),
+    source_key TEXT NOT NULL,
+    UNIQUE (source, source_key)
+);
+CREATE TABLE IF NOT EXISTS players (
+    id INTEGER PRIMARY KEY,
+    api_id INTEGER UNIQUE,
+    team_id INTEGER REFERENCES teams(id),
+    name TEXT NOT NULL,
+    position TEXT CHECK (position IN ('GK', 'DF', 'MF', 'FW'))
+);
+CREATE TABLE IF NOT EXISTS matches (
+    id INTEGER PRIMARY KEY,
+    api_id INTEGER UNIQUE,
+    competition INTEGER,
+    season INTEGER,
+    round TEXT,
+    leg INTEGER,
+    kickoff_utc TEXT NOT NULL,
+    home_team_id INTEGER NOT NULL REFERENCES teams(id),
+    away_team_id INTEGER NOT NULL REFERENCES teams(id),
+    neutral INTEGER NOT NULL DEFAULT 0,
+    status TEXT,
+    home_goals INTEGER,
+    away_goals INTEGER
+);
+CREATE TABLE IF NOT EXISTS lineups (
+    match_id INTEGER NOT NULL REFERENCES matches(id),
+    team_id INTEGER NOT NULL REFERENCES teams(id),
+    player_id INTEGER NOT NULL REFERENCES players(id),
+    is_starter INTEGER NOT NULL,
+    position TEXT,
+    source TEXT NOT NULL,
+    fetched_at_utc TEXT NOT NULL,
+    UNIQUE (match_id, player_id, source)
+);
+CREATE TABLE IF NOT EXISTS player_match_stats (
+    match_id INTEGER NOT NULL REFERENCES matches(id),
+    player_id INTEGER NOT NULL REFERENCES players(id),
+    minutes INTEGER, goals INTEGER, assists INTEGER, shots INTEGER, shots_on_target INTEGER,
+    xg REAL, saves INTEGER, cards INTEGER,
+    UNIQUE (match_id, player_id)
+);
+CREATE TABLE IF NOT EXISTS elo (
+    team_id INTEGER NOT NULL REFERENCES teams(id),
+    date TEXT NOT NULL,
+    elo REAL NOT NULL,
+    source TEXT NOT NULL,
+    UNIQUE (team_id, date, source)
+);
+CREATE TABLE IF NOT EXISTS odds (
+    match_id INTEGER NOT NULL REFERENCES matches(id),
+    bookmaker TEXT NOT NULL,
+    market TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    price REAL,
+    captured_at_utc TEXT NOT NULL,
+    minutes_before_kickoff INTEGER,
+    source_updated_utc TEXT,
+    missing INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS predictions (
+    id INTEGER PRIMARY KEY,
+    match_id INTEGER NOT NULL REFERENCES matches(id),
+    model_version TEXT NOT NULL,
+    created_at_utc TEXT NOT NULL,
+    seed INTEGER NOT NULL,
+    lineup_json TEXT,
+    lambda_home REAL, lambda_away REAL,
+    p_home REAL, p_draw REAL, p_away REAL, p_over25 REAL, p_btts REAL,
+    scores_json TEXT,
+    data_tier TEXT,
+    locked INTEGER NOT NULL DEFAULT 0
+);
+-- Dondurulmus tahmin degistirilemez (CLAUDE.md 0.3).
+CREATE TRIGGER IF NOT EXISTS predictions_frozen BEFORE UPDATE ON predictions
+WHEN OLD.locked = 1
+BEGIN
+    SELECT RAISE(ABORT, 'prediction is locked');
+END;
+CREATE TRIGGER IF NOT EXISTS predictions_frozen_delete BEFORE DELETE ON predictions
+WHEN OLD.locked = 1
+BEGIN
+    SELECT RAISE(ABORT, 'prediction is locked');
+END;
+CREATE TABLE IF NOT EXISTS api_usage (
+    date_utc TEXT NOT NULL,
+    source TEXT NOT NULL,
+    requests INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (date_utc, source)
+);

@@ -314,8 +314,8 @@ Her faz sonunda kullanıcıya kapı ölçümünü raporla ve onay bekle.
 ### Faz 0 — Altyapı ve veri doğrulama (Hafta 1)
 
 - [x] **İlk iş, koruyucular:** Ek A'daki `.claude/settings.json`, `.githooks/commit-msg`, `.githooks/pre-commit`; `git config` (Bölüm 0.1); `.gitignore`; `.env.example`. Hook'ların çalıştığını yanlış e-postalı ve `Co-Authored-By` satırlı deneme commitleriyle doğrula (denemeleri sonra geri al).
-- [ ] Proje iskeleti: `pyproject.toml` (uv), ruff, pytest, `.github/workflows/ci.yml` (Windows + Linux matrisi).
-- [ ] Şema (`schema.sql`) ve `api_usage` kota sayacı.
+- [x] Proje iskeleti: `pyproject.toml` (uv), ruff, pytest, `.github/workflows/ci.yml` (Windows + Linux matrisi).
+- [x] Şema (`schema.sql`) ve `api_usage` kota sayacı.
 - [ ] Sağlayıcı arayüzü (`ingest/providers/`); ilk uygulamalar ücretsiz kaynaklar (API-Football ücretsiz, ClubElo). Ücretli sağlayıcılar için sadece iskelet ve anahtar yoksa atlanan testler.
 - [ ] API-Football: **güncel sezonun** kadro ve oyuncu istatistiği geliyor mu? (1 Süper Lig + 1 ŞL maçı)
 - [ ] API-Football oran güncelleme sıklığını ölç.
