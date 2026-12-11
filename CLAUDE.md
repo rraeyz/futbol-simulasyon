@@ -368,6 +368,8 @@ Her faz sonunda kullanıcıya kapı ölçümünü raporla ve onay bekle.
 | Sadece Dixon-Coles | 0,1986 | 0,1937 | 0,9540 | 0,2426 |
 | Karma (DC toplam gol + DC/Elo gol farkı) | **0,1958** | 0,1905 | **0,9434** | **0,2427** |
 
+**İkinci ölçüm (2026-12-11, football-data.co.uk verisiyle, 2025-26 sezonu, 6 lig):** karma model bütün liglerde Elo'yu geçti (Süper Lig 0,1941 / Elo 0,1959; PL 0,2094 / 0,2132; La Liga 0,2018 / 0,2038; Serie A 0,2040 / 0,2083; Bundesliga 0,1953 / 0,1954; Ligue 1 0,2065 / 0,2085). Pinnacle kapanış oranları (Shin) aynı maçlarda daha iyi: fark PL'de 0,001, diğerlerinde 0,002–0,010. Kapı geçildi; "değerli seçenek" işareti kapalı kalır.
+
 Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**. 1-X-2'de karma ile Elo arasındaki fark gürültü düzeyinde (bir sezon önde, bir sezon çok az geride); Alt/Üst'te karma açıkça daha iyi. Kapı "anlamlı üstünlük" anlamında geçilmedi; kullanıcı onayıyla (karar günlüğü) devam edildi. İyileştirme yolları: güncel sezon verisi (tarama/ücretli plan), Avrupa liglerinin geçmişi (Elo ağı), ClubElo.
 
 ### Faz 2 — Kadro katmanı (Hafta 4–5)
@@ -386,7 +388,8 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 - [ ] "Metinden 11 yapıştır" (bulanık eşleştirme + onay).
 - [x] Sonuç paneli üç sekme; analitik anında, Monte Carlo düğmeyle; önbellek ve ilerleme göstergesi.
 - [x] Olasılık katmanları ve kupon olasılık hesabı (aynı maçta ortak olasılık skor matrisinden).
-- [ ] Ayarlar sekmesi (anahtarlar, bağlantı testi, kota, öncelik sırası, eşikler).
+- [x] Ayarlar sekmesi (anahtarlar, bağlantı testi, kota, öncelik sırası, eşikler).
+- [x] Otomatik kupon önerisi (her maçtan en fazla bir seçenek, olasılık sıralaması; piyasa kıyası değil).
 - [ ] Her tahmin için yapılandırılmış JSON çıktısı (`predictions` satırıyla aynı içerik): λ'lar, katkı dökümü, tüm pazarlar, katmanlar, veri kademesi.
 - [ ] Süper Lig sezon simülasyonu (ikili averaj, maç sabitleme), sıra ısı haritası.
 - [ ] Tahmin dondurma ve performans sayfası.
@@ -463,6 +466,8 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 | 2026-12-11 | `penaltyblog` yerine Dixon-Coles, Shin ve power yöntemleri NumPy/SciPy ile projede yazıldı (testli) | penaltyblog 1.13 yirmiden fazla ağır paket getiriyor (kazıma kütüphaneleri, Jupyter bileşenleri, kaleido); Bölüm 0.3 ağır bağımlılığı yasaklıyor |
 | 2026-12-11 | Sonuçların ana kaynağı football-data.co.uk (33 lig, güncel sezon, kapanış oranları) ve milli maç arşivi (martj42, CC0); API-Football kadro/oran/fikstür için | Kullanıcı isteği: çok lig + milli takımlar; kotasız ve güncel; API bağımlılığı azalır |
 | 2026-12-11 | Ligler arası güç farkı: Avrupa kupası maçlarından ülke ofseti (ridge); ölçülen değerler `config/league_offsets.yaml` ile programla gelir | ClubElo buluttan erişilemiyor; 2024/25 ŞL/AL'de RPS 0,2199 → 0,2137 |
+| 2026-12-11 | API-Football hesabı askıya alındı (16:15 UTC, `/status` yanıtı); program ücretsiz kaynaklarla çalışmaya devam eder, kullanıcı panelden kontrol edecek | Ölçüm |
+| 2026-12-11 | Otomatik kupon önerisi eklendi (olasılık sıralaması, her maçtan en fazla bir seçenek) | Kullanıcı isteği |
 | 2026-12-11 | Kurulum: Windows'ta Inno Setup `.exe` (yönetici izni yok), Linux'ta `curl … install.sh \| sh`; başlat menüsü/masaüstü kısayolu, tarayıcı kendiliğinden açılır; GitHub Release ile dağıtılır | Kullanıcı isteği |
 | 2026-12-11 | Ücretsiz planda güncel sezon, maç kimliği taramasıyla doldurulur (`ingest/backfill.py`); ücretli planda tek istek | Faz 0 ölçümü: kimlikler lig-sezon başına ardışık blokta; ücretsiz plan dakikada 10 istek |
 

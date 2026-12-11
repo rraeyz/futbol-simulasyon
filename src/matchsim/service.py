@@ -143,3 +143,61 @@ def upcoming(conn, days: int = 7, limit: int = 30) -> list[sqlite3.Row]:
         " ORDER BY m.kickoff_utc LIMIT ?",
         (now, now, f"+{days} days", limit),
     ).fetchall()
+
+
+# Kupon onerisinde kullanilan pazarlar (cok bariz olanlar, ornegin 0.5 Ust, haric).
+COUPON_MARKETS = [
+    ("MS 1", lambda k: k["1x2"]["1"]),
+    ("MS X", lambda k: k["1x2"]["X"]),
+    ("MS 2", lambda k: k["1x2"]["2"]),
+    ("Çifte şans 1X", lambda k: k["double_chance"]["1X"]),
+    ("Çifte şans X2", lambda k: k["double_chance"]["X2"]),
+    ("Çifte şans 12", lambda k: k["double_chance"]["12"]),
+    ("1.5 Üst", lambda k: k["over_under"]["1.5"]["ust"]),
+    ("2.5 Üst", lambda k: k["over_under"]["2.5"]["ust"]),
+    ("2.5 Alt", lambda k: k["over_under"]["2.5"]["alt"]),
+    ("3.5 Alt", lambda k: k["over_under"]["3.5"]["alt"]),
+    ("KG Var", lambda k: k["btts"]["var"]),
+    ("KG Yok", lambda k: k["btts"]["yok"]),
+]
+
+
+def suggest_coupon(
+    conn: sqlite3.Connection,
+    days: int = 3,
+    picks: int = 3,
+    min_prob: float = 0.65,
+    max_prob: float = 0.95,
+    leagues: list[int] | None = None,
+) -> dict:
+    """Yaklasan maclardan, modelin en olasi gordugu secenekleri toplar.
+
+    Her mactan en fazla bir secenek (ayni mactaki secenekler bagimsiz degildir); farkli maclar bagimsiz
+    kabul edilip carpilir. Olasilik siralamasidir, piyasa kiyasi (deger) degildir.
+    """
+    cands = []
+    for m in upcoming(conn, days=days, limit=500):
+        if leagues and m["competition"] not in leagues:
+            continue
+        p = predict(conn, m["home_team_id"], m["away_team_id"], m["kickoff_utc"])
+        k = analytic.markets(analytic.score_matrix(p.lambda_home, p.lambda_away, p.rho))
+        best = max(
+            ((name, float(f(k))) for name, f in COUPON_MARKETS if min_prob <= f(k) <= max_prob),
+            key=lambda x: x[1],
+            default=None,
+        )
+        if best:
+            cands.append(
+                {
+                    "match_id": m["id"],
+                    "kickoff_utc": m["kickoff_utc"],
+                    "league": m["league"],
+                    "home": team_info(conn, m["home_team_id"])["name"],
+                    "away": team_info(conn, m["away_team_id"])["name"],
+                    "pick": best[0],
+                    "p": best[1],
+                }
+            )
+    chosen = sorted(cands, key=lambda c: -c["p"])[:picks]
+    total = float(np.prod([c["p"] for c in chosen])) if chosen else 0.0
+    return {"picks": sorted(chosen, key=lambda c: c["kickoff_utc"]), "p": total, "candidates": len(cands)}

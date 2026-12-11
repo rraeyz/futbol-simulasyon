@@ -85,7 +85,8 @@ def _kickoff(d: str, t: str | None) -> str:
 def _ensure_league(conn, league_id: int, name: str, country: str, season: int) -> None:
     conn.execute(
         "INSERT INTO leagues (id, name, country, season) VALUES (?, ?, ?, ?) "
-        "ON CONFLICT (id) DO UPDATE SET season = max(coalesce(season, 0), excluded.season)",
+        "ON CONFLICT (id) DO UPDATE SET season = max(coalesce(season, 0), excluded.season),"
+        " name = excluded.name",
         (league_id, name, country, season),
     )
 
@@ -189,7 +190,7 @@ def load_football_data_uk(conn: sqlite3.Connection, only: set[int] | None = None
     current = season_start()
     first = current - cfg["seasons_back"]
     report = {}
-    for code, (league, country) in cfg["divisions"].items():
+    for code, (league, country, title) in cfg["divisions"].items():
         if only and league not in only:
             continue
         for season in range(first, current + 1):
@@ -204,10 +205,10 @@ def load_football_data_uk(conn: sqlite3.Connection, only: set[int] | None = None
             rows = list(csv.DictReader(io.StringIO(text)))
             if not rows:
                 continue
-            _ensure_league(conn, league, rows[0].get("Div", code), country, season)
+            _ensure_league(conn, league, title, country, season)
             r = _load_rows(conn, rows, league, country, lambda _r, s=season: s, code)
             report[f"{code}-{season}"] = r["new"]
-    for code, (league, country) in cfg.get("extra", {}).items():
+    for code, (league, country, title) in cfg.get("extra", {}).items():
         if only and league not in only:
             continue
         text = _download(
@@ -221,7 +222,7 @@ def load_football_data_uk(conn: sqlite3.Connection, only: set[int] | None = None
             s = int(str(r.get("Season", "0"))[:4] or 0)
             return s if s >= first else None
 
-        _ensure_league(conn, league, rows[0].get("League", code), country, current)
+        _ensure_league(conn, league, title, country, current)
         report[code] = _load_rows(conn, rows, league, country, season_of, code)["new"]
     log.info("football-data.co.uk: %s", report)
     return report
@@ -256,3 +257,35 @@ def load_international(conn: sqlite3.Connection) -> dict:
     conn.commit()
     log.info("milli maclar: %s", out)
     return out
+
+
+def load_fixtures(conn: sqlite3.Connection) -> int:
+    """Onumuzdeki gunlerin maclari (football-data.co.uk haftalik fikstur dosyalari); API gerekmez."""
+    cfg = config.settings()["free_sources"]["football_data_uk"]
+    by_country = {country: league for league, country, _ in cfg.get("extra", {}).values()}
+    n = 0
+    files = (("fixtures.csv", "fixtures.csv"), ("new_league_fixtures.csv", "new_fixtures.csv"))
+    for path, name in files:
+        text = _download(f"{FD_BASE}/{path}", name, 6, conn, "football_data_uk")
+        for r in csv.DictReader(io.StringIO(text)):
+            if r.get("Div"):
+                league, country, _ = cfg["divisions"].get(r["Div"], (None, None, None))
+            else:
+                country = r.get("Country")
+                league = by_country.get(country)
+            home_name, away_name = r.get("HomeTeam") or r.get("Home"), r.get("AwayTeam") or r.get("Away")
+            if league is None or not home_name or not away_name:
+                continue
+            kickoff = _kickoff(r["Date"], r.get("Time"))
+            home = aliases.find_or_create(conn, "football_data_uk", home_name, home_name, country)
+            away = aliases.find_or_create(conn, "football_data_uk", away_name, away_name, country)
+            if find_duplicate(conn, home, away, kickoff) is None:
+                conn.execute(
+                    "INSERT INTO matches (competition, season, kickoff_utc, home_team_id, away_team_id,"
+                    " status, source) VALUES (?, ?, ?, ?, ?, 'NS', 'football_data_uk')",
+                    (league, season_start(), kickoff, home, away),
+                )
+                n += 1
+    conn.commit()
+    log.info("fikstur: %s yeni mac", n)
+    return n

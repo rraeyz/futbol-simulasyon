@@ -14,16 +14,16 @@ from matchsim import config
 from matchsim.db import repo
 
 
-class MissingKeyError(RuntimeError):
+class ProviderError(RuntimeError):
+    """Kaynak hata dondu (HTTP veya govdedeki hata alani)."""
+
+
+class MissingKeyError(ProviderError):
     """Saglayicinin anahtari .env'de yok."""
 
 
-class QuotaExceededError(RuntimeError):
+class QuotaExceededError(ProviderError):
     """Gunluk kota siniri doldu."""
-
-
-class ProviderError(RuntimeError):
-    """Kaynak hata dondu (HTTP veya govdedeki hata alani)."""
 
 
 class Provider:

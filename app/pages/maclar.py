@@ -37,6 +37,60 @@ def team_options() -> list[tuple[int, str]]:
     return [(r["id"], label(r)) for r in rows]
 
 
+# Lig filtresinde once gosterilenler: Super Lig, SL/AL/KL, buyuk 5 lig, milli turnuvalar.
+PRIORITY = [203, 2, 3, 848, 39, 140, 135, 78, 61, 1, 4, 5, 960, 10]
+
+
+@st.cache_data(ttl=900, show_spinner="Yaklaşan maçlar hesaplanıyor…")
+def _coupon(days: int, picks: int, min_prob: float, leagues: tuple[int, ...]) -> dict:
+    return service.suggest_coupon(conn, days, picks, min_prob, leagues=list(leagues) or None)
+
+
+def coupon_suggestion(order: list[int], league_names: dict):
+    with st.expander("🎫 Otomatik kupon önerisi"):
+        st.caption(
+            "Seçilen liglerin yaklaşan maçlarından, modelin olasılığını en yüksek bulduğu seçenekler. "
+            "Her maçtan en fazla bir seçenek alınır. Bu bir olasılık sıralamasıdır, piyasa kıyası değildir."
+        )
+        c1, c2, c3 = st.columns(3)
+        days = c1.slider("Kaç gün içindeki maçlar", 1, 7, 3)
+        picks = c2.slider("Seçim sayısı", 1, 8, 3)
+        min_prob = c3.slider("Seçim başına en az olasılık", 0.50, 0.90, 0.65, 0.05, format="%.2f")
+        leagues = st.multiselect(
+            "Ligler (boş = hepsi)",
+            order,
+            default=[lid for lid in order if lid in PRIORITY][:6],
+            format_func=league_names.get,
+        )
+        if st.button("Kupon oluştur", type="primary"):
+            st.session_state["coupon_suggestion"] = _coupon(days, picks, min_prob, tuple(leagues))
+        res = st.session_state.get("coupon_suggestion")
+        if not res:
+            return
+        if not res["picks"]:
+            st.warning(
+                "Bu ayarlarla uygun seçenek bulunamadı; olasılık sınırını düşürmeyi ya da gün sayısını "
+                "artırmayı deneyin."
+            )
+            return
+        for c in res["picks"]:
+            st.html(
+                f'<div class="ms-card" style="display:flex;justify-content:space-between;gap:1rem">'
+                f"<div><b>{html.escape(c['home'])} – {html.escape(c['away'])}</b><br>"
+                f'<span class="ms-muted">{html.escape(c["league"] or "")} · {ui.local_time(c["kickoff_utc"])}'
+                f'</span></div><div style="text-align:right"><b>{html.escape(c["pick"])}</b><br>'
+                f"{ui.pct(c['p'])} · adil oran {ui.odds(c['p'])}</div></div>"
+            )
+        st.markdown(
+            f"**Hepsinin birlikte tutma olasılığı: {ui.pct(res['p'])}** · "
+            f"adil kupon oranı {ui.odds(res['p'])}"
+        )
+        st.caption(
+            f"{res['candidates']} maç tarandı. Örneğin %75'lik bir seçenek, 4 maçtan 1'inde tutmaz; "
+            "seçim sayısı arttıkça birlikte tutma olasılığı hızla düşer. " + ui.DISCLAIMER
+        )
+
+
 # ---------------------------------------------------------------------------------------------
 def home_screen():
     st.title("⚽ Maç simülasyonu")
@@ -71,12 +125,26 @@ def home_screen():
             st.rerun()
 
     st.subheader("Yaklaşan maçlar")
-    up = service.upcoming(conn, days=10, limit=24)
-    if not up:
+    all_up = service.upcoming(conn, days=10, limit=500)
+    league_names = {m["competition"]: m["league"] or "?" for m in all_up}
+    order = [lid for lid in PRIORITY if lid in league_names] + sorted(
+        (lid for lid in league_names if lid not in PRIORITY), key=lambda lid: league_names[lid]
+    )
+    chosen = st.pills(
+        "Lig",
+        order,
+        format_func=league_names.get,
+        selection_mode="multi",
+        default=[lid for lid in order if lid in PRIORITY][:3] or order[:3],
+        label_visibility="collapsed",
+    )
+    up = [m for m in all_up if not chosen or m["competition"] in chosen][:24]
+    if not all_up:
         st.info(
-            "Kayıtlı yaklaşan maç yok. Toplayıcı her gün dünün ve bugünün maçlarını çeker; "
-            "sezon taraması tamamlandıkça kalan fikstür de burada görünür."
+            "Kayıtlı yaklaşan maç yok. Program açıkken fikstür her gün kendiliğinden güncellenir "
+            "(ilk açılışta birkaç dakika sürebilir)."
         )
+    coupon_suggestion(order, league_names)
     cols = st.columns(3)
     for i, m in enumerate(up):
         h, a = service.team_info(conn, m["home_team_id"]), service.team_info(conn, m["away_team_id"])

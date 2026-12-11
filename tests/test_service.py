@@ -1,5 +1,7 @@
 import sqlite3
 
+import numpy as np
+
 from matchsim import service
 from matchsim.db import repo
 from matchsim.features.typical_xi import lineup_for
@@ -89,3 +91,22 @@ def test_migration_adds_columns(tmp_path):
     old.close()
     c = repo.connect(path)
     assert {"grid", "number", "formation"} <= {r[1] for r in c.execute("PRAGMA table_info(lineups)")}
+
+
+def test_suggest_coupon_one_pick_per_match(conn, monkeypatch):
+    from matchsim import service
+    from matchsim.model.lambdas import Prediction
+
+    for i in range(4):
+        h = conn.execute("INSERT INTO teams (name) VALUES (?)", (f"h{i}",)).lastrowid
+        a = conn.execute("INSERT INTO teams (name) VALUES (?)", (f"a{i}",)).lastrowid
+        conn.execute(
+            "INSERT INTO matches (competition, kickoff_utc, home_team_id, away_team_id, status)"
+            " VALUES (203, strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now', ?), ?, ?, 'NS')",
+            (f"+{i + 1} hours", h, a),
+        )
+    monkeypatch.setattr(service, "predict", lambda *a, **k: Prediction(2.2, 0.6, 0.0, "t", {}))
+    c = service.suggest_coupon(conn, days=2, picks=3, min_prob=0.6)
+    assert len(c["picks"]) == 3 and len({p["match_id"] for p in c["picks"]}) == 3
+    assert abs(c["p"] - np.prod([p["p"] for p in c["picks"]])) < 1e-12
+    assert all(0.6 <= p["p"] <= 0.95 for p in c["picks"])

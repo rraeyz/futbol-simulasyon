@@ -1,6 +1,7 @@
 """Kayan pencere (walk-forward) backtest: her hafta yalnizca o haftadan onceki veriyle egitilir.
 
-Kiyas cubuklari: ev sahibi ortalamasi, basit Elo, Katman 1 (Dixon-Coles).
+Kiyas cubuklari: ev sahibi ortalamasi, basit Elo, Katman 1 (Dixon-Coles) ve kapanis oranlari
+(Pinnacle, Shin ile marjdan arindirilmis; ayni maclar uzerinde karma modelle karsilastirilir).
 """
 
 import sqlite3
@@ -32,7 +33,7 @@ def run(
     w_dc: float = dixon_coles.W_DC,
 ) -> dict:
     rows = conn.execute(
-        "SELECT home_team_id, away_team_id, home_goals, away_goals, neutral, kickoff_utc, competition"
+        "SELECT home_team_id, away_team_id, home_goals, away_goals, neutral, kickoff_utc, competition, id"
         " FROM matches WHERE home_goals IS NOT NULL ORDER BY kickoff_utc"
     ).fetchall()
     # Elo: butun maclar sirayla; her macin ONCESINDEKI fark kaydedilir (sizinti yok)
@@ -49,6 +50,15 @@ def run(
     out = {"home_avg": [], "elo": [], "dixon_coles": [], "hybrid": []}
     ou = {"elo": [], "dixon_coles": [], "hybrid": []}
     calib = {"p": [], "hit": []}
+    closing = defaultdict(dict)
+    for mid, outcome, price in conn.execute(
+        "SELECT o.match_id, o.outcome, o.price FROM odds o JOIN matches m ON m.id = o.match_id"
+        " WHERE o.bookmaker = 'Pinnacle' AND o.market = '1x2' AND o.minutes_before_kickoff = 0"
+        " AND m.competition = ? AND m.kickoff_utc >= ? AND m.kickoff_utc < ?",
+        (league, start, end),
+    ):
+        closing[mid][outcome] = price
+    vs_market = {"hybrid": [], "market": []}
     for wk in sorted(weeks):
         cutoff = f"{wk}T00:00:00+00:00"
         t0 = datetime.fromisoformat(cutoff)
@@ -80,6 +90,10 @@ def run(
             ph, oh = _probs(*dixon_coles.blend_with_elo(lh, la, s, w_dc), dc.rho)
             out["hybrid"].append((ph, o))
             ou["hybrid"].append((oh, over))
+            c = closing.get(r[7], {})
+            if len(c) == 3:
+                vs_market["market"].append((analytic.shin([c["Home"], c["Draw"], c["Away"]]), o))
+                vs_market["hybrid"].append((ph, o))
             calib["p"].extend(ph)
             calib["hit"].extend(np.eye(3)[o])
 
@@ -92,5 +106,9 @@ def run(
         }
         if name in ou:
             summary[name]["brier_ou25"] = float(np.mean([metrics.brier(p, h) for p, h in ou[name]]))
+    if vs_market["market"]:
+        summary["piyasa_kiyasi"] = {
+            k: float(np.mean([metrics.rps(p, o) for p, o in v])) for k, v in vs_market.items()
+        } | {"n": len(vs_market["market"])}
     summary["calibration"] = metrics.calibration(calib["p"], calib["hit"])
     return summary

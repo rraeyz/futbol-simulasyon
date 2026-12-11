@@ -42,7 +42,12 @@ def test_load_rows_dedup_and_closing_odds(conn, monkeypatch):
     _seed_api_teams(conn)
     monkeypatch.setattr(fs, "_download", lambda *a, **k: FD_CSV)
     real = fs.config.settings()
-    fd = {"seasons_back": 0, "refresh_hours": 1, "divisions": {"T1": [203, "Turkey"]}, "extra": {}}
+    fd = {
+        "seasons_back": 0,
+        "refresh_hours": 1,
+        "divisions": {"T1": [203, "Turkey", "Süper Lig"]},
+        "extra": {},
+    }
     monkeypatch.setattr(fs.config, "settings", lambda: {**real, "free_sources": {"football_data_uk": fd}})
     monkeypatch.setattr(fs, "season_start", lambda today=None: 2026)
     # ayni mac API-Football'dan zaten gelmis olsun (saat farki 0)
