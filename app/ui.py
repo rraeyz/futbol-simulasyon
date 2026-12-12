@@ -167,12 +167,21 @@ MARKET_ROWS = [
 
 
 def layers(k: dict) -> dict[str, list[tuple[str, float]]]:
+    """Dort grup; %45-55 arasi 'yazi tura': %50'lik bir secenegi 'dusuk olasilik' saymak yaniltir."""
     th = config.settings()["probability_tiers"]
-    out = {"Yüksek olasılık": [], "Dengeli": [], "Düşük olasılık": []}
+    hi, bal, low = th["high"], th["balanced"], 1 - th["balanced"]
+    hi_, bal_, low_ = (round(x * 100) for x in (hi, bal, min(low, bal)))
+    names = [
+        f"Yüksek olasılık (≥ %{hi_})",
+        f"Dengeli (%{bal_}–{hi_})",
+        f"Yazı tura (%{low_}–{bal_})",
+        f"Düşük olasılık (< %{low_})",
+    ]
+    out = {n: [] for n in names}
     for name, f in MARKET_ROWS:
         p = f(k)
-        key = "Yüksek olasılık" if p >= th["high"] else "Dengeli" if p >= th["balanced"] else "Düşük olasılık"
-        out[key].append((name, p))
+        i = 0 if p >= hi else 1 if p >= bal else 2 if p >= low else 3
+        out[names[i]].append((name, p))
     return out
 
 

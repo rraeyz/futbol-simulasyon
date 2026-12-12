@@ -105,7 +105,7 @@ simulation:
   red_card_opp: 1.40         # rakibin carpani; tum macta olculen 1,22
   lambda_sd: {A: 0.06, B: 0.08, C: 0.12, M: 0.18}   # lambda belirsizligi (log-normal, kademe basina)
 
-# Uygulama: son tarayici sekmesi kapaninca program ~1 dakika icinde kapanir. Kapaliysa program arka planda
-# calismaya (veri toplamaya) devam eder; kapatmak icin sol menudeki "Programi kapat".
+# Uygulama: varsayilan olarak sekme kapaninca program arka planda veri toplamaya (mac onu oranlar, tahmin
+# gunlugu) devam eder; kapatmak icin sol menudeki "Programi kapat". true: son sekme kapaninca ~1 dakikada kapanir.
 app:
-  close_with_tab: true
+  close_with_tab: false

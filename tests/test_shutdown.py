@@ -24,18 +24,30 @@ def test_close_button_stops_process():
     assert rc != 0
 
 
-def test_closing_last_tab_stops_process():
-    # hic sekme bagli degilken (oturum sayisi 0) bekleme suresi dolunca surec kapanir
-    code = (
+def _tab_watcher_code(close_with_tab: bool, sleep_s: float) -> str:
+    return (
         "import time, types\n"
         "import streamlit.runtime as rt\n"
         "mgr = types.SimpleNamespace(num_active_sessions=lambda: 0)\n"
         "rt.Runtime.instance = staticmethod(lambda: types.SimpleNamespace(_session_mgr=mgr))\n"
-        "from matchsim import updater\n"
+        "from matchsim import config, updater\n"
+        f"config.settings = lambda: {{'app': {{'close_with_tab': {close_with_tab}}}}}\n"
         "updater.watch_tabs(idle_s=0.5, every_s=0.1)\n"
-        "time.sleep(30)\n"
+        f"time.sleep({sleep_s})\n"
     )
-    assert _ends_within(code, 20) != 0
+
+
+def test_closing_last_tab_stops_process():
+    # ayar aciksa: hic sekme bagli degilken (oturum sayisi 0) bekleme suresi dolunca surec kapanir
+    assert _ends_within(_tab_watcher_code(True, 30), 20) != 0
+
+
+def test_default_keeps_collecting_after_last_tab():
+    # varsayilan: sekme kapaninca program arka planda veri toplamaya devam eder
+    from matchsim import config
+
+    assert config.settings()["app"]["close_with_tab"] is False
+    assert _ends_within(_tab_watcher_code(False, 3), 20) == 0  # uyku bitene kadar yasadi, kendisi cikti
 
 
 def test_launcher_exits_when_interface_stops(monkeypatch, tmp_path):

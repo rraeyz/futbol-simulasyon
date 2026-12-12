@@ -435,7 +435,7 @@ def summary_tab(res: dict):
     )
     st.markdown("**Olasılık katmanları**")
     lay = ui.layers(k)
-    cols = st.columns(3)
+    cols = st.columns(len(lay))
     for col, (name, items) in zip(cols, lay.items(), strict=True):
         with col.container(border=True):
             st.markdown(f"**{name}**")

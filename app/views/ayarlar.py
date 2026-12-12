@@ -252,10 +252,10 @@ with tab_view:
         saved("timezone", tz)
     close = st.toggle(
         "Tarayıcı sekmesi kapanınca programı kapat",
-        cfg.get("app", {}).get("close_with_tab", True),
-        help="Açıksa son sekme kapandıktan yaklaşık 1 dakika sonra program kendiliğinden kapanır. Kapalıysa "
-        "program arka planda çalışıp veri toplamaya (maç önü oranlar, tahmin günlüğü) devam eder; "
-        "kapatmak için sol menüdeki 'Programı kapat'.",
+        cfg.get("app", {}).get("close_with_tab", False),
+        help="Kapalıysa (önerilen) program arka planda çalışıp veri toplamaya (maç önü oranlar, resmi 11, "
+        "tahmin günlüğü) devam eder; bu kayıtlar modelin doğruluğunu ölçmek için gerekir. Kapatmak için sol "
+        "menüdeki 'Programı kapat'. Açıksa son sekme kapandıktan yaklaşık 1 dakika sonra program kapanır.",
     )
-    if close != cfg.get("app", {}).get("close_with_tab", True):
+    if close != cfg.get("app", {}).get("close_with_tab", False):
         saved("app.close_with_tab", close)

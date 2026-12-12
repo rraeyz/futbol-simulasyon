@@ -84,7 +84,7 @@ def watch_tabs(idle_s: float = 60, every_s: float = 10) -> None:
         empty_since = None
         while True:
             time.sleep(every_s)
-            if not config.settings().get("app", {}).get("close_with_tab", True):
+            if not config.settings().get("app", {}).get("close_with_tab", False):
                 empty_since = None
                 continue
             # shortcut: Streamlit'in ic oturum yoneticisi (1.68); surum degisirse testi kirilir

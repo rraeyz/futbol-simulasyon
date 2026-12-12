@@ -313,7 +313,7 @@ Hedef: kullanıcı hiçbir ayara dokunmadan maçı seçip sonucu görebilmeli; s
   - **Özet:** 1-X-2, Alt/Üst 2.5, KG ve adil oranlar (1/P) + sorumluluk notu.
   - **Derin analiz:** en olası 10 skor ısı haritası, gol dağılımı, Alt/Üst 0.5–4.5, çifte şans, ilk yarı/maç sonucu.
   - **Model şeffaflığı:** λ katkı dökümü ("ev avantajı +0,12 gol, eksik forvet −0,18 gol"), veri kademesi ayrıntısı, kullanılan 11 ve kaynağı.
-- **Olasılık katmanları:** her pazar (MS, çifte şans, Alt/Üst, KG) olasılığına göre gruplanır: **Yüksek olasılık** (≥ %75), **Dengeli** (%55–75), **Düşük olasılık** (< %55). Eşikler `config/settings.yaml` içinde. Yanında not: "%75 olasılık, 4 maçtan 1'inde kaybetmek demektir."
+- **Olasılık katmanları:** her pazar (MS, çifte şans, Alt/Üst, KG) olasılığına göre gruplanır: **Yüksek olasılık** (≥ %75), **Dengeli** (%55–75), **Yazı tura** (%45–55), **Düşük olasılık** (< %45). Eşikler `config/settings.yaml` içinde. Yanında not: "%75 olasılık, 4 maçtan 1'inde kaybetmek demektir."
 - **Kupon olasılık hesabı:** kullanıcı seçenekleri ekler, sistem hepsinin birlikte tutma olasılığını gösterir.
   - Aynı maçtaki seçenekler (örneğin MS 1 + 2.5 Üst) bağımsız sayılıp çarpılmaz; ortak olasılık skor matrisinden (veya simüle edilen skorlardan) doğrudan hesaplanır.
   - Farklı maçlar bağımsız kabul edilip çarpılır.
@@ -452,7 +452,7 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 - API-Football oran güncelleme sıklığı: ölçüm yarım kaldı (hesap 2026-12-11 16:15'te askıya alındı). Piyasa kıyası football-data.co.uk kapanış oranlarıyla yapılıyor.
 - ClubElo kapsamı (TFF 1. Lig dahil): `api.clubelo.com` hem buluttan hem kullanıcının bilgisayarından (VPN dahil) çalışmıyor (2026-12-12; bulutta 503, `clubelo.com/API` ana sayfaya yönleniyor). Site sayfaları kazınmaz. Ülke ofsetli kendi Elo'muz kullanılıyor; Avrupa kupası sonuçları için beyondELO eklendi.
 - ~~football-data.co.uk kullanıcının ağında `SSLError` veriyor.~~ İnternet sağlayıcısı engeli; kullanıcı VPN ile çözdü (2026-12-12, 47.485 maç yüklendi).
-- Değerlendirilip kullanılmayan kaynaklar (2026-12-12): elofootball.com (API yok, robots.txt toplu çekimi engelliyor); soccerdata'nın FBref ve Sofascore sınıfları (kazıma, Bölüm 0.2 yasak); Understat (kazıma, Süper Lig yok); OpenFootball ve StatsBomb açık verisi (eski / seyrek turnuvalar). Transfermarkt veri setleri (Transfermarkt kazımasından türetilmiş) ve ESPN'in belgelenmemiş JSON'u kullanım koşulları belirsiz: kullanıcı kararı bekliyor.
+- Değerlendirilip kullanılmayan kaynaklar (2026-12-12): elofootball.com (API yok, robots.txt toplu çekimi engelliyor); soccerdata'nın FBref ve Sofascore sınıfları (kazıma, Bölüm 0.2 yasak); Understat (kazıma, Süper Lig yok); OpenFootball ve StatsBomb açık verisi (eski / seyrek turnuvalar). Transfermarkt veri setleri (Transfermarkt kazımasından türetilmiş) ve ESPN'in belgelenmemiş JSON'u kullanılmaz (karar günlüğü 2026-12-12).
 - Hava durumu (Open-Meteo): stat koordinatı verisi yok; bağlam terimi zaten ablasyonsuz kapalı. Stat listesi bulununca bakılır.
 
 ## 12. Karar günlüğü
@@ -496,6 +496,9 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 | 2026-12-12 | Maç ekranında takımların son 5 maçı ve 1-X-2 / Ü/A için %80 belirsizlik aralığı; Performans'ta kademe ve maç tipine göre döküm, kümülatif RPS, kilitli tahmin kalibrasyonu | Kullanıcı isteği ve dış eleştiri (Gemini); Bölüm 7 raporlama kuralı |
 | 2026-12-12 | Sezon ve turnuva simülasyonları gece önceden hesaplanır (`data/onhesap/`); veri değişince eski hesap kullanılmaz | Bölüm 8 ("her gece arka planda önceden hesaplanır"); sezon simülasyonu ~8 sn sürüyordu |
 | 2026-12-12 | beyondELO (ücretsiz anahtar, CC BY 4.0) isteğe bağlı kaynak olarak eklendi: ŞL/AL/KL lig aşaması sonuçları; atıf README ve Turnuva sayfasında | Kullanıcı önerdi; Avrupa Ligi / Konferans Ligi sonuçlarının başka ücretsiz kaynağı yok. Eleme turları alınmıyor (uzatma golü skora dahil mi belgede yok) |
+| 2026-12-12 | Olasılık katmanlarına "Yazı tura" (%45–55) eklendi; "Düşük olasılık" < %45 | %50'lik seçeneğin "düşük olasılık" görünmesi yanıltıcıydı; kullanıcı kararı bana bıraktı |
+| 2026-12-12 | Varsayılan: sekme kapanınca program arka planda veri toplamaya devam eder; tamamen kapatmak "Programı kapat" ile; eski davranış Ayarlar → Görünüm'den açılır | Maç önü oran/11 kaydı ve tahmin günlüğü (Faz 3 kapısı) program kapalıyken eksik kalıyordu; kullanıcı kararı bana bıraktı |
+| 2026-12-12 | Transfermarkt veri setleri ve ESPN'in belgelenmemiş API'si kullanılmaz | Transfermarkt Bölüm 0.2'de yasaklı, veri seti onun kazımasından türemiş; ESPN API'si herkese açık değil, koşulları otomatik kullanımı kapsamıyor; repo herkese açık ve program kullanıcılara dağıtılıyor |
 | 2026-12-11 | Dinlenme günü bağlam terimi kapalı | Ablasyon: etki küçük ve anlamsız (−0,08 ± 0,05 gol), kupa maçları veride eksik |
 
 ---

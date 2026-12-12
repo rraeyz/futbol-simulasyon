@@ -103,3 +103,19 @@ def test_performance_page_with_locked_predictions(tmp_path, monkeypatch):
     assert not at.exception, at.exception
     texts = " ".join(m.value for m in at.markdown)
     assert "Kümülatif RPS" in texts and "Veri kademesine göre" in texts and "Maç tipine göre" in texts
+
+
+def test_probability_layers_coin_flip_group(monkeypatch):
+    monkeypatch.syspath_prepend(str(config.ROOT / "app"))
+    import ui
+
+    k = {
+        "1x2": {"1": 0.503, "X": 0.25, "2": 0.247},
+        "double_chance": {"1X": 0.753, "12": 0.75, "X2": 0.497},
+        "over_under": {f"{t}.5": {"ust": u, "alt": 1 - u} for t, u in enumerate([0.95, 0.8, 0.6, 0.3, 0.12])},
+        "btts": {"var": 0.52, "yok": 0.48},
+    }
+    groups = {n.split(" (")[0]: dict(v) for n, v in ui.layers(k).items()}
+    assert "Maç sonucu 1" in groups["Yazı tura"] and "Maç sonucu X" in groups["Düşük olasılık"]
+    assert "2.5 Üst" in groups["Dengeli"] and "Çifte şans 1X" in groups["Yüksek olasılık"]
+    assert sum(map(len, groups.values())) == 18  # her secenek tek grupta

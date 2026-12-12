@@ -1,7 +1,7 @@
 import streamlit as st
 import ui
 
-from matchsim import __version__, updater
+from matchsim import __version__, config, updater
 
 st.set_page_config(page_title="Maç Simülasyonu", page_icon="⚽", layout="wide")
 
@@ -58,6 +58,8 @@ with st.sidebar:
     if st.button("Programı kapat", width="stretch", help="Arayüzü ve arka plandaki veri toplayıcıyı kapatır"):
         st.success("Program kapatılıyor. Bu sekmeyi kapatabilirsiniz; yeniden açmak için kısayola tıklayın.")
         updater.shutdown()
+    if not config.settings().get("app", {}).get("close_with_tab", False):
+        st.caption("Sekmeyi kapatınca program arka planda veri toplar; tamamen kapatmak için bu düğme.")
     st.caption("🌗 Gece/gündüz: sağ üst ⋮ → Settings → tema")
     st.caption("Bu bir bahis tavsiyesi değildir.")
     coupon_slot = st.empty()
