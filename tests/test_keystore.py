@@ -54,3 +54,14 @@ def test_connection_check_odds_api(conn, monkeypatch):
     monkeypatch.setattr(requests, "get", lambda url, params, timeout: Resp(401))
     assert connection.check(conn, "ODDS_API_KEY")[0] == "hata"
     assert connection.check(conn, "THESTATSAPI_KEY")[0] == "test yok"
+
+
+def test_env_reads_keys_saved_by_another_process(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    monkeypatch.setattr(config, "ENV_PATH", env_file)
+    monkeypatch.setenv("SPORTMONKS_KEY", "eski")
+    assert config.env("SPORTMONKS_KEY") == "eski"
+    env_file.write_text("SPORTMONKS_KEY=yeni\n")  # arayuz sureci kaydetti
+    assert config.env("SPORTMONKS_KEY") == "yeni"
+    env_file.write_text("SPORTMONKS_KEY=\n")  # arayuzden silindi
+    assert config.env("SPORTMONKS_KEY") is None

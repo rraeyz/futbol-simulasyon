@@ -13,7 +13,6 @@ import difflib
 import io
 import json
 import logging
-import os
 import sqlite3
 import time
 from datetime import UTC, date, datetime, timedelta
@@ -341,7 +340,7 @@ def load_football_data_org(conn: sqlite3.Connection) -> dict:
 
     Lig basina 2 istek (takimlar + maclar), 6 saat onbellek; ucretsiz sinir dakikada 10 istek.
     """
-    key = os.environ.get("FOOTBALL_DATA_ORG_KEY")
+    key = config.env("FOOTBALL_DATA_ORG_KEY")
     if not key:
         return {}
     headers = {"X-Auth-Token": key}
@@ -464,7 +463,7 @@ def load_odds_scores(conn: sqlite3.Connection) -> dict:
 
     Kredi korunur: bir turnuva icin ancak son 3 gunde sonucu eksik maci varsa istek atilir (2 kredi).
     """
-    key = os.environ.get("ODDS_API_KEY")
+    key = config.env("ODDS_API_KEY")
     if not key:
         return {}
     now = datetime.now(UTC)
@@ -527,7 +526,7 @@ def load_odds_scores(conn: sqlite3.Connection) -> dict:
 
 def load_odds_api(conn: sqlite3.Connection) -> dict:
     """The Odds API (ucretsiz anahtar): UEFA kalan fikstur (kredisiz) ve mac oncesi oranlar (gunde bir)."""
-    key = os.environ.get("ODDS_API_KEY")
+    key = config.env("ODDS_API_KEY")
     if not key:
         return {}
     now = datetime.now(UTC)

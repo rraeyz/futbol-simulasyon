@@ -150,15 +150,30 @@ def predictions_job(conn: sqlite3.Connection) -> None:
         log.warning("tahmin guncelleme hatasi: %s", e)
 
 
+def catch_up(conn: sqlite3.Connection, api, sched, state: dict) -> None:
+    """Gunluk is bugun API-Football anahtariyla calismadiysa calistirir (anahtar sonradan girildiyse)."""
+    today = datetime.now(UTC).date()
+    if config.env("API_FOOTBALL_KEY") and state.get("day") != today:
+        state["day"] = today
+        daily_job(conn, api, sched)
+
+
 def run(conn: sqlite3.Connection) -> None:
     api = router.Routed(conn)  # kota dolarsa / hata olursa siradaki kaynak
     sched = BlockingScheduler(timezone=UTC, executors={"default": ThreadPoolExecutor(1)})
     hour = config.settings()["collector"]["daily_fixture_hour_utc"]
-    sched.add_job(daily_job, "cron", hour=hour, args=[conn, api, sched], id="daily", misfire_grace_time=3600)
+    state: dict = {}
+    sched.add_job(
+        catch_up, "cron", hour=hour, args=[conn, api, sched, state], id="daily", misfire_grace_time=3600
+    )
+    sched.add_job(catch_up, "cron", minute=20, args=[conn, api, sched, state], id="catch_up")
     sched.add_job(free_job, "cron", hour=(hour + 1) % 24, args=[conn], id="free", misfire_grace_time=3600)
     sched.add_job(predictions_job, "cron", minute=5, args=[conn], id="predictions", misfire_grace_time=1800)
     free_job(conn)
     predictions_job(conn)
-    daily_job(conn, api, sched)  # acilista bugunu hemen kur
+    if config.env("API_FOOTBALL_KEY"):
+        catch_up(conn, api, sched, state)  # acilista bugunu hemen kur
+    else:
+        daily_job(conn, api, sched)  # anahtarsiz: ucretsiz fikstur kaynaklari
     log.info("toplayici calisiyor (Ctrl+C ile durdur)")
     sched.start()

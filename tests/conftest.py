@@ -3,6 +3,14 @@ import pytest
 from matchsim.db import repo
 
 
+@pytest.fixture(autouse=True)
+def _no_real_env_file(tmp_path, monkeypatch):
+    """Testler gercek .env'deki anahtarlari okumaz; anahtar gereken test ortam degiskeniyle verir."""
+    from matchsim import config
+
+    monkeypatch.setattr(config, "ENV_PATH", tmp_path / "test.env")
+
+
 @pytest.fixture
 def conn(tmp_path):
     c = repo.connect(tmp_path / "test.sqlite")

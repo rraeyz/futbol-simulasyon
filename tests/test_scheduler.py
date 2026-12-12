@@ -97,3 +97,17 @@ def test_player_backfill_resumes_after_quota(conn):
     api = FakeApi({})
     assert backfill.load_player_stats(conn, api, 203, 2024) == {"matches": 1, "left": 0, "complete": True}
     assert api.calls == [("stats", 78)]  # ilk mac tekrar cekilmez
+
+
+def test_catch_up_runs_daily_job_once_a_day_when_key_appears(monkeypatch):
+    calls = []
+    monkeypatch.setattr(scheduler, "daily_job", lambda conn, api, sched: calls.append(1))
+    keys = {}
+    monkeypatch.setattr(scheduler.config, "env", lambda name: keys.get(name))
+    state = {}
+    scheduler.catch_up(None, None, None, state)
+    assert calls == []  # anahtar yok
+    keys["API_FOOTBALL_KEY"] = "k"  # kullanici sonradan girdi
+    scheduler.catch_up(None, None, None, state)
+    scheduler.catch_up(None, None, None, state)
+    assert calls == [1]  # ayni gun bir kez

@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 import yaml
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = Path(os.environ.get("MATCHSIM_DATA_DIR", ROOT / "data"))
@@ -63,4 +63,8 @@ def reset_local(path: str) -> None:
 
 
 def env(name: str) -> str | None:
+    """Anahtar her cagrida .env'den okunur: arayuzde kaydedilen anahtari ayri surecteki toplayici da gorur."""
+    saved = dotenv_values(ENV_PATH) if ENV_PATH.exists() else {}
+    if name in saved:  # dosyadaki deger (bos = silinmis) ortamdakinden onceliklidir
+        return saved[name] or None
     return os.environ.get(name) or None
