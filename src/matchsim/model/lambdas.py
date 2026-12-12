@@ -66,9 +66,26 @@ def _finished(conn, before: str, where: str = "1", args: tuple = ()):
 _CACHE: dict[tuple, object] = {}
 
 
+_STAMP: dict[int, tuple] = {}
+
+
+def _results_stamp(conn) -> tuple:
+    """Bitmis mac sayisi ve son tarih; yalniz veritabanina yazilinca yeniden sayilir (sayim ~10 ms)."""
+    version = (conn.execute("PRAGMA data_version").fetchone()[0], conn.total_changes)
+    hit = _STAMP.get(id(conn))
+    if hit and hit[0] is conn and hit[1] == version:  # baglanti nesnesi de tutulur: id yeniden kullanilabilir
+        return hit[2]
+    sql = "SELECT count(*), max(kickoff_utc) FROM matches WHERE home_goals IS NOT NULL"
+    n = tuple(conn.execute(sql).fetchone())
+    if len(_STAMP) > 32:
+        _STAMP.clear()
+    _STAMP[id(conn)] = (conn, version, n)
+    return n
+
+
 def _cached(conn, name: str, *args):
     """Veritabani degisince (yeni sonuc) gecersiz olan model onbellegi."""
-    n = conn.execute("SELECT count(*), max(kickoff_utc) FROM matches WHERE home_goals IS NOT NULL").fetchone()
+    n = _results_stamp(conn)
     key = (name, n[0], n[1], *args)
     if key not in _CACHE:
         if len(_CACHE) > 256:

@@ -109,7 +109,7 @@ def fetch_recent_lineup(conn: sqlite3.Connection, api, team_id: int, before_utc:
     if not m:
         return False
     try:  # tek istek: ilk 11 + oyuncu istatistigi (onbellekli)
-        fx = api.match(m["api_id"])
+        fx = api.match(m["api_id"], patient=False)  # ekran bekliyor: hiz sinirinda 61 sn uyuma
         if not fx:
             return False
         store.store_full(conn, fx)

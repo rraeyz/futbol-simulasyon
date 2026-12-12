@@ -14,6 +14,9 @@ from scipy.special import gammaln
 XI = 0.003  # gunluk zaman sonumu (~230 gun yari omur)
 L2 = 5.0  # ridge cezasi; az maci olan takimi ortalamaya ceker
 W_DC = 0.8  # lig icinde gol farkinin DC payi; kalani Elo (karma model)
+# Karma gol farki fazla ortalamaya cekiliyordu (favoriler %65-69 denip %70-84 kazaniyordu): 6 lig 2024-25'te
+# ayarlandi (1,20), 2025-26'da sinandi: RPS 0,20101 -> 0,20003, log-loss 0,9942 -> 0,9908, Alt/Ust ayni.
+SUP_SCALE = 1.2
 # egitim hedefi: GOAL_W * gol + (1 - GOAL_W) * xG (yoksa isabetli suttan sozde-xG)
 GOAL_W = 0.5  # 2024-25 ve 2025-26'da dogrulandi
 
@@ -24,7 +27,8 @@ def tau(x, y, lh, la, rho):
     t = np.where((x == 0) & (y == 0), 1 - lh * la * rho, t)
     t = np.where((x == 0) & (y == 1), 1 + lh * rho, t)
     t = np.where((x == 1) & (y == 0), 1 + la * rho, t)
-    return np.where((x == 1) & (y == 1), 1 - rho, t)
+    # yuksek lambda ve pozitif rho'da 1 - lh*la*rho negatife duser: olasilik eksi olamaz
+    return np.maximum(np.where((x == 1) & (y == 1), 1 - rho, t), 0.0)
 
 
 @dataclass
@@ -147,5 +151,5 @@ def targets(hg, ag, hxg, axg, hsot, asot, goal_w: float = GOAL_W):
 def blend_with_elo(lh: float, la: float, elo_supremacy: float, w_dc: float = W_DC) -> tuple[float, float]:
     """Karma model: toplam gol DC'den; gol farki DC ve Elo'nun agirlikli ortalamasi."""
     total = lh + la
-    sup = w_dc * (lh - la) + (1 - w_dc) * elo_supremacy
+    sup = SUP_SCALE * (w_dc * (lh - la) + (1 - w_dc) * elo_supremacy)
     return max((total + sup) / 2, 0.15), max((total - sup) / 2, 0.15)

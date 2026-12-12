@@ -43,4 +43,4 @@ def test_future_elo_not_used(conn):
         "INSERT INTO elo (team_id, date, elo, source) VALUES (?, '2024-07-01', 1500, 'clubelo')", (team,)
     )
     assert team_tier(conn, team, "2024-06-01T00:00:00+00:00")[0] == "M"
-    assert team_tier(conn, team, "2024-08-01T00:00:00+00:00") == ("C", "Elo modu (ClubElo)")
+    assert team_tier(conn, team, "2024-08-01T00:00:00+00:00") == ("C", "Elo modu (kulüp puanı)")

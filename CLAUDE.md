@@ -373,6 +373,8 @@ Her faz sonunda kullanıcıya kapı ölçümünü raporla ve onay bekle.
 
 **Üçüncü ölçüm (2026-12-11, yeni parametreler + sözde-xG, 2025-26):** 6 ligin ortalama RPS'i 0,2019 → 0,2009. Süper Lig 0,1948 / Elo 0,1959; PL 0,2066 / 0,2133; La Liga 0,2008 / 0,2039; Serie A 0,2021 / 0,2084; Bundesliga 0,1958 / 0,1954 (Elo önde, fark 0,0004); Ligue 1 0,2054 / 0,2085. Kesin skor kalibrasyonu: en olası skora verilen ortalama olasılık Süper Lig'de %14,3, gerçekleşen %13,4 (PL %11,9 / %12,9).
 
+**Dördüncü ölçüm (2026-12-12, gol farkı ×1,20 ile, 2025-26):** karma model altı ligin hepsinde Elo'yu geçti: Süper Lig 0,1942 / 0,1959; PL 0,2061 / 0,2133; La Liga 0,1989 / 0,2038; Serie A 0,2013 / 0,2083; Bundesliga 0,1938 / 0,1954; Ligue 1 0,2044 / 0,2085. Kapanış oranlarıyla aynı maçlarda piyasa beş ligde önde (PL'de model 0,198 / piyasa 0,199).
+
 Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**. 1-X-2'de karma ile Elo arasındaki fark gürültü düzeyinde (bir sezon önde, bir sezon çok az geride); Alt/Üst'te karma açıkça daha iyi. Kapı "anlamlı üstünlük" anlamında geçilmedi; kullanıcı onayıyla (karar günlüğü) devam edildi. İyileştirme yolları: güncel sezon verisi (tarama/ücretli plan), Avrupa liglerinin geçmişi (Elo ağı), ClubElo.
 
 ### Faz 2 — Kadro katmanı (Hafta 4–5)
@@ -512,6 +514,8 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 | 2026-12-12 | Kural 0.2'deki otomatik çekme kısıtı ve ona bağlı kısıtlama kararları (bot koruması, anahtar döndürme, Transfermarkt/ESPN) kaldırıldı. Anahtar havuzu: her sağlayıcıya sınırsız anahtar (`X_KEY`, `X_KEY_2`, …; Ayarlar'da ekle/sırala/sil/test); 401/403/429 ya da gövdedeki askı/geçersiz/kota hatasında anahtar o gün kapanır ve sıradakine geçilir, bağlantı hatasında sıradakine geçilir; günlük sınır ve sayaç anahtar başına | Kullanıcı kararı |
 | 2026-12-12 | İsteğe bağlı ESPN kaynağı (`ingest/espn.py`, varsayılan kapalı, anahtarsız): bitmiş Süper Lig maçlarının eksik ilk 11'i ve oyuncu istatistiği (`source = 'espn'`). Yalnız boşluk doldurur: takımın 11'i başka kaynaktan varsa dokunmaz, oyuncu yalnız takımın bilinen kadrosuyla eşlenir, 11'in tamamı eşlenmezse yazmaz; API-Football verisi gelince ESPN satırları silinip onun verisi yazılır. soccerdata'nın `ESPN.read_lineup`'ı Süper Lig'de çalışmadığı için (yanıtta `boxscore.form` yok) aynı ESPN adreslerine doğrudan istek atılır | Kullanıcı isteği; ölçüm |
 | 2026-12-12 | soccerdata projenin bağımlılığı (`uv.lock`): kurulum ve güncellemede kendiliğinden yüklenir, kullanıcı hiçbir şey kurmaz. soccerdata ve ESPN kaynakları varsayılan açık; Ayarlar'dan kapatılır. Kütüphanenin dosyaları `data/soccerdata` altında | Kullanıcı kararı: kurulumla uğraşılmayacak, kaynaklar yalnız aç/kapa |
+| 2026-12-12 | Karma modelde gol farkı ×1,20 (toplam gol aynı) | Kalibrasyon: favoriler %65–69 denip %70–84 kazanıyordu. 6 lig 2024-25'te ayarlandı, 2025-26'da sınandı: RPS 0,20101 → 0,20003, log-loss 0,9942 → 0,9908, Alt/Üst Brier aynı; altı ligin altısında iyileşme. Bütün matrisi keskinleştiren üs (1,24) RPS'i daha az iyileştirip Alt/Üst'ü bozuyordu, seçilmedi |
+| 2026-12-12 | Dixon-Coles τ sıfırın altına inemez | Yüksek λ ve pozitif ρ'da 0-0 hücresi negatif olasılık alıyordu (özellik testi `test_market_invariants.py` buldu) |
 | 2026-12-11 | Dinlenme günü bağlam terimi kapalı | Ablasyon: etki küçük ve anlamsız (−0,08 ± 0,05 gol), kupa maçları veride eksik |
 
 ---
