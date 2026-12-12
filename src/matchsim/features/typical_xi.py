@@ -35,7 +35,7 @@ def lineup_for(conn: sqlite3.Connection, team_id: int, before_utc: str, match_id
     if last:
         rows = _xi(conn, last["match_id"], team_id)
         note = f"Resmi 11 henüz yok; takımın son maçındaki ({last['kickoff_utc'][:10]}) ilk 11"
-        out = _unavailable(conn, match_id, team_id)
+        out = _unavailable(conn, match_id, team_id, before_utc)
         swapped = _replace_missing(conn, rows, out, team_id, before_utc)
         if swapped:
             note += "; eksikler çıkarıldı: " + ", ".join(f"{a} → {b}" for a, b in swapped)
@@ -46,22 +46,34 @@ def lineup_for(conn: sqlite3.Connection, team_id: int, before_utc: str, match_id
     ).fetchone()
     note = (
         "Bu takım için kadro verisi yok: son maçının kadrosu API-Football'dan çekilemedi"
-        " (günlük kota dolmuş ya da anahtar yok)."
+        " (günlük kota dolmuş ya da anahtar yok) ve yedek kaynaklarda (ESPN, WhoScored, FBref) da bulunmadı."
         if linked
-        else "Bu takım için kadro verisi yok: maçları ücretsiz sonuç kaynağından geliyor; ilk 11 yalnızca"
-        " API-Football'dan gelir ve ücretsiz kota (100/gün) Süper Lig ile Avrupa kupalarına ayrılmış."
+        else "Bu takım için kadro verisi yok: ligi kadro kaynaklarının (API-Football, ESPN, WhoScored, FBref)"
+        " kapsamında değil ya da bu kaynaklar Ayarlar'da kapalı."
     )
     return {"source": None, "formation": None, "starters": [], "subs": [], "note": note}
 
 
-def _unavailable(conn, match_id: int | None, team_id: int) -> dict[int, str]:
-    if match_id is None:
+FRESH_DAYS = 10  # serbest eslesmede takimin en son eksik listesi bu kadar gunden eskiyse kullanilmaz
+
+
+def _unavailable(conn, match_id: int | None, team_id: int, before_utc: str | None = None) -> dict[int, str]:
+    """Sakat/cezali oyuncular: macin kendi listesi; yoksa (serbest eslesme ya da liste henuz cekilmedi)
+    takimin en son cekilen guncel listesi."""
+    sql = "SELECT player_id, reason FROM unavailable WHERE match_id = ? AND team_id = ? AND kind = 'missing'"
+    if match_id is not None:
+        rows = conn.execute(sql, (match_id, team_id)).fetchall()
+        if rows:
+            return {r[0]: r[1] for r in rows}
+    last = conn.execute(
+        "SELECT u.match_id FROM unavailable u JOIN matches m ON m.id = u.match_id WHERE u.team_id = ?"
+        " AND u.fetched_at_utc >= datetime(coalesce(?, 'now'), ?) AND u.fetched_at_utc <= coalesce(?, '9999')"
+        " ORDER BY u.fetched_at_utc DESC LIMIT 1",  # ust sinir: gecmis mac sonradan cekilen listeyi gormez
+        (team_id, before_utc, f"-{FRESH_DAYS} days", before_utc),
+    ).fetchone()
+    if last is None:
         return {}
-    rows = conn.execute(
-        "SELECT player_id, reason FROM unavailable WHERE match_id = ? AND team_id = ? AND kind = 'missing'",
-        (match_id, team_id),
-    ).fetchall()
-    return {r[0]: r[1] for r in rows}
+    return {r[0]: r[1] for r in conn.execute(sql, (last[0], team_id))}
 
 
 def _replace_missing(conn, rows: list[dict], out: dict[int, str], team_id: int, before_utc: str) -> list:

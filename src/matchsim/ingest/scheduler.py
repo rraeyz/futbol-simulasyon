@@ -160,6 +160,7 @@ def free_job(conn: sqlite3.Connection) -> dict:
         ("understat_xg", soccerdata_adapter.load_understat_xg),  # istege bagli; kapaliysa bos
         # yedek kadrolar oncelik sirasiyla: once WhoScored, sonra FBref, en son ESPN (ingest/backup.py)
         ("whoscored", soccerdata_adapter.load_whoscored),  # istege bagli; kapaliysa bos
+        ("whoscored_eksik", soccerdata_adapter.load_whoscored_missing),  # sakat/cezali (yaklasan maclar)
         ("fbref", soccerdata_adapter.load_fbref),  # istege bagli; kapaliysa bos
         ("espn_kadro", espn.load_lineups),  # istege bagli; Super Lig eksik 11 ve istatistik
         ("sofascore", soccerdata_adapter.load_sofascore),  # istege bagli; eksik skor

@@ -1,4 +1,5 @@
-"""ESPN (site.api.espn.com, anahtarsiz, kotasiz): Super Lig ilk 11'i, yedekler ve oyuncu istatistikleri.
+"""ESPN (site.api.espn.com, anahtarsiz, kotasiz): 23 lig ve Avrupa kupasinda ilk 11, yedekler ve oyuncu
+istatistikleri (bitmis maclar).
 
 Yalnizca bosluklari doldurur, var olan veriyle cakismaz:
 - Mac eklenmez; ESPN maci var olan maca (iki takim + 1 gun) baglanir, bulunamazsa atlanir.
@@ -25,7 +26,33 @@ from matchsim.ingest.free_sources import _download, _resolve_team, season_start
 log = logging.getLogger("matchsim.espn")
 
 BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer"
-LEAGUES = {"tur.1": 203}  # ESPN lig kodu -> API-Football lig kimligi (Super Lig)
+# ESPN lig kodu -> API-Football lig kimligi (kodlar 2026-12-12'de tek tarihli istekle dogrulandi)
+LEAGUES = {
+    "tur.1": 203,
+    "tur.2": 204,
+    "eng.1": 39,
+    "eng.2": 40,
+    "esp.1": 140,
+    "esp.2": 141,
+    "ita.1": 135,
+    "ita.2": 136,
+    "ger.1": 78,
+    "ger.2": 79,
+    "fra.1": 61,
+    "fra.2": 62,
+    "ned.1": 88,
+    "por.1": 94,
+    "bel.1": 144,
+    "sco.1": 179,
+    "gre.1": 197,
+    "bra.1": 71,
+    "usa.1": 253,
+    "arg.1": 128,
+    "uefa.champions": 2,
+    "uefa.europa": 3,
+    "uefa.europa.conf": 848,
+}
+SINGLE_YEAR = {71, 253, 128}  # sezonu takvim yili olan ligler
 
 
 def enabled() -> bool:
@@ -98,7 +125,7 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
     today = today or datetime.now(UTC).date()
     out = backup.new_report()
     for code, league in LEAGUES.items():
-        season = season_start(today)
+        season = today.year if league in SINGLE_YEAR else season_start(today)
         teams = [
             t
             for (t,) in conn.execute(
@@ -109,7 +136,7 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
         ]
         if not teams:
             continue
-        day = date(season, 7, 1)
+        day = date(season, 1, 1) if league in SINGLE_YEAR else date(season, 7, 1)
         while day <= today:
             recent = (today - day).days <= 3
             board = json.loads(

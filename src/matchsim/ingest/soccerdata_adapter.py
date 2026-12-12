@@ -18,7 +18,7 @@ import re
 import shutil
 import sqlite3
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from matchsim import config
@@ -469,6 +469,66 @@ def load_whoscored(conn: sqlite3.Connection) -> dict:
             conn.commit()
         if missing:
             out["hatalar"].append(f"WhoScored {init['leagues']}: {missing} maçın sayfası alınamadı")
+    return _done(out)
+
+
+MISSING_DAYS = 4  # bu kadar gun icindeki maclarin sakat/cezali listesi her gun yenilenir
+
+
+def load_whoscored_missing(conn: sqlite3.Connection, days: int = MISSING_DAYS) -> dict:
+    """WhoScored mac onu sayfasindan sakat ve cezali oyuncular (yaklasan maclar).
+
+    Tahmini 11 bu listeyle kurulur; serbest eslesmede de takimin en son listesi kullanilir. Sayfa her gun
+    yeniden indirilir (sakatlik durumu degisir). Satirlar source='whoscored' ile yazilir; ayni macin
+    eski WhoScored satirlari silinir, baska kaynagin (API-Football) satirlarina dokunulmaz.
+    """
+    if not (on("whoscored") and installed()):
+        return {}
+    out = {**_report(), "eksik": 0}
+    now = datetime.now(UTC)
+    limit = (now + timedelta(days=days)).isoformat()
+    for _info, init, _df, games in _each_league(conn, "WhoScored", "whoscored", out, finished=False):
+        soon = {}
+        for r, m, h, a in games:
+            ko = conn.execute("SELECT kickoff_utc FROM matches WHERE id = ?", (m,)).fetchone()[0]
+            if now.isoformat() < ko <= limit and str(r.get("game_id") or "nan") != "nan":
+                soon[int(r["game_id"])] = (r, m, h, a)
+        if not soon:
+            continue
+        root = config.DATA_DIR / "soccerdata" / "WhoScored" / "previews"
+        for gid, (r, *_x) in soon.items():  # onbellekteki eski sayfa: guncel liste icin silinir
+            (root / f"{r['league']}_{r['season']}" / f"{gid}.html").unlink(missing_ok=True)
+        df, err = _call("WhoScored", "read_missing_players", init, match_id=list(soon))
+        if err:
+            out["hatalar"].append(f"WhoScored {init['leagues']} sakat/cezalı listesi: {err}")
+            continue
+        rows = df.reset_index().to_dict("records") if df is not None and len(df) else []
+        fetched = now.isoformat(timespec="seconds")
+        for gid, (r, match, home, away) in soon.items():
+            conn.execute("DELETE FROM unavailable WHERE match_id = ? AND source = 'whoscored'", (match,))
+            for team_name, team_id in ((r["home_team"], home), (r["away_team"], away)):
+                players = [x for x in rows if _int(x.get("game_id")) == gid and x.get("team") == team_name]
+                found = backup._match(conn, team_id, [{"name": x["player"]} for x in players])
+                for x in players:
+                    status, hit = found.get(str(x["player"]).strip(" .-\t"), ("yok", None))
+                    if status == "belirsiz":
+                        out["eslesmeyen_oyuncu"].append(x["player"])
+                        continue
+                    pid = (
+                        hit["player_id"]
+                        if status == "ok"
+                        else conn.execute(
+                            "INSERT INTO players (team_id, name) VALUES (?, ?)", (team_id, x["player"])
+                        ).lastrowid
+                    )
+                    kind = "doubtful" if "doubt" in str(x.get("status") or "").lower() else "missing"
+                    conn.execute(
+                        "INSERT OR REPLACE INTO unavailable (match_id, team_id, player_id, kind, reason,"
+                        " fetched_at_utc, source) VALUES (?, ?, ?, ?, ?, ?, 'whoscored')",
+                        (match, team_id, pid, kind, x.get("reason"), fetched),
+                    )
+                    out["eksik"] += 1
+            conn.commit()
     return _done(out)
 
 

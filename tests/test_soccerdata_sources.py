@@ -416,3 +416,65 @@ def test_api_football_keeps_whoscored_rating_for_scale_calibration(db):
         (mid, pid),
     ).fetchone()
     assert tuple(row) == (7.6, 8.0, None)
+
+
+def test_whoscored_missing_players_feed_estimated_xi(db, monkeypatch):
+    """Yaklasan macin sakat/cezali listesi WhoScored'dan yazilir; tahmini 11 onu kullanir."""
+    from datetime import UTC, datetime, timedelta
+
+    from matchsim.features.typical_xi import lineup_for
+
+    conn, mid, ids, *_ = db
+    sda.load_whoscored(conn)  # gecmis macin 11'i (tahmini 11'in temeli)
+    ko = (datetime.now(UTC) + timedelta(days=1)).replace(microsecond=0)
+    nxt, _ = fs.store_match(
+        conn, 203, fs.season_start(), ko.isoformat(), ids["Beşiktaş"], ids["Samsunspor"], 0, 0, "x"
+    )
+    conn.execute(
+        "UPDATE matches SET home_goals = NULL, away_goals = NULL, status = 'NS' WHERE id = ?", (nxt,)
+    )
+    ws = sys.modules["soccerdata"].WhoScored
+    monkeypatch.setattr(
+        ws,
+        "read_schedule",
+        lambda self: _schedule({"game_id": 1821, "date": pd.Timestamp(ko).tz_localize(None)}),
+    )
+    seen = {}
+
+    def read_missing_players(self, match_id):
+        seen["ids"] = match_id
+        return pd.DataFrame(
+            [
+                {
+                    "game_id": 1821,
+                    "team": "Besiktas",
+                    "player": "Tammy Abraham",
+                    "reason": "Injury",
+                    "status": "Out",
+                },
+                {
+                    "game_id": 1821,
+                    "team": "Samsunspor",
+                    "player": "Yeni Oyuncu",
+                    "reason": "Suspension",
+                    "status": "Doubtful",
+                },
+            ]
+        )
+
+    monkeypatch.setattr(ws, "read_missing_players", read_missing_players, raising=False)
+    rep = sda.load_whoscored_missing(conn)
+    assert seen["ids"] == [1821] and rep["eksik"] == 2 and not rep["hatalar"]
+    rows = conn.execute(
+        "SELECT p.name, u.kind, u.source FROM unavailable u JOIN players p ON p.id = u.player_id"
+        " WHERE u.match_id = ? ORDER BY p.name",
+        (nxt,),
+    ).fetchall()
+    assert [tuple(r) for r in rows] == [
+        ("Tammy Abraham", "missing", "whoscored"),
+        ("Yeni Oyuncu", "doubtful", "whoscored"),
+    ]
+    lu = lineup_for(conn, ids["Beşiktaş"], ko.isoformat(), nxt)
+    assert lu["source"] == "Tahmini 11" and "Tammy Abraham" not in [r["name"] for r in lu["starters"]]
+    assert sda.load_whoscored_missing(conn)["eksik"] == 2  # ikinci gun: eski satirlar silinip yenilenir
+    assert conn.execute("SELECT count(*) FROM unavailable WHERE match_id = ?", (nxt,)).fetchone()[0] == 2

@@ -118,12 +118,12 @@ with tab_src:
                 st.rerun()
 
     espn_on = st.toggle(
-        "ESPN kaynağını kullan (Süper Lig ilk 11'i ve oyuncu istatistiği)",
+        "ESPN kaynağını kullan (20 lig ve Avrupa kupaları: ilk 11 ve oyuncu istatistiği)",
         espn.enabled(),
-        help="Günlük güncellemede bitmiş Süper Lig maçlarının eksik ilk 11'i ve oyuncu istatistiği ESPN'den "
-        "doldurulur. API-Football'dan gelen veriye dokunulmaz; API-Football verisi sonradan gelirse ESPN "
-        "satırlarının yerini alır. Oyuncu yalnızca takımın bilinen kadrosuyla eşlenir; 11'in tamamı "
-        "eşlenmezse o takımın kadrosu yazılmaz.",
+        help="Günlük güncellemede bitmiş maçların eksik ilk 11'i ve oyuncu istatistiği ESPN'den doldurulur "
+        "(anahtar ve tarayıcı gerekmez). API-Football, WhoScored ve FBref verisine dokunulmaz; onlar "
+        "sonradan gelirse ESPN satırlarının yerini alır. İlk çalışma sezon başından beri bütün günleri "
+        "indirdiği için uzun sürebilir; sonra yalnızca son günler çekilir.",
     )
     if espn_on != espn.enabled():
         saved("espn.enabled", espn_on)
@@ -138,10 +138,11 @@ with tab_src:
     for key, label, help_ in (
         (
             "whoscored",
-            "WhoScored kaynağını kullan (ilk 11 ve oyuncu puanı)",
+            "WhoScored kaynağını kullan (ilk 11, oyuncu puanı, sakat/cezalı listesi)",
             "Günlük güncellemede bitmiş maçların eksik ilk 11'i, oyuncu puanı, dakika, gol ve şutu "
-            "WhoScored'dan alınır. Bilgisayarda Chrome ya da Brave gerekir. İlk çalışma sezonun bütün "
-            "maçlarını çektiği için uzun sürebilir.",
+            "WhoScored'dan alınır; önümüzdeki 4 günün maçlarının sakat ve cezalı listesi her gün yenilenir "
+            "(tahmini 11 buna göre kurulur). Bilgisayarda Chrome ya da Brave gerekir. İlk çalışma sezonun "
+            "bütün maçlarını çektiği için uzun sürebilir.",
         ),
         (
             "fbref",

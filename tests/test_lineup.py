@@ -140,6 +140,12 @@ def test_estimated_xi_replaces_injured_player(conn):
     ids = [r["player_id"] for r in lu["starters"]]
     assert lu["source"] == "Tahmini 11" and len(ids) == 11
     assert 110 not in ids and 111 in ids and "p110 → p111" in lu["note"]
+    # serbest eslesme (mac yok): takimin en son guncel eksik listesi kullanilir
+    free = lineup_for(conn, 1, "2026-03-06T12:00:00+00:00")
+    assert 110 not in [r["player_id"] for r in free["starters"]]
+    # gecmis bir an icin sonradan cekilen liste kullanilmaz (sizinti yok); cok eski liste de kullanilmaz
+    assert 110 in [r["player_id"] for r in lineup_for(conn, 1, "2026-03-01T12:00:00+00:00")["starters"]]
+    assert 110 in [r["player_id"] for r in lineup_for(conn, 1, "2026-04-01T12:00:00+00:00")["starters"]]
 
 
 def test_substitutions_shift_late_goals_to_deeper_bench(conn):
