@@ -130,13 +130,43 @@ def fit(home, away, hg, ag, days_ago, neutral=None, xi: float = XI, l2: float = 
     return DixonColes(teams, p[:n], p[n : 2 * n], float(p[2 * n]), float(p[2 * n + 1]), rho, counts)
 
 
-def targets(hg, ag, hxg, axg, hsot, asot, goal_w: float = GOAL_W):
+def same_scale_xg(hg, ag, hxg, axg, src):
+    """Farkli xG kaynaklarini (Understat, FBref, ...) tek olcege getirir.
+
+    Ortak olcu gercek gollerdir: her kaynagin xG/gol orani bulunur, en cok macta olan kaynagin oranina
+    esitlenir. Tek kaynak varsa xG degismez. Oranlar yalniz verilen (egitim) satirlarindan.
+    """
+    hxg = np.array([np.nan if v is None else v for v in hxg], float)
+    axg = np.array([np.nan if v is None else v for v in axg], float)
+    src = np.array(["?" if s is None else s for s in src], object)
+    has = ~np.isnan(hxg) & ~np.isnan(axg)
+    kinds = sorted(set(src[has]), key=lambda k: -(src[has] == k).sum())
+    if len(kinds) < 2:
+        return hxg, axg
+    goals = np.asarray(hg, float) + np.asarray(ag, float)
+    ratio = {}
+    for k in kinds:
+        m = has & (src == k)
+        ratio[k] = (hxg[m] + axg[m]).sum() / max(goals[m].sum(), 1.0) if m.sum() >= 30 else None
+    base = ratio[kinds[0]]
+    for k in kinds[1:]:
+        if base and ratio[k]:
+            m = has & (src == k)
+            hxg[m] *= base / ratio[k]
+            axg[m] *= base / ratio[k]
+    return hxg, axg
+
+
+def targets(hg, ag, hxg, axg, hsot, asot, goal_w: float = GOAL_W, xg_src=None):
     """Gol + (xG ya da isabetli sut x lig gol/sut orani) harmani; ikisi de yoksa gol.
 
     Gol tek basina gurultulu; sut ve xG takimin gercek gucunu daha erken gosterir. Oran yalniz egitim
-    satirlarindan hesaplanir (sizinti yok). Dizilerde eksik deger None.
+    satirlarindan hesaplanir (sizinti yok). Dizilerde eksik deger None. xg_src verilirse farkli xG
+    kaynaklari once ayni olcege getirilir (same_scale_xg).
     """
     hg, ag = np.asarray(hg, float), np.asarray(ag, float)
+    if xg_src is not None:
+        hxg, axg = same_scale_xg(hg, ag, hxg, axg, xg_src)
     out = []
     for g, xg, sot in ((hg, hxg, hsot), (ag, axg, asot)):
         xg = np.array([np.nan if v is None else v for v in xg], float)

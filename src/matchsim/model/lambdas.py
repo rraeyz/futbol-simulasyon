@@ -57,7 +57,7 @@ def _finished(conn, before: str, where: str = "1", args: tuple = ()):
     return _rows(
         conn,
         "SELECT home_team_id, away_team_id, home_goals, away_goals, neutral, kickoff_utc, competition,"
-        " home_xg, away_xg, home_sot, away_sot"
+        " home_xg, away_xg, home_sot, away_sot, xg_source"
         f" FROM matches WHERE home_goals IS NOT NULL AND kickoff_utc < ? AND {where} ORDER BY kickoff_utc",
         (before, *args),
     )
@@ -102,7 +102,7 @@ def _league_model(conn, league: int, day: str):
         return None
     days = [(t0 - datetime.fromisoformat(r[5])).days for r in rows]
     cols = list(zip(*rows, strict=True))
-    hg, ag = dixon_coles.targets(cols[2], cols[3], cols[7], cols[8], cols[9], cols[10])
+    hg, ag = dixon_coles.targets(cols[2], cols[3], cols[7], cols[8], cols[9], cols[10], xg_src=cols[11])
     return dixon_coles.fit(cols[0], cols[1], hg, ag, days, cols[4], goals=(cols[2], cols[3]))
 
 

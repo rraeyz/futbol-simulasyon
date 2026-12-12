@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from matchsim import config
+from matchsim.db import repo
 from matchsim.ingest import free_sources as fs
 from matchsim.ingest import soccerdata_adapter as sda
 
@@ -41,7 +42,7 @@ def _seed(conn):
     return a[0], b[0]
 
 
-def test_understat_fills_only_missing_xg(conn, monkeypatch):
+def test_understat_xg_replaces_weaker_source_only(conn, monkeypatch):
     a, b = _seed(conn)
     s = fs.season_start()
     df = pd.DataFrame(
@@ -57,10 +58,13 @@ def test_understat_fills_only_missing_xg(conn, monkeypatch):
     ).convert_dtypes()
     _fake_soccerdata(monkeypatch, df)
     rep = sda.load_understat_xg(conn)
-    assert rep["xg"] == 1 and rep["eslesmeyen"] == ["Unknown FC"]
-    xg = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT id, home_xg, away_xg FROM matches")}
-    assert xg[a] == (2.1, 0.4)
-    assert xg[b] == (1.5, 1.4)  # var olan xG ezilmez
+    assert rep["xg"] == 2 and rep["eslesmeyen"] == ["Unknown FC"]
+    xg = {r[0]: tuple(r[1:]) for r in conn.execute("SELECT id, home_xg, away_xg, xg_source FROM matches")}
+    assert xg[a] == (2.1, 0.4, "understat")
+    assert xg[b] == (0.3, 0.2, "understat")  # ligde tek xG modeli: zayif kaynagin xG'si yerini birakir
+    # daha zayif kaynak (FBref) Understat'in ustune yazamaz
+    assert not repo.set_xg(conn, b, 9.0, 9.0, "fbref")
+    assert conn.execute("SELECT home_xg FROM matches WHERE id = ?", (b,)).fetchone()[0] == 0.3
 
 
 def test_failure_falls_back_without_crash(conn, monkeypatch):

@@ -1,7 +1,8 @@
 """Oyuncu degeri ve kadro gucu endeksi (Bolum 5, Katman 2).
 
 Her oyuncu icin, mactan ONCEKI maclarindan (takim modeliyle ayni zaman sonumuyle agirlikli):
-  R  = dakika agirlikli mac puani (API-Football 'rating'), mevki ortalamasina cekilir (shrinkage)
+  R  = dakika agirlikli mac puani (API-Football 'rating'), mevki ortalamasina cekilir (shrinkage).
+       API-Football puani yoksa WhoScored puani API-Football olcegine cevrilir (ws_to_api).
   A  = 90 dakika basina hucum katkisi: gol + asist + 0,3 x isabetli sut, mevki ortalamasina cekilir
 Kaleci ayri: kalecinin R'si daha guclu cekilir (kurtaris istatistigi cok gurultulu).
 
@@ -43,6 +44,35 @@ class Values:
         return self.attack.get(pid, self.pos_attack.get(pos or self.position.get(pid, "MF"), 0.2))
 
 
+MIN_PAIRS = 100  # iki puanin birlikte oldugu oyuncu-mac sayisi; altinda dagilim eslenir
+
+
+def ws_to_api(conn: sqlite3.Connection, before_utc: str | None = None) -> tuple[float, float]:
+    """WhoScored puanini API-Football olcegine ceviren (a, b): api = a + b * ws.
+
+    Iki puanin birlikte oldugu satir yeterliyse dogrusal regresyon; degilse iki dagilimin ortalama ve
+    standart sapmasi eslenir; o da yoksa birim donusum. Yalnizca mactan onceki satirlar (sizinti yok).
+    """
+    cut = " AND m.kickoff_utc < ?" if before_utc else ""
+    args = (before_utc,) if before_utc else ()
+    base = " FROM player_match_stats s JOIN matches m ON m.id = s.match_id WHERE s.minutes >= 30" + cut
+    pairs = np.array(
+        conn.execute(
+            f"SELECT s.rating_ws, s.rating{base} AND s.rating IS NOT NULL AND s.rating_ws IS NOT NULL", args
+        ).fetchall(),
+        float,
+    ).reshape(-1, 2)
+    if len(pairs) >= MIN_PAIRS and pairs[:, 0].std() > 0:
+        b, a = np.polyfit(pairs[:, 0], pairs[:, 1], 1)
+        return float(a), float(b)
+    ws = np.array([r[0] for r in conn.execute(f"SELECT s.rating_ws{base} AND s.rating_ws IS NOT NULL", args)])
+    api = np.array([r[0] for r in conn.execute(f"SELECT s.rating{base} AND s.rating IS NOT NULL", args)])
+    if len(ws) >= MIN_PAIRS and len(api) >= MIN_PAIRS and ws.std() > 0:
+        b = api.std() / ws.std()
+        return float(api.mean() - b * ws.mean()), float(b)
+    return 0.0, 1.0
+
+
 def player_values(
     conn: sqlite3.Connection, before_utc: str, team_ids=None, xi: float = dixon_coles.XI
 ) -> Values:
@@ -54,12 +84,14 @@ def player_values(
     if team_ids:
         ids = ",".join(str(int(t)) for t in team_ids)
         where = f" AND coalesce(s.team_id, p.team_id) IN ({ids})"
+    a0, b0 = ws_to_api(conn, before_utc)
     rows = conn.execute(
-        "SELECT s.player_id, coalesce(s.position, p.position), m.kickoff_utc, s.minutes, s.rating,"
+        "SELECT s.player_id, coalesce(s.position, p.position), m.kickoff_utc, s.minutes,"
+        " coalesce(s.rating, ? + ? * s.rating_ws),"
         " coalesce(s.goals, 0), coalesce(s.assists, 0), coalesce(s.shots_on_target, 0)"
         " FROM player_match_stats s JOIN matches m ON m.id = s.match_id JOIN players p ON p.id = s.player_id"
         f" WHERE m.kickoff_utc < ? AND m.kickoff_utc >= ? AND s.minutes > 0{where}",
-        (before_utc, since, *args),
+        (a0, b0, before_utc, since, *args),
     ).fetchall()
     agg = defaultdict(lambda: np.zeros(4))  # agirlikli dakika, puan*dakika, puanli dakika, hucum
     pos_of: dict[int, str] = {}

@@ -34,7 +34,13 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 COLUMNS = {
     "lineups": {"grid": "TEXT", "number": "INTEGER", "formation": "TEXT"},
     "teams": {"national": "INTEGER NOT NULL DEFAULT 0"},
-    "player_match_stats": {"rating": "REAL", "position": "TEXT", "team_id": "INTEGER", "source": "TEXT"}
+    "player_match_stats": {
+        "rating": "REAL",
+        "rating_ws": "REAL",
+        "position": "TEXT",
+        "team_id": "INTEGER",
+        "source": "TEXT",
+    }
     | {
         c: "INTEGER"
         for c in (
@@ -50,7 +56,7 @@ COLUMNS = {
     },
     "predictions": {"rho": "REAL"},
     "odds": {"source": "TEXT"},
-    "matches": {"home_xg": "REAL", "away_xg": "REAL", "source": "TEXT"}
+    "matches": {"home_xg": "REAL", "away_xg": "REAL", "xg_source": "TEXT", "source": "TEXT"}
     | {f"{side}_{k}": "INTEGER" for side in ("home", "away") for k in ("ht", "sot", "red")},
 }
 
@@ -77,7 +83,34 @@ def migrate(conn: sqlite3.Connection) -> None:
         "UPDATE matches SET home_goals = NULL, away_goals = NULL WHERE source = 'api_football'"
         " AND status NOT IN ('FT', 'AET', 'PEN') AND home_goals IS NOT NULL"
     )
+    # WhoScored puani ayri olcekte: eski surum 'rating' sutununa yaziyordu
+    conn.execute(
+        "UPDATE player_match_stats SET rating_ws = rating, rating = NULL"
+        " WHERE source = 'whoscored' AND rating IS NOT NULL AND rating_ws IS NULL"
+    )
     conn.commit()
+
+
+# Mac xG'si kaynak onceligi: her ligde tek xG modeli kalsin diye iyi kaynak zayifin ustune yazar.
+XG_PRIORITY = {"understat": 1, "fbref": 2}
+
+
+def _xg_rank(source: str | None) -> int:
+    return XG_PRIORITY.get(source, 3) if source else 4  # bos = eski kayit, kaynagi bilinmiyor
+
+
+def set_xg(conn: sqlite3.Connection, match_id: int, hxg, axg, source: str) -> bool:
+    """Mac xG'sini yazar: bos ise ya da mevcut xG daha zayif kaynaktansa. Yazildiysa True."""
+    if hxg is None or axg is None:
+        return False
+    row = conn.execute("SELECT home_xg, xg_source FROM matches WHERE id = ?", (match_id,)).fetchone()
+    if row is None or (row[0] is not None and _xg_rank(row[1]) <= _xg_rank(source)):
+        return False
+    conn.execute(
+        "UPDATE matches SET home_xg = ?, away_xg = ?, xg_source = ? WHERE id = ?",
+        (float(hxg), float(axg), source, match_id),
+    )
+    return True
 
 
 def today_utc() -> str:

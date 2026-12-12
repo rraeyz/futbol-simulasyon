@@ -185,3 +185,38 @@ def test_lineup_auto_ablation_needs_enough_matches(conn, tmp_path, monkeypatch):
     monkeypatch.setattr(lineup_calibration.lineup_adjust.config, "DATA_DIR", tmp_path)
     assert lineup_calibration.auto(conn) == {"not": "kadro verisi yok"}
     assert not (tmp_path / "kadro_katmani.yaml").exists()
+
+
+def test_whoscored_rating_converted_to_api_scale(conn):
+    """WhoScored puani API-Football olcegine cevrilir; iki olcek ayni havuza ham girmez."""
+    _db(conn)
+    t = "2026-03-01T00:00:00+00:00"
+    rng = np.random.default_rng(1)
+    # ortak satirlar: WhoScored puani = (API puani - 1) / 1,2 ise donusum a=1, b=1,2 cikmali
+    rows = conn.execute("SELECT rowid, rating FROM player_match_stats").fetchall()
+    for rowid, r in rows:
+        conn.execute(
+            "UPDATE player_match_stats SET rating_ws = ? WHERE rowid = ?",
+            ((r + rng.normal(0, 0.01) - 1.0) / 1.2, rowid),
+        )
+    a, b = player_value.ws_to_api(conn, t)
+    assert a == pytest.approx(1.0, abs=0.1) and b == pytest.approx(1.2, abs=0.02)
+    # yalniz WhoScored puani olan oyuncu API olceginde degerlendirilir
+    conn.execute("UPDATE player_match_stats SET rating = NULL WHERE player_id = 110")
+    v = player_value.player_values(conn, t)
+    assert v.r(110) > v.r(109) and v.r(110) < 8.5
+    # ortak satir yoksa iki dagilim eslenir; hic WhoScored yoksa birim donusum
+    assert player_value.ws_to_api(conn, "2025-01-01T00:00:00+00:00") == (0.0, 1.0)
+
+
+def test_xg_sources_brought_to_same_scale():
+    from matchsim.model import dixon_coles
+
+    n = 60
+    hg, ag = [1] * n, [1] * n  # mac basina 2 gol
+    hxg = [1.0] * 30 + [1.5] * 30  # ikinci kaynak sistematik %50 fazla
+    src = ["understat"] * 30 + ["fbref"] * 30
+    h, a = dixon_coles.same_scale_xg(hg, ag, hxg, list(hxg), src)
+    assert np.allclose(h, 1.0) and np.allclose(a, 1.0)
+    h, _ = dixon_coles.same_scale_xg(hg, ag, hxg, list(hxg), ["fbref"] * n)  # tek kaynak: dokunulmaz
+    assert np.allclose(h, hxg)

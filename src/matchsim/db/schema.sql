@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS matches (
     away_goals INTEGER,
     home_xg REAL,
     away_xg REAL,
+    xg_source TEXT,             -- understat / fbref / football_data_uk ...; bos = eski kayit
     source TEXT,
     home_ht INTEGER,
     away_ht INTEGER,
@@ -73,7 +74,7 @@ CREATE TABLE IF NOT EXISTS player_match_stats (
     player_id INTEGER NOT NULL REFERENCES players(id),
     minutes INTEGER, goals INTEGER, assists INTEGER, shots INTEGER, shots_on_target INTEGER,
     xg REAL, saves INTEGER, cards INTEGER,
-    rating REAL, key_passes INTEGER, tackles INTEGER, interceptions INTEGER, blocks INTEGER,
+    rating REAL, rating_ws REAL, key_passes INTEGER, tackles INTEGER, interceptions INTEGER, blocks INTEGER,  -- rating: API-Football olcegi; rating_ws: WhoScored olcegi
     duels_won INTEGER, dribbles_success INTEGER, goals_conceded INTEGER, position TEXT, substitute INTEGER,
     team_id INTEGER REFERENCES teams(id),  -- macta oynadigi takim (transferden etkilenmez)
     UNIQUE (match_id, player_id)

@@ -186,17 +186,30 @@ def store_match(
     if dup is not None:
         conn.execute(
             "UPDATE matches SET home_goals = coalesce(home_goals, ?), away_goals = coalesce(away_goals, ?),"
-            " home_xg = coalesce(home_xg, ?), away_xg = coalesce(away_xg, ?),"
             " status = CASE WHEN home_goals IS NULL THEN 'FT' ELSE status END WHERE id = ?",
-            (hg, ag, xg[0], xg[1], dup),
+            (hg, ag, dup),
         )
+        repo.set_xg(conn, dup, *xg, source)
         mid = dup
     else:
         mid = conn.execute(
             "INSERT INTO matches (competition, season, round, kickoff_utc, home_team_id, away_team_id,"
-            " neutral, status, home_goals, away_goals, home_xg, away_xg, source)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, 'FT', ?, ?, ?, ?, ?)",
-            (competition, season, round_, kickoff, home, away, int(neutral), hg, ag, *xg, source),
+            " neutral, status, home_goals, away_goals, home_xg, away_xg, xg_source, source)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 'FT', ?, ?, ?, ?, ?, ?)",
+            (
+                competition,
+                season,
+                round_,
+                kickoff,
+                home,
+                away,
+                int(neutral),
+                hg,
+                ag,
+                *xg,
+                source if None not in xg else None,
+                source,
+            ),
         ).lastrowid
     if stats:  # sutun adlari sabit kumeden (STATS), kullanici girdisi degil
         cols = ", ".join(f"{k} = coalesce({k}, ?)" for k in stats if k in STATS)

@@ -38,7 +38,8 @@ def run(
     """per_match verilirse her test maci eklenir: (mac, ev, dep, saat, lh, la, rho, ev golu, dep golu)."""
     rows = conn.execute(
         "SELECT home_team_id, away_team_id, home_goals, away_goals, neutral, kickoff_utc, competition, id,"
-        " home_xg, away_xg, home_sot, away_sot FROM matches WHERE home_goals IS NOT NULL ORDER BY kickoff_utc"
+        " home_xg, away_xg, home_sot, away_sot, xg_source FROM matches WHERE home_goals IS NOT NULL"
+        " ORDER BY kickoff_utc"
     ).fetchall()
     # Elo: butun maclar sirayla; her macin ONCESINDEKI fark kaydedilir (sizinti yok)
     _, diffs = elo.run([(r[0], r[1], r[2], r[3], bool(r[4])) for r in rows])
@@ -76,7 +77,9 @@ def run(
         mean_goals = np.mean([r[2] + r[3] for r in tr])
         cols = list(zip(*tr, strict=True))
         days = [(t0 - datetime.fromisoformat(r[5])).days for r in tr]
-        hg, ag = dixon_coles.targets(cols[2], cols[3], cols[8], cols[9], cols[10], cols[11], goal_w)
+        hg, ag = dixon_coles.targets(
+            cols[2], cols[3], cols[8], cols[9], cols[10], cols[11], goal_w, xg_src=cols[12]
+        )
         goals = (cols[2], cols[3]) if rho_from_goals else None
         dc = dixon_coles.fit(cols[0], cols[1], hg, ag, days, cols[4], xi=xi, l2=l2, goals=goals)
         for i, r in weeks[wk]:

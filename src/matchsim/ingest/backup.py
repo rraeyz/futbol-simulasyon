@@ -25,6 +25,7 @@ STAT_COLS = (
     "cards",
     "goals_conceded",
     "rating",
+    "rating_ws",
 )
 
 
@@ -54,7 +55,7 @@ def needed(conn: sqlite3.Connection, match_id: int, team_id: int, source: str) -
 
 # kaynagin baska kaynaklarda bos kalinca doldurabildigi alanlar (ornegin API-Football'da oyuncu xG'si yok)
 FILLS = {
-    "whoscored": ("rating", "shots", "shots_on_target"),
+    "whoscored": ("rating_ws", "shots", "shots_on_target"),
     "fbref": ("xg", "assists", "shots", "shots_on_target"),
 }
 

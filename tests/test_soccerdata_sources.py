@@ -235,7 +235,8 @@ def test_whoscored_writes_lineups_and_ratings_replacing_espn(db):
     s = {
         r["name"]: dict(r)
         for r in conn.execute(
-            "SELECT p.name, s.minutes, s.rating, s.goals, s.shots, s.shots_on_target, s.substitute"
+            "SELECT p.name, s.minutes, s.rating_ws AS rating, s.goals, s.shots, s.shots_on_target,"
+            " s.substitute"
             " FROM player_match_stats s JOIN players p ON p.id = s.player_id WHERE s.match_id = ?",
             (mid,),
         )
@@ -392,3 +393,26 @@ def test_api_football_adopts_player_opened_by_backup(conn):
     loose = conn.execute("INSERT INTO players (team_id, name) VALUES (?, 'Orkun Kökçü')", (team,)).lastrowid
     pid = store._player(conn, {"id": 999, "name": "O. Kökçü"}, team, "M")
     assert pid == loose and conn.execute("SELECT count(*) FROM players").fetchone()[0] == 1
+
+
+def test_api_football_keeps_whoscored_rating_for_scale_calibration(db):
+    """API-Football yedek satirlari silerken WhoScored puani ve FBref xG'si korunur."""
+    from matchsim.db import aliases
+    from matchsim.ingest import fixtures as store
+
+    conn, mid, ids, *_ = db
+    sda.load_whoscored(conn)
+    team = ids["Beşiktaş"]
+    aliases.add(conn, team, "api_football", 549)
+    pid = conn.execute("SELECT id FROM players WHERE name = 'Tammy Abraham'").fetchone()[0]
+    conn.execute("UPDATE players SET api_id = 77 WHERE id = ?", (pid,))
+    item = {
+        "player": {"id": 77, "name": "Tammy Abraham"},
+        "statistics": [{"games": {"minutes": 60, "rating": "7.6"}}],
+    }
+    store.store_player_stats(conn, mid, [{"team": {"id": 549}, "players": [item]}])
+    row = conn.execute(
+        "SELECT rating, rating_ws, source FROM player_match_stats WHERE match_id = ? AND player_id = ?",
+        (mid, pid),
+    ).fetchone()
+    assert tuple(row) == (7.6, 8.0, None)

@@ -151,6 +151,13 @@ def store_lineups(conn: sqlite3.Connection, match_id: int, lineups: list) -> int
 
 def store_player_stats(conn: sqlite3.Connection, match_id: int, teams: list) -> int:
     """/fixtures/players yaniti: oyuncu basina dakika, gol, sut, pas, savunma, kaleci ve mac puani."""
+    # yedek kaynaklarin API-Football'da olmayan alanlari (WhoScored puani, FBref xG'si) korunur;
+    # WhoScored puani ayrica iki olcek arasindaki donusumu olcmeye yarar (player_value.ws_to_api)
+    keep = conn.execute(
+        "SELECT player_id, rating_ws, xg FROM player_match_stats WHERE match_id = ?"
+        " AND (rating_ws IS NOT NULL OR xg IS NOT NULL)",
+        (match_id,),
+    ).fetchall()
     conn.execute(f"DELETE FROM player_match_stats WHERE match_id = ? AND source IN {backup.SQL}", (match_id,))
     n, touched = 0, []
     for side in teams:
@@ -194,6 +201,11 @@ def store_player_stats(conn: sqlite3.Connection, match_id: int, teams: list) -> 
             )
             touched.append(pid)
             n += 1
+    conn.executemany(
+        "UPDATE player_match_stats SET rating_ws = coalesce(rating_ws, ?), xg = coalesce(xg, ?)"
+        " WHERE match_id = ? AND player_id = ?",
+        [(ws, xg, match_id, pid) for pid, ws, xg in keep],
+    )
     # oyuncunun takimi = en son macindaki takim (eski sezon verisi sonradan cekilse de guncel takim kalir)
     conn.executemany(
         "UPDATE players SET team_id = coalesce((SELECT s.team_id FROM player_match_stats s"

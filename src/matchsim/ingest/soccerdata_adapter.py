@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from matchsim import config
-from matchsim.db import aliases
+from matchsim.db import aliases, repo
 from matchsim.ingest import backup
 from matchsim.ingest.fixtures import find_duplicate
 from matchsim.ingest.free_sources import _ensure_league, _resolve_team, season_start, store_match
@@ -218,12 +218,7 @@ def load_understat_xg(conn: sqlite3.Connection) -> dict:
         match = find_duplicate(conn, ids[0], ids[1], str(r["date"]))
         if match is None:
             continue
-        cur = conn.execute(
-            "UPDATE matches SET home_xg = ?, away_xg = ?"
-            " WHERE id = ? AND home_xg IS NULL AND away_xg IS NULL",
-            (*xg, match),
-        )
-        out["xg"] += cur.rowcount
+        out["xg"] += repo.set_xg(conn, match, *xg, "understat")
     conn.commit()
     out["eslesmeyen"] = sorted(set(out["eslesmeyen"]))
     return out
@@ -435,7 +430,7 @@ def whoscored_players(data: dict, side: str) -> tuple[list[dict], str | None]:
                 "goals": goals.get(pid, 0),
                 "shots": shots.get(pid, 0),
                 "shots_on_target": on_target.get(pid, 0),
-                "rating": float(ratings[max(ratings, key=int)]) if ratings else None,
+                "rating_ws": float(ratings[max(ratings, key=int)]) if ratings else None,
             }
         )
     formation = ((team.get("formations") or [{}])[0] or {}).get("formationName")
@@ -512,12 +507,7 @@ def load_fbref(conn: sqlite3.Connection) -> dict:
     for _info, init, df, games in _each_league(conn, "FBref", "fbref", out):
         for r, match, _h, _a in games:  # mac xG'si fiksturde: bos olani doldur
             xg = (_num(r.get("home_xg")), _num(r.get("away_xg")))
-            if None not in xg:
-                cur = conn.execute(
-                    "UPDATE matches SET home_xg = ?, away_xg = ? WHERE id = ? AND home_xg IS NULL",
-                    (*xg, match),
-                )
-                out["bosluk"] += cur.rowcount
+            out["bosluk"] += repo.set_xg(conn, match, *xg, "fbref")
         pending = {
             r["game"]: (m, h, a)
             for r, m, h, a in games
