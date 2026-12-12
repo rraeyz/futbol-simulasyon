@@ -71,7 +71,8 @@ collector:
   fixture_competitions: [203, 2, 3, 848, 39, 40, 140, 135, 78, 61, 94, 88, 144, 179, 197, 218, 207, 119,
                          106, 71, 128, 253, 98, 262, 307, 1, 4, 5, 6, 7, 9, 10, 22, 29, 30, 31, 32, 33, 34,
                          35, 36, 37, 536, 960]
-  stats_competitions: [203]   # ertesi gun oyuncu istatistigi (once sadece Super Lig)
+  # ertesi gun ilk 11 + oyuncu istatistigi (mac basi 1 istek; buyuk 5 lig ve UEFA ~10 istek/gun)
+  stats_competitions: [203, 2, 3, 848, 39, 140, 135, 78, 61]
   backfill_competitions: [203] # guncel sezonun tum fiksturu (ucretsiz planda kimlik taramasi)
   # Kadro katmani kalibrasyonu icin bitmis maclarin oyuncu istatistigi (mac basi 1 istek, kalan toplu kotayla)
   player_backfill: [[203, 2026], [203, 2025], [203, 2024], [203, 2023]]

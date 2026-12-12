@@ -160,3 +160,28 @@ def test_substitutions_shift_late_goals_to_deeper_bench(conn):
     hg, ag = montecarlo.simulate(1.4, 1.2, 50_000, 1, eff)
     h0, a0 = montecarlo.simulate(1.4, 1.2, 50_000, 1, montecarlo.OFF)
     assert hg.mean() > h0.mean() and ag.mean() < a0.mean()
+
+
+def test_rapm_finds_the_player_who_changes_results():
+    import numpy as np
+
+    from matchsim.features import rapm
+
+    rng = np.random.default_rng(3)
+    rows = []
+    for _ in range(400):  # 0 numarali oyuncu oynayinca takim ortalama +0,8 gol atiyor
+        own = [(int(p), 1.0) for p in rng.choice(np.arange(0, 30), 11, replace=False)]
+        opp = [(int(p), 1.0) for p in rng.choice(np.arange(30, 60), 11, replace=False)]
+        star = any(p == 0 for p, _ in own)
+        rows.append((1.0, rng.poisson(1.3 + 0.8 * star) - 1.3, own, opp))
+    off, dfn = rapm.fit(rows, l2=10.0)
+    assert max(off, key=off.get) == 0 and off[0] > 0.3
+    assert abs(np.median([off[p] for p in range(1, 30)])) < 0.15  # digerleri ortalamaya yakin
+
+
+def test_lineup_auto_ablation_needs_enough_matches(conn, tmp_path, monkeypatch):
+    from matchsim.eval import lineup_calibration
+
+    monkeypatch.setattr(lineup_calibration.lineup_adjust.config, "DATA_DIR", tmp_path)
+    assert lineup_calibration.auto(conn) == {"not": "kadro verisi yok"}
+    assert not (tmp_path / "kadro_katmani.yaml").exists()

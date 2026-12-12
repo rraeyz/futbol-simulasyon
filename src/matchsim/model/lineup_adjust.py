@@ -19,12 +19,32 @@ FEATURES = ("r_att", "a_att", "r_def", "gk")
 COEF_PATH = Path(config.ROOT / "config" / "lineup_coefficients.yaml")
 
 
+def auto_path() -> Path:
+    """Gece kendiliginden yapilan ablasyonun sonucu (kullanici verisiyle; programla gelen dosyadan once)."""
+    return config.DATA_DIR / "kadro_katmani.yaml"
+
+
+def _active() -> dict:
+    for path in (auto_path(), COEF_PATH):
+        if path.exists():
+            return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return {}
+
+
 def coefficients() -> dict:
-    if COEF_PATH.exists():
-        data = yaml.safe_load(COEF_PATH.read_text(encoding="utf-8")) or {}
-        if data.get("enabled"):
-            return {k: float(data["beta"].get(k, 0.0)) for k in FEATURES}
+    data = _active()
+    if data.get("enabled"):
+        return {k: float(data["beta"].get(k, 0.0)) for k in FEATURES}
     return dict.fromkeys(FEATURES, 0.0)
+
+
+def values(conn, before_utc: str, team_ids=None):
+    """Oyuncu degerleri: ablasyonun sectigi yontem (mac puani ya da RAPM)."""
+    if _active().get("method") == "rapm":
+        from matchsim.features import rapm
+
+        return rapm.values(conn, before_utc, team_ids)
+    return player_value.player_values(conn, before_utc, team_ids)
 
 
 def delta(conn, values, team_id: int, xi_players, before_utc: str) -> np.ndarray | None:

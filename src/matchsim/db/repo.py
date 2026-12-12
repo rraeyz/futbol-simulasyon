@@ -49,6 +49,7 @@ COLUMNS = {
         )
     },
     "predictions": {"rho": "REAL"},
+    "odds": {"source": "TEXT"},
     "matches": {"home_xg": "REAL", "away_xg": "REAL", "source": "TEXT"}
     | {f"{side}_{k}": "INTEGER" for side in ("home", "away") for k in ("ht", "sot", "red")},
 }

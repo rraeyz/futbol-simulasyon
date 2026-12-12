@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from matchsim.ingest import scheduler
 from tests.conftest import make_fixture
@@ -6,8 +7,16 @@ from tests.test_fixtures_store import ODDS, STATS
 
 
 class FakeApi:
+    raw_dir = Path("/olmayan/onbellek")
+
     def __init__(self, by_day):
         self.by_day, self.calls = by_day, []
+
+    def match(self, fid, cache=True, bulk=False):  # fixtures?id: mac + ilk 11 + oyuncu istatistigi
+        self.calls.append(("stats", fid))
+        known = [fx for day in self.by_day.values() for fx in day if fx["fixture"]["id"] == fid]
+        fx = known[0] if known else make_fixture(fid, season=2024, status="FT", goals=(1, 0))
+        return {**fx, "lineups": [], "players": STATS}
 
     def fixtures_on(self, day):
         self.calls.append(("fixtures", day))
@@ -60,10 +69,19 @@ def test_daily_job(conn):
     )
     sched = FakeSched()
     rep = scheduler.daily_job(conn, api, sched)
-    assert rep == {"matches": 3, "scheduled": 1, "stats": 1, "missed": 0, "backfill_203": 0, "history": 0}
+    assert rep == {
+        "onbellek": 0,
+        "matches": 3,
+        "scheduled": 1,
+        "stats": 2,
+        "missed": 0,
+        "backfill_203": 0,
+        "history": 0,
+    }
     assert ("season", 203, 2026) in api.calls
     assert ("season", 39, 2022) in api.calls and ("season", 210, 2024) in api.calls  # gecmis ligler
-    assert ("stats", 1) in api.calls and ("stats", 2) not in api.calls  # sadece Super Lig
+    assert ("stats", 1) in api.calls and ("stats", 2) in api.calls  # Super Lig ve Sampiyonlar Ligi
+    assert ("stats", 9) not in api.calls  # takip edilmeyen lig
     run_at, fid = sched.jobs[0]
     assert fid == 3 and abs((datetime.fromisoformat(later) - run_at).total_seconds() - 45 * 60) < 1
     # oran toplanmamis biten maclar 'missing' olarak isaretlenir
@@ -87,10 +105,10 @@ def test_player_backfill_resumes_after_quota(conn):
         )
 
     class Limited(FakeApi):
-        def player_stats(self, fid):
+        def match(self, fid, cache=True, bulk=False):
             if len([c for c in self.calls if c[0] == "stats"]) >= 1:
                 raise QuotaExceededError("toplu kota doldu")
-            return super().player_stats(fid)
+            return super().match(fid, cache, bulk)
 
     r = backfill.load_player_stats(conn, Limited({}), 203, 2024)
     assert r == {"matches": 1, "left": 1, "complete": False}
@@ -111,3 +129,32 @@ def test_catch_up_runs_daily_job_once_a_day_when_key_appears(monkeypatch):
     scheduler.catch_up(None, None, None, state)
     scheduler.catch_up(None, None, None, state)
     assert calls == [1]  # ayni gun bir kez
+
+
+def test_from_cache_recovers_lineups_and_stats_without_requests(conn, tmp_path):
+    import json
+
+    from matchsim.ingest import backfill
+    from tests.test_fixtures_store import LINEUPS
+
+    fx = make_fixture(55, status="FT", goals=(2, 1))
+    raw = tmp_path / "api_football"
+    raw.mkdir()
+    body = {
+        "get": "fixtures",
+        "parameters": {"id": "55"},
+        "response": [{**fx, "lineups": LINEUPS, "players": STATS}],
+    }
+    (raw / "a.json").write_text(json.dumps(body), encoding="utf-8")
+    (raw / "b.json").write_text(
+        json.dumps({"get": "odds", "parameters": {"fixture": "55"}}), encoding="utf-8"
+    )
+    (raw / "c.json").write_text("bozuk", encoding="utf-8")
+    api = FakeApi({})
+    api.raw_dir = raw
+    assert backfill.from_cache(conn, api, {999}) == 0  # takip edilmeyen lig
+    assert backfill.from_cache(conn, api, {203}) == 1
+    assert conn.execute("SELECT count(*) FROM lineups").fetchone()[0] > 0
+    assert conn.execute("SELECT count(*) FROM player_match_stats").fetchone()[0] > 0
+    assert backfill.from_cache(conn, api, {203}) == 0  # ikinci kez islenmez
+    assert api.calls == []

@@ -3,14 +3,13 @@
 import json
 import re
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 
 from matchsim import config
 from matchsim.db import aliases
 from matchsim.eval import calibration
-from matchsim.features import player_value
 from matchsim.features.typical_xi import lineup_for
 from matchsim.model import lineup_adjust
 from matchsim.model.dixon_coles import tau
@@ -69,7 +68,7 @@ def predict_full(
     beta = lineup_adjust.coefficients()
     if not any(beta.values()):
         return p, info
-    values = player_value.player_values(conn, kickoff_utc, [home_id, away_id])
+    values = lineup_adjust.values(conn, kickoff_utc, [home_id, away_id])
     d = {
         s: lineup_adjust.delta(conn, values, t, xi[s], kickoff_utc) if len(xi[s]) == 11 else None
         for s, t in (("home", home_id), ("away", away_id))
@@ -284,7 +283,7 @@ def monte_carlo(conn, res: dict, progress=None) -> dict:
     eff = montecarlo.Effects(lambda_sd=cfg["lambda_sd"][worst])
     lu = res.get("lineup") or {}
     if lu.get("applied"):  # oyuncu degisikligi: kulube derinligi (kadro katmani aciksa)
-        values = player_value.player_values(conn, res["kickoff_utc"], [res["home"]["id"], res["away"]["id"]])
+        values = lineup_adjust.values(conn, res["kickoff_utc"], [res["home"]["id"], res["away"]["id"]])
         as_pairs = {s: [tuple(x) for x in v] for s, v in lu["xi"].items()}
         bench = {s: [tuple(x) for x in v] for s, v in lu.get("bench", {}).items()}
         eff.subs = lineup_adjust.sub_multipliers(values, as_pairs, bench)
@@ -795,3 +794,33 @@ def save_standings(conn: sqlite3.Connection, competition: int, season: int, text
         )
     conn.commit()
     return {"saved": len(rows), "bad": [], "new_teams": new}
+
+
+def prediction_log_health(conn: sqlite3.Connection, days: int = 14) -> dict:
+    """Faz 3 kapisi: tahmin gunlugu son `days` gunde kesintisiz calisti mi?
+
+    Gun basina: baslamis mac sayisi ve maclardan once kilitlenmis tahmini olanlar. Kapsam, tahmin isinin
+    yaklasan maclar listesiyle ayni (toplayicinin bildigi maclar).
+    """
+    now = datetime.now(UTC)
+    start = (now - timedelta(days=days)).isoformat(timespec="seconds")
+    rows = conn.execute(
+        "SELECT substr(m.kickoff_utc, 1, 10) AS day, count(*) AS n,"
+        " sum(EXISTS (SELECT 1 FROM predictions p WHERE p.match_id = m.id AND p.locked = 1)) AS done"
+        " FROM matches m WHERE m.kickoff_utc >= ? AND m.kickoff_utc <= ? AND m.source != 'intl'"
+        " GROUP BY day ORDER BY day",
+        (start, now.isoformat(timespec="seconds")),
+    ).fetchall()
+    first = conn.execute(
+        "SELECT min(m.kickoff_utc) FROM predictions p JOIN matches m ON m.id = p.match_id WHERE p.locked = 1"
+    ).fetchone()[0]
+    total, done = sum(r["n"] for r in rows), sum(r["done"] for r in rows)
+    span = (now - datetime.fromisoformat(first)).days if first else 0
+    gaps = [r["day"] for r in rows if r["n"] and not r["done"]]
+    return {
+        "days": [(r["day"], r["n"], r["done"]) for r in rows],
+        "coverage": done / total if total else 0.0,
+        "span_days": span,
+        "gap_days": gaps,
+        "passed": span >= days and total > 0 and done / total >= 0.9 and not gaps,
+    }

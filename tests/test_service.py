@@ -298,3 +298,42 @@ def test_market_probs_latest_prematch_pinnacle(conn):
     assert mk["bookmaker"] == "Pinnacle" and "ou" not in mk
     assert abs(sum(mk["1x2"]) - 1) < 1e-9 and mk["1x2"][0] > 0.5 > mk["1x2"][2]  # 45 dk onceki fiyat
     assert service.market_probs(conn, None) is None
+
+
+def test_prediction_log_health_and_odds_freshness(conn):
+    from datetime import UTC, datetime, timedelta
+
+    from matchsim import service
+    from matchsim.eval import odds_freshness
+    from matchsim.ingest import fixtures as store
+    from tests.conftest import make_fixture
+
+    now = datetime.now(UTC)
+    for fid, d in ((1, 2), (2, 1)):
+        when = (now - timedelta(days=d)).isoformat(timespec="seconds")
+        store.upsert_fixture(conn, make_fixture(fid, date=when, status="FT", goals=(1, 0)))
+    m1 = conn.execute("SELECT id FROM matches WHERE api_id = 1").fetchone()[0]
+    conn.execute(
+        "INSERT INTO predictions (match_id, model_version, created_at_utc, seed, lambda_home, lambda_away,"
+        " p_home, p_draw, p_away, p_over25, p_btts, scores_json, data_tier, lineup_json, locked)"
+        " VALUES (?, 'v', ?, 1, 1, 1, .4, .3, .3, .5, .5, '[]', 'C', '{}', 1)",
+        (m1, now.isoformat()),
+    )
+    h = service.prediction_log_health(conn)
+    assert h["coverage"] == 0.5 and len(h["gap_days"]) == 1 and not h["passed"]
+
+    assert odds_freshness.measure(conn)["n"] == 0
+    rows = [
+        (m1, "Pinnacle", "2026-12-12T17:15:00+00:00", "2026-12-12T17:05:00+00:00"),
+        (m1, "Pinnacle", "2026-12-12T17:45:00+00:00", "2026-12-12T17:35:00+00:00"),
+        (m1, "Bet365", "2026-12-12T17:15:00+00:00", "2026-12-12T16:15:00+00:00"),
+    ]
+    for mid, bm, cap, upd in rows:
+        conn.execute(
+            "INSERT INTO odds (match_id, bookmaker, market, outcome, price, captured_at_utc,"
+            " minutes_before_kickoff, source_updated_utc, missing, source)"
+            " VALUES (?, ?, '1x2', '1', 2.0, ?, 45, ?, 0, 'api_football')",
+            (mid, bm, cap, upd),
+        )
+    f = odds_freshness.measure(conn)
+    assert f["n"] == 3 and f["age_median"] == 10 and f["interval_median"] == 30

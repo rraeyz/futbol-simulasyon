@@ -342,7 +342,7 @@ Her faz sonunda kullanıcıya kapı ölçümünü raporla ve onay bekle.
 - [x] Şema (`schema.sql`) ve `api_usage` kota sayacı.
 - [x] Sağlayıcı arayüzü (`ingest/providers/`); ilk uygulamalar ücretsiz kaynaklar (API-Football ücretsiz, ClubElo). Ücretli sağlayıcılar için sadece iskelet ve anahtar yoksa atlanan testler.
 - [x] API-Football: **güncel sezonun** kadro ve oyuncu istatistiği geliyor mu? (1 Süper Lig + 1 ŞL maçı)
-- [ ] API-Football oran güncelleme sıklığını ölç. (Engelli: hesap askıda; kapanış oranları football-data.co.uk'tan.)
+- [ ] API-Football oran güncelleme sıklığını ölç. (Ölçüm aracı hazır: `eval/odds_freshness.py`, Veri durumu sayfası; toplayıcı maç önü oranı kaydettikçe kaynağın `update` zamanından oranın yaşı ve güncelleme aralığı ölçülür. Sonuç kullanıcının verisiyle birikiyor.)
 - [x] ~~ClubElo~~ erişilemiyor; yerine beyondELO kulüp puanları (1.470 kulüp, 55 UEFA ülkesi; ŞL/AL/KL takımlarının hepsi). TFF 1. Lig kapsamı yok.
 - [x] `team_aliases` eşlemesi; eşleşmeyen isim = hata listesi (`tests/test_aliases.py`).
 - [x] Avrupa dışı bir takımla (örneğin bir Brezilya takımı) Kademe C düşüş yolunu uçtan uca dene.
@@ -381,7 +381,7 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 - [x] Oyuncu değeri (per-90, shrinkage); kaleci ayrı terim. (`features/player_value.py`: maç puanı + gol/asist/isabetli şut, mevki ortalamasına çekilir)
 - [x] Aynı ağırlıklı referans 11 ve Δkadro. (`model/lineup_adjust.py`; katsayılar `eval/lineup_calibration.py`, `matchsim calibrate-lineup`)
 - [x] Sakat/cezalı verisi. (API-Football `/injuries`, maç öncesi görevde; tahmini 11'de eksik oyuncu aynı mevkide en çok başlayanla değişir)
-- [ ] Ablasyon testi. (Engelli: veritabanında oyuncu istatistiği yok, API-Football hesabı askıda. Altyapı hazır; veri gelince `calibrate-lineup` ölçer, katman yalnızca test sezonunda RPS'i iyileştirirse açılır.)
+- [ ] Ablasyon testi. (Gece kendiliğinden: `lineup_calibration.auto`, en az 80 kadrolu maçta zamana göre 2/3 ayar, 1/3 test; maç puanı ve RAPM ayrı ölçülür, katman yalnızca testte RPS iyileşirse açılır, sonuç `data/kadro_katmani.yaml`. Bulutta 53 maçla denendi: hat çalışıyor, veri karar için az.)
 
 **Kapı:** kadro katmanı RPS'i iyileştiriyor mu?
 
@@ -419,7 +419,7 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 - [x] Çok lig + milli takımlar (football-data.co.uk + milli maç arşivi, kotasız).
 - [x] Kolay kurulum: Windows `.exe`, Linux `install.sh`, GitHub Release iş akışı.
 - [x] Talep üzerine global veri yükleme (`backfill.py`): sezon fikstürü + bitmiş maçların oyuncu istatistiği (`collector.player_backfill`, kalan toplu kotayla, kesilirse ertesi gün devam). API-Football hesabı askıda olduğu için canlı çalıştırılamadı.
-- [ ] RAPM oyuncu değeri. (Engelli: oyuncu-dakika verisi gerekiyor; `player_backfill` veriyi biriktirdikten sonra.)
+- [x] RAPM oyuncu değeri (`features/rapm.py`: maç düzeyinde, dakika ağırlıklı ridge artı-eksi; hücum ve savunma ayrı). Kullanılıp kullanılmayacağına gece ablasyonu karar verir.
 - [ ] İsteğe bağlı web sürümü (sadece olasılıklar, ham veri yok). (Kullanıcı kararı bekliyor: barındırma gerektirir, Bölüm 1 "sunucu yok" kuralına dokunur.)
 - [x] Otomatik maç önü analiz yazıları, iki aşamalı (`preview.py`; Anthropic, Gemini ve OpenRouter yolları sahte yanıtla test edildi, OpenRouter gerçek anahtarla da denendi (`openrouter/free` geçti, bir model sayı uydurduğu için reddedildi); Ayarlar'da her sağlayıcının modeli kendi listesinden seçilir, OpenAI yolu anahtar olmadığı için canlı denenmedi):
     - **Kural:** dil modeli olasılık hesabına asla karışmaz. Bütün sayılar Python motorunun JSON çıktısından gelir; dil modeli sadece bu JSON'u okuyup yorumlar.
@@ -509,6 +509,8 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 | 2026-12-12 | Takım adı eşlemesinde "içerme" kuralı en fazla bir kelime farkla; gevşek eşlemeler ve onlardan gelen UEFA maçları göçte silinir | "Lincoln Red Imps" İngiliz Lincoln City'ye bağlanmıştı |
 | 2026-12-12 | API-Football kimliği olmayan takımın arması football-data.org'dan (8 lig, haftada bir takım listesi) | Kullanıcı: büyük takımlarda arma yoktu |
 | 2026-12-12 | Veritabanı WAL kipinde, bekleme 30 sn; şema/göç süreç başına bir kez; toplayıcı ağ isteğinden önce commit eder | Arka planda toplayıcı yazarken sayfalar 'database is locked' veriyordu |
+| 2026-12-12 | API-Football `fixtures?id` yanıtı (ilk 11, yedekler, oyuncu istatistiği tek istekte) tam kaydedilir; önbellekteki eski tarama yanıtları kotasız işlenir; maç sonrası ilk 11 + oyuncu verisi Süper Lig, büyük 5 lig ve ŞL/AL/KL için öncelikli (toplu sınıra takılmaz) | Gerçek yanıtla doğrulandı; tarama bu veriyi atıp aynı maç için ikinci istek atıyordu. Kullanıcı: büyük takımlarda kadro yoktu |
+| 2026-12-12 | Kullanıcı Sofascore/FBref için kural 0.2'yi kendi sorumluluğunda kaldırmak istedi. Ölçüm: ikisi de otomatik isteği engelliyor (FBref Cloudflare doğrulaması, Sofascore 403); soccerdata bunları TLS parmak izi taklidi, proxy/Tor ve "tespit edilemeyen" Chrome ile aşıyor. Bot korumasını aşan erişim programa eklenmez; arkadaş hesaplarıyla API anahtarı döndürme (hesap başına kota aşımı) eklenmez | Erişim engelini ve servis sınırını dolanmak |
 | 2026-12-11 | Dinlenme günü bağlam terimi kapalı | Ablasyon: etki küçük ve anlamsız (−0,08 ± 0,05 gol), kupa maçları veride eksik |
 
 ---

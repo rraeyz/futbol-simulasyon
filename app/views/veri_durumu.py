@@ -4,8 +4,9 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import streamlit as st
 
-from matchsim import config
+from matchsim import config, service
 from matchsim.db import repo
+from matchsim.eval import odds_freshness
 from matchsim.ingest import scheduler
 
 conn = repo.connect()
@@ -58,6 +59,43 @@ if last.exists():
         else:
             n = sum(v for v in result.values() if isinstance(v, int)) if isinstance(result, dict) else result
             st.caption(f"✅ {step}: {n} yeni kayıt")
+
+st.subheader("Tahmin günlüğü (son 14 gün)")
+health = service.prediction_log_health(conn)
+if not health["days"]:
+    st.caption("Son 14 günde başlamış maç yok.")
+else:
+    msg = (
+        f"Başlamadan önce kilitlenmiş tahmini olan maç oranı: %{health['coverage'] * 100:.0f}. "
+        f"Günlük {health['span_days']} gündür tutuluyor."
+    )
+    if health["passed"]:
+        st.success(msg + " Faz 3 kapısı: 2 hafta kesintisiz.")
+    else:
+        gaps = ", ".join(pd.Timestamp(d).strftime("%d.%m") for d in health["gap_days"][-7:])
+        st.info(msg + (f" Tahminsiz günler: {gaps} (program kapalıydı olabilir)." if gaps else ""))
+    st.bar_chart(
+        pd.DataFrame(health["days"], columns=["gün", "maç", "tahminli"]).set_index("gün"),
+        stack=False,
+    )
+
+st.subheader("Oran tazeliği (API-Football)")
+fresh = odds_freshness.measure(conn)
+if not fresh["n"]:
+    st.caption(
+        "Henüz ölçüm yok: toplayıcı maçtan 45 dakika önce API-Football oranını kaydettikçe, oranın kaynakta "
+        "ne kadar önce güncellendiği buradan ölçülür."
+    )
+else:
+    txt = (
+        f"{fresh['n']} kayıtta oranın yaşı: ortanca {fresh['age_median']:.0f} dk, "
+        f"%90'ı {fresh['age_p90']:.0f} dk'dan genç."
+    )
+    if fresh.get("interval_median") is not None:
+        txt += (
+            f" Güncellemeler arası ortanca {fresh['interval_median']:.0f} dk ({fresh['n_interval']} aralık)."
+        )
+    st.caption(txt + " Yaş büyükse kaydedilen değer 'son mevcut oran'dır, gerçek kapanış değil.")
 
 st.subheader("Toplanan maçlar")
 df = pd.read_sql_query(

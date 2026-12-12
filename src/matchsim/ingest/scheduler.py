@@ -48,6 +48,7 @@ def daily_job(conn: sqlite3.Connection, api: ApiFootball, scheduler=None) -> dic
     lead = timedelta(minutes=cfg["minutes_before_kickoff"])
     now = datetime.now(UTC)
     report = {"matches": 0, "scheduled": 0, "stats": 0, "missed": 0}
+    report["onbellek"] = backfill.from_cache(conn, api, tracked | stats_comps)  # kotasiz
     for day in (now.date() - timedelta(days=1), now.date()):
         try:
             day_fixtures = api.fixtures_on(day.isoformat())
@@ -67,9 +68,12 @@ def daily_job(conn: sqlite3.Connection, api: ApiFootball, scheduler=None) -> dic
                     "SELECT 1 FROM player_match_stats WHERE match_id = ?", (match_id,)
                 ).fetchone()
                 if fx["league"]["id"] in stats_comps and not has_stats:
-                    try:
-                        report["stats"] += store.store_player_stats(conn, match_id, api.player_stats(fid)) > 0
-                    except QuotaExceededError as e:
+                    try:  # tek istek: ilk 11 + oyuncu istatistigi; toplu indirmeden once gelir (oncelikli)
+                        full = api.match(fid)
+                        if full:
+                            store.store_full(conn, full)
+                            report["stats"] += 1
+                    except (ProviderError, QuotaExceededError) as e:
                         log.warning("oyuncu istatistigi atlandi: %s", e)
             elif status == "NS" and kickoff > now and fx["league"]["id"] in comps:
                 run_at = max(kickoff - lead, now + timedelta(seconds=5))
@@ -127,10 +131,11 @@ def daily_job(conn: sqlite3.Connection, api: ApiFootball, scheduler=None) -> dic
 def precompute_job(conn: sqlite3.Connection) -> dict:
     """Gece: sezon ve turnuva simulasyonlari onceden hesaplanir; ekran hazir sonucu aninda gosterir."""
     from matchsim import service
-    from matchsim.eval import calibration
+    from matchsim.eval import calibration, lineup_calibration
 
     try:
         log.info("kalibrasyon: %s", calibration.refit(conn))  # sezon simulasyonundan once: yeni a kullanilir
+        log.info("kadro katmani ablasyonu: %s", lineup_calibration.auto(conn))
         rep = service.precompute(conn)
     except Exception as e:  # toplayiciyi durdurmasin
         log.warning("on hesaplama yapilamadi: %s", e)

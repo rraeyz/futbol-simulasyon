@@ -32,7 +32,7 @@ def fit(X: np.ndarray, offset: np.ndarray, y: np.ndarray, l2: float = L2) -> np.
     return minimize(f, np.zeros(X.shape[1]), jac=True, method="L-BFGS-B").x
 
 
-def records(conn: sqlite3.Connection, league: int, start: str, end: str) -> list[dict]:
+def records(conn: sqlite3.Connection, league: int, start: str, end: str, values_fn=None) -> list[dict]:
     """Ilk 11'i iki takim icin de bilinen test maclari: temel lambda + Delta kadro."""
     per: list = []
     backtest.run(conn, league, start, end, per_match=per)
@@ -48,7 +48,7 @@ def records(conn: sqlite3.Connection, league: int, start: str, end: str) -> list
             xh, xa = player_value.match_xi(conn, mid, h), player_value.match_xi(conn, mid, a)
             if xh is None or xa is None:
                 continue
-            values = values or player_value.player_values(conn, cutoff)
+            values = values or (values_fn or player_value.player_values)(conn, cutoff)
             dh = lineup_adjust.delta(conn, values, h, xh, cutoff)
             da = lineup_adjust.delta(conn, values, a, xa, cutoff)
             if dh is None or da is None:
@@ -80,9 +80,14 @@ def score(recs: list[dict], beta: dict | None) -> float:
 
 
 def calibrate(
-    conn: sqlite3.Connection, league: int, tune: tuple[str, str], test: tuple[str, str], write: bool = True
+    conn: sqlite3.Connection,
+    league: int,
+    tune: tuple[str, str],
+    test: tuple[str, str],
+    write: bool = True,
+    values_fn=None,
 ) -> dict:
-    train, held = records(conn, league, *tune), records(conn, league, *test)
+    train, held = records(conn, league, *tune, values_fn), records(conn, league, *test, values_fn)
     rep = {"n_ayar": len(train), "n_test": len(held), "enabled": False}
     if len(train) < 50 or len(held) < 30:
         rep["not"] = "Yeterli kadro verisi yok (ayar en az 50, test en az 30 maç gerekli)."
@@ -111,3 +116,63 @@ def calibrate(
             encoding="utf-8",
         )
     return rep
+
+
+MIN_MATCHES = 80  # ayar 50 + test 30
+
+
+def auto(conn: sqlite3.Connection) -> dict:
+    """Gece: kadro verisi en cok olan ligde ablasyon; mac puani ve RAPM yontemleri ayri olculur.
+
+    Maclar zamana gore ayrilir (ilk 2/3 ayar, son 1/3 test). Katman yalnizca testte temel modelden iyiyse
+    acilir; iki yontem de iyiyse dusuk RPS'li olan secilir. Sonuc veri klasorune yazilir (programla gelen
+    katsayi dosyasindan once okunur).
+    """
+    from matchsim.features import rapm
+
+    rows = conn.execute(
+        "SELECT m.competition, m.kickoff_utc FROM matches m WHERE m.home_goals IS NOT NULL AND"
+        " (SELECT count(DISTINCT team_id) FROM lineups l WHERE l.match_id = m.id AND l.is_starter = 1) = 2"
+        " ORDER BY m.kickoff_utc"
+    ).fetchall()
+    by_league = defaultdict(list)
+    for comp, ko in rows:
+        by_league[comp].append(ko)
+    if not by_league:
+        return {"not": "kadro verisi yok"}
+    league, dates = max(by_league.items(), key=lambda kv: len(kv[1]))
+    if len(dates) < MIN_MATCHES:
+        return {"lig": league, "n": len(dates), "not": f"en az {MIN_MATCHES} kadrolu maç gerekli"}
+    split = dates[len(dates) * 2 // 3][:10]
+    end = (datetime.fromisoformat(dates[-1]) + timedelta(days=1)).date().isoformat()
+    tune, test = (dates[0][:10], split), (split, end)
+    reps = {
+        "rating": calibrate(conn, league, tune, test, write=False),
+        "rapm": calibrate(conn, league, tune, test, write=False, values_fn=rapm.values),
+    }
+    ok = {k: r for k, r in reps.items() if r.get("enabled")}
+    method = min(ok, key=lambda k: ok[k]["rps_kadro"]) if ok else None
+    best = reps[method] if method else reps["rating"]
+    body = {
+        "enabled": bool(method),
+        "method": method or "rating",
+        "beta": {k: round(v, 5) for k, v in best.get("beta", {}).items()},
+        "olcum": {
+            "lig": league,
+            "ayar": list(tune),
+            "test": list(test),
+            **{
+                f"{k}_{m}": round(r[k], 5) if isinstance(r.get(k), float) else r.get(k)
+                for m, r in reps.items()
+                for k in ("n_ayar", "n_test", "rps_temel", "rps_kadro")
+            },
+        },
+    }
+    path = lineup_adjust.auto_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "# gece ablasyonu (lineup_calibration.auto); enabled yalnizca testte RPS iyilestiyse true.\n"
+        + yaml.safe_dump(body, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+    return body

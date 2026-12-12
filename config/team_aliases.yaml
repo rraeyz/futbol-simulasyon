@@ -71,3 +71,6 @@ beyondelo:                 # beyondELO adlari (2026-12-12 gercek yanittan; diger
   Nottingham Forest: Nott'm Forest
   Mönchengladbach: M'gladbach
   Braga: SC Braga
+football_data_org_name:    # football-data.org takim listesi adlari (arma icin) -> kanonik ad
+  Nottingham Forest FC: Nott'm Forest
+  Hull City AFC: Hull

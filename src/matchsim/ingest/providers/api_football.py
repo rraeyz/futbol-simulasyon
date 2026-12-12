@@ -45,6 +45,11 @@ class ApiFootball(Provider):
         """Tum liglerde o gunun maclari (tek istek). Ucretsiz plan: sadece dun/bugun/yarin."""
         return self.call("fixtures", {"date": day}, cache=False)
 
+    def match(self, fixture_id: int, cache: bool = True, bulk: bool = False) -> dict | None:
+        """Tek istekte mac + ilk 11/yedekler + oyuncu istatistigi + olaylar (2026-12-12 yanitla)."""
+        res = self.call("fixtures", {"id": fixture_id}, cache=cache, bulk=bulk)
+        return res[0] if res else None
+
     def lineups(self, fixture_id: int, cache: bool = True) -> list:
         return self.call("fixtures/lineups", {"fixture": fixture_id}, cache=cache)
 

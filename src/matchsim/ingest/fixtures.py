@@ -70,6 +70,18 @@ def upsert_fixture(conn: sqlite3.Connection, fx: dict) -> int:
     return conn.execute("SELECT id FROM matches WHERE api_id = ?", (f["id"],)).fetchone()["id"]
 
 
+def store_full(conn: sqlite3.Connection, fx: dict) -> int:
+    """fixtures?id yaniti: mac, varsa ilk 11 ve (bitmis macta) oyuncu istatistigi; tek istekten hepsi."""
+    match_id = upsert_fixture(conn, fx)
+    has = lambda t: conn.execute(f"SELECT 1 FROM {t} WHERE match_id = ?", (match_id,)).fetchone()  # noqa: E731
+    if fx.get("lineups") and not has("lineups"):
+        store_lineups(conn, match_id, fx["lineups"])
+    if fx.get("players") and fx["fixture"]["status"]["short"] in FINISHED and not has("player_match_stats"):
+        store_player_stats(conn, match_id, fx["players"])
+    conn.commit()
+    return match_id
+
+
 def _player(conn: sqlite3.Connection, p: dict, team_id: int, pos: str | None) -> int:
     conn.execute(
         "INSERT INTO players (api_id, team_id, name, position) VALUES (?, ?, ?, ?) "
@@ -217,7 +229,8 @@ def store_odds(conn: sqlite3.Connection, match_id: int, kickoff_utc: str, odds: 
         rows.append((match_id, "-", "-", "-", None, captured, mins, None))
     conn.executemany(
         "INSERT INTO odds (match_id, bookmaker, market, outcome, price, captured_at_utc,"
-        " minutes_before_kickoff, source_updated_utc, missing) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " minutes_before_kickoff, source_updated_utc, missing, source)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'api_football')",
         [(*r, int(r[4] is None)) for r in rows],
     )
     conn.commit()

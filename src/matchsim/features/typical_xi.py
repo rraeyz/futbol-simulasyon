@@ -108,7 +108,11 @@ def fetch_recent_lineup(conn: sqlite3.Connection, api, team_id: int, before_utc:
     ).fetchone()
     if not m:
         return False
-    try:
-        return store.store_lineups(conn, m["id"], api.lineups(m["api_id"])) > 0
+    try:  # tek istek: ilk 11 + oyuncu istatistigi (onbellekli)
+        fx = api.match(m["api_id"])
+        if not fx:
+            return False
+        store.store_full(conn, fx)
+        return conn.execute("SELECT 1 FROM lineups WHERE match_id = ?", (m["id"],)).fetchone() is not None
     except (ProviderError, QuotaExceededError, MissingKeyError):
         return False

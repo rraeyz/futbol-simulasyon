@@ -6,6 +6,7 @@ ard arda MAX_GAP yabanci kimlik gorulunce o yon biter. Istekler 'toplu' sayilir 
 ve yanitlar onbellege alinir, yani kesilen tarama ertesi gun kaldigi yerden devam eder.
 """
 
+import json
 import logging
 import sqlite3
 
@@ -42,7 +43,7 @@ def load_season(conn: sqlite3.Connection, api: ApiFootball, league: int, season:
                 return {"method": "scan", "matches": found, "complete": False, "reason": str(e)}
             fx = res[0] if res else None
             if fx and fx["league"]["id"] == league and fx["league"]["season"] == season:
-                store.upsert_fixture(conn, fx)
+                store.store_full(conn, fx)  # yanitta ilk 11 ve oyuncu istatistigi de var
                 found, gap = found + 1, 0
             else:
                 gap += 1
@@ -66,10 +67,43 @@ def load_player_stats(conn: sqlite3.Connection, api: ApiFootball, league: int, s
     ).fetchall()
     done = 0
     for m in todo:
-        try:
-            store.store_player_stats(conn, m["id"], api.player_stats(m["api_id"]))
+        try:  # taramanin onbellegindeki ayni yanit: tekrar istek yok
+            fx = api.match(m["api_id"], bulk=True)
+            if fx:
+                store.store_full(conn, fx)
         except QuotaExceededError as e:
             log.info("oyuncu istatistigi kotada durdu: %s", e)
             return {"matches": done, "left": len(todo) - done, "complete": False}
         done += 1
     return {"matches": done, "left": 0, "complete": True}
+
+
+def from_cache(conn: sqlite3.Connection, api: ApiFootball, leagues: set[int]) -> int:
+    """Onbellekteki fixtures?id yanitlarindan eksik ilk 11 ve oyuncu istatistigini kaydeder (istek yok).
+
+    Eski surumler taramada bu yanitlari alip yalnizca maci kaydediyordu.
+    """
+    have = {
+        r[0]
+        for r in conn.execute(
+            "SELECT m.api_id FROM matches m WHERE m.api_id IS NOT NULL AND EXISTS"
+            " (SELECT 1 FROM lineups l WHERE l.match_id = m.id)"
+        )
+    }
+    n = 0
+    for path in sorted(api.raw_dir.glob("*.json")) if api.raw_dir.exists() else []:
+        try:
+            data = json.loads(path.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or data.get("get") != "fixtures":
+            continue
+        if "id" not in (data.get("parameters") or {}):
+            continue
+        for fx in data.get("response") or []:
+            if fx["league"]["id"] in leagues and fx["fixture"]["id"] not in have and fx.get("lineups"):
+                store.store_full(conn, fx)
+                n += 1
+    if n:
+        log.info("onbellekten %s macin kadrosu/oyuncu verisi kaydedildi", n)
+    return n

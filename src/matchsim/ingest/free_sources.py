@@ -206,7 +206,8 @@ def _store_closing(conn, match_id: int, kickoff: str, row: dict) -> None:
             ]
     conn.executemany(
         "INSERT INTO odds (match_id, bookmaker, market, outcome, price, captured_at_utc,"
-        " minutes_before_kickoff, source_updated_utc, missing) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, 0)",
+        " minutes_before_kickoff, source_updated_utc, missing, source)"
+        " VALUES (?, ?, ?, ?, ?, ?, 0, NULL, 0, 'football_data_uk')",
         rows,
     )
 
@@ -692,7 +693,8 @@ def load_odds_api(conn: sqlite3.Connection) -> dict:
                             )
             conn.executemany(
                 "INSERT INTO odds (match_id, bookmaker, market, outcome, price, captured_at_utc,"
-                " minutes_before_kickoff, source_updated_utc, missing) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)",
+                " minutes_before_kickoff, source_updated_utc, missing, source)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'odds_api')",
                 rows,
             )
             out["oran"] += len(rows)
