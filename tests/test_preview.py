@@ -65,3 +65,43 @@ def test_write_falls_back_to_template_and_tracks_spend(conn, monkeypatch):
     assert abs(spent - 3 * (1000 * 4 + 500 * 20) / 1e6) < 1e-12
     cfg["monthly_limit_usd"] = spent
     assert "sınırı" in preview.write(conn, r)["note"]
+
+
+def test_gemini_free_tier_and_response_parsing(conn, monkeypatch):
+    r = _res()
+    good = preview.template(r)
+    sent = {}
+
+    class Resp:
+        def __init__(self, body):
+            self.body = body
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.body
+
+    def post(url, headers, json, timeout):
+        sent.update(url=url, headers=headers, json=json)
+        return Resp(sent["reply"])
+
+    import requests
+
+    monkeypatch.setattr(requests, "post", post)
+    usage = {"promptTokenCount": 800, "candidatesTokenCount": 300, "thoughtsTokenCount": 100}
+    sent["reply"] = {
+        "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": good}]}}],
+        "usageMetadata": usage,
+    }
+    cfg = {"provider": "gemini", "monthly_limit_usd": 0.0, "model": {"gemini": "g"}, "price_per_mtok": {}}
+    monkeypatch.setattr(preview.config, "settings", lambda: {"preview": cfg, "timezone": "Europe/Istanbul"})
+    monkeypatch.setattr(preview.config, "env", lambda name: "k")
+    out = preview.write(conn, r)  # fiyat 0 ve sinir 0: ucretsiz katmanda yine calisir
+    assert out["source"] == "Dil modeli (g)" and out["text"] == good
+    assert sent["url"].endswith("/models/g:generateContent") and sent["headers"] == {"x-goog-api-key": "k"}
+    assert sent["json"]["system_instruction"]["parts"][0]["text"] == preview.SYSTEM
+    row = conn.execute("SELECT input_tokens, output_tokens, usd FROM llm_usage").fetchone()
+    assert tuple(row) == (800, 400, 0.0)
+    sent["reply"] = {"candidates": [{"finishReason": "SAFETY"}], "usageMetadata": usage}
+    assert preview.write(conn, r)["source"] == "Şablon"

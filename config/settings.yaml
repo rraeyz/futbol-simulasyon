@@ -83,13 +83,13 @@ collector:
 probability_tiers: {high: 0.75, balanced: 0.55}
 
 # Mac onu yazisi (Faz 5). Dil modeli yalnizca tahmin JSON'unu yorumlar; her sayi JSON'la denetlenir.
-# provider: none (sablon) / anthropic / openai. Fiyat: 1 milyon token basina dolar [girdi, cikti];
-# 0 ise harcama sinirlanamaz ve dil modeli kullanilmaz.
+# provider: none (sablon) / anthropic / openai / gemini. Fiyat: 1 milyon token basina dolar [girdi, cikti];
+# 0 ise harcama sinirlanamaz ve dil modeli kullanilmaz; Gemini'nin ucretsiz katmaninda 0 kabul edilir.
 preview:
   provider: none
   monthly_limit_usd: 5.0
-  model: {anthropic: claude-opus-5-5, openai: ""}
-  price_per_mtok: {anthropic: [4.0, 20.0], openai: [0.0, 0.0]}
+  model: {anthropic: claude-opus-5-5, openai: "", gemini: gemini-3.8-flash}
+  price_per_mtok: {anthropic: [4.0, 20.0], openai: [0.0, 0.0], gemini: [0.0, 0.0]}
 
 simulation:
   n_match: 50000

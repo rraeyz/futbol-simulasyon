@@ -218,7 +218,38 @@ def _openai(model: str, key: str, res: dict) -> tuple[str | None, int, int]:
     )
 
 
-CALLERS = {"anthropic": (_anthropic, "ANTHROPIC_API_KEY"), "openai": (_openai, "OPENAI_API_KEY")}
+def _gemini(model: str, key: str, res: dict) -> tuple[str | None, int, int]:
+    import requests
+
+    r = requests.post(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        headers={"x-goog-api-key": key},
+        json={
+            "system_instruction": {"parts": [{"text": SYSTEM}]},
+            "contents": [{"parts": [{"text": _payload(res)}]}],
+        },
+        timeout=120,
+    )
+    r.raise_for_status()
+    d = r.json()
+    u = d.get("usageMetadata", {})
+    tout = u.get("candidatesTokenCount", 0) + u.get("thoughtsTokenCount", 0)  # dusunme tokenlari da cikti
+    cand = (d.get("candidates") or [{}])[0]
+    if cand.get("finishReason") != "STOP":  # guvenlik filtresi, token siniri vb.: metin kullanilmaz
+        return None, u.get("promptTokenCount", 0), tout
+    text = "".join(
+        p.get("text", "") for p in cand.get("content", {}).get("parts", []) if not p.get("thought")
+    )
+    return text.strip(), u.get("promptTokenCount", 0), tout
+
+
+CALLERS = {
+    "anthropic": (_anthropic, "ANTHROPIC_API_KEY"),
+    "openai": (_openai, "OPENAI_API_KEY"),
+    "gemini": (_gemini, "GEMINI_API_KEY"),
+}
+# Ucretsiz katmani olan saglayici: fiyat 0 girilebilir (faturalandirma acik degilse ucret yok).
+FREE_TIER = {"gemini"}
 
 
 def write(conn: sqlite3.Connection, res: dict) -> dict:
@@ -237,9 +268,9 @@ def write(conn: sqlite3.Connection, res: dict) -> dict:
         else "model adı girilmedi"
         if not model
         else "fiyat girilmedi, harcama sınırlanamıyor"
-        if not all(price)
+        if not all(price) and provider not in FREE_TIER
         else f"aylık harcama sınırı ({limit:.2f} $) doldu"
-        if _month_spend(conn) >= limit
+        if all(price) and _month_spend(conn) >= limit
         else None
     )
     if reason:
@@ -263,7 +294,7 @@ def write(conn: sqlite3.Connection, res: dict) -> dict:
         conn.commit()
         if text and not check(text, res):
             return {"text": text, "source": f"Dil modeli ({model})", "note": None}
-        if _month_spend(conn) >= limit:
+        if all(price) and _month_spend(conn) >= limit:
             break
     return {
         "text": template(res),

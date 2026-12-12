@@ -150,8 +150,13 @@ with tab_text:
         "yazar; olasılık hesabına karışmaz, yazdığı her sayı tahminle karşılaştırılır ve uyuşmazsa metin "
         "reddedilir. Harcama aşağıdaki aylık sınırı geçmez."
     )
-    names = {"none": "Yok (şablon metin)", "anthropic": "Anthropic (Claude)", "openai": "OpenAI"}
-    envs = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
+    names = {
+        "none": "Yok (şablon metin)",
+        "anthropic": "Anthropic (Claude)",
+        "openai": "OpenAI",
+        "gemini": "Google Gemini",
+    }
+    envs = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY"}
     month = conn.execute(
         "SELECT coalesce(sum(usd), 0) FROM llm_usage WHERE created_utc LIKE strftime('%Y-%m', 'now') || '%'"
     ).fetchone()[0]
@@ -190,6 +195,12 @@ with tab_text:
     if pv["provider"] == "openai":
         st.caption(
             "OpenAI için model adını ve güncel fiyatı sağlayıcının sayfasından girin; fiyat 0 ise kullanılmaz"
+        )
+    if pv["provider"] == "gemini":
+        st.caption(
+            "Gemini anahtarı Google AI Studio'dan ücretsiz alınır (aistudio.google.com). Ücretsiz katmanda "
+            "fiyat 0 bırakılabilir; Google bu katmanda gönderilen içeriği ürünlerini geliştirmek için "
+            "kullanabilir (gönderilen yalnızca tahmin özeti). Projede faturalandırma açıksa fiyatı girin."
         )
 
 # --- Gorunum ------------------------------------------------------------------------------------

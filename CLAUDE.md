@@ -420,7 +420,7 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 - [x] Talep üzerine global veri yükleme (`backfill.py`): sezon fikstürü + bitmiş maçların oyuncu istatistiği (`collector.player_backfill`, kalan toplu kotayla, kesilirse ertesi gün devam). API-Football hesabı askıda olduğu için canlı çalıştırılamadı.
 - [ ] RAPM oyuncu değeri. (Engelli: oyuncu-dakika verisi gerekiyor; `player_backfill` veriyi biriktirdikten sonra.)
 - [ ] İsteğe bağlı web sürümü (sadece olasılıklar, ham veri yok). (Kullanıcı kararı bekliyor: barındırma gerektirir, Bölüm 1 "sunucu yok" kuralına dokunur.)
-- [x] Otomatik maç önü analiz yazıları, iki aşamalı (`preview.py`; Anthropic yolu sahte yanıtla test edildi, OpenAI yolu anahtar olmadığı için canlı denenmedi):
+- [x] Otomatik maç önü analiz yazıları, iki aşamalı (`preview.py`; Anthropic ve Gemini yolları sahte yanıtla test edildi, OpenAI yolu anahtar olmadığı için canlı denenmedi):
     - **Kural:** dil modeli olasılık hesabına asla karışmaz. Bütün sayılar Python motorunun JSON çıktısından gelir; dil modeli sadece bu JSON'u okuyup yorumlar.
     - **Doğrulama:** üretilen metindeki her sayı JSON ile otomatik karşılaştırılır; uyuşmayan sayı varsa metin reddedilir ve yeniden üretilir ya da yayınlanmaz.
     - **Sağlayıcı:** Ayarlar'da Anthropic veya OpenAI anahtarı varsa o kullanılır ve aylık harcama üst sınırına uyulur; anahtar yoksa şablon tabanlı metin (dil modeli yok) üretilir. Sistem iki durumda da çalışır.
@@ -480,6 +480,7 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 | 2026-12-11 | Dixon-Coles eğitim hedefi: %50 gol + %50 xG (yoksa isabetli şut × lig gol/şut oranı) | 10 lig: 2024/25 RPS 0,2004 → 0,1995, 2025/26 0,2037 → 0,2033; Brier Ü/A 0,2436 → 0,2420 ve 0,2465 → 0,2447 |
 | 2026-12-12 | Kullanıcıyla bütün yazışma (ara mesajlar dahil) Türkçe | Kullanıcı kararı (kesin) |
 | 2026-12-12 | Maç önü yazısında Claude için resmi `anthropic` paketi (varsayılan model `claude-opus-5-5`, düşük efor; Ayarlar'dan değiştirilebilir); OpenAI için doğrudan HTTP | Anthropic'in resmi istemcisi; yazı varsayılan olarak şablondan, ücretsiz |
+| 2026-12-12 | Maç önü yazısına Google Gemini eklendi (varsayılan `gemini-3.8-flash`, REST `generateContent`); ücretsiz katmanda fiyat 0 kabul edilir | Kullanıcı isteği: ücretsiz dil modeli seçeneği |
 | 2026-12-11 | Dinlenme günü bağlam terimi kapalı | Ablasyon: etki küçük ve anlamsız (−0,08 ± 0,05 gol), kupa maçları veride eksik |
 
 ---
