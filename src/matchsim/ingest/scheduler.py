@@ -15,7 +15,7 @@ from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
 
 from matchsim import config
-from matchsim.ingest import backfill, free_sources, router
+from matchsim.ingest import backfill, free_sources, router, soccerdata_adapter
 from matchsim.ingest import fixtures as store
 from matchsim.ingest.providers.api_football import ApiFootball
 from matchsim.ingest.providers.base import ProviderError, QuotaExceededError
@@ -155,6 +155,7 @@ def free_job(conn: sqlite3.Connection) -> dict:
         ("oranlar", free_sources.load_odds_api),  # UEFA fiksturu + mac oncesi oranlar; anahtar yoksa bos
         ("uefa_sonuclari", free_sources.load_odds_scores),  # yalnizca sonucu eksik mac varsa (2 kredi)
         ("beyondelo", free_sources.load_beyondelo),  # UEFA lig asamasi sonuclari; anahtar yoksa bos
+        ("understat_xg", soccerdata_adapter.load_understat_xg),  # istege bagli; kapaliysa bos
     ):
         try:
             report[name] = fn(conn)

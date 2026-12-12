@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS teams (
 );
 CREATE TABLE IF NOT EXISTS team_aliases (
     team_id INTEGER NOT NULL REFERENCES teams(id),
-    source TEXT NOT NULL,  -- clubelo, api_football, odds, football_data_org, football_data_uk, intl
+    source TEXT NOT NULL,  -- clubelo, api_football, odds, football_data_org, football_data_uk, intl, understat
     source_key TEXT NOT NULL,
     UNIQUE (source, source_key)
 );

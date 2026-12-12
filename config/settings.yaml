@@ -63,6 +63,9 @@ free_sources:
   international:             # github.com/martj42/international_results (CC0), 1872'den beri milli maclar
     since: "1990-01-01"
 
+# Istege bagli soccerdata kaynagi (Understat xG); kutuphane ayrica kurulur, Ayarlar'dan acilir.
+soccerdata: {enabled: false}
+
 collector:
   minutes_before_kickoff: 45
   daily_fixture_hour_utc: 6

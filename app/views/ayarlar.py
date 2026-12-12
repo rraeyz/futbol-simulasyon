@@ -4,7 +4,7 @@ import streamlit as st
 
 from matchsim import config, keystore, preview, updater
 from matchsim.db import repo
-from matchsim.ingest import connection, router, scheduler
+from matchsim.ingest import connection, router, scheduler, soccerdata_adapter
 
 conn = repo.connect()
 cfg = config.settings()
@@ -80,6 +80,17 @@ with tab_src:
             if new_limit != limit:
                 keystore.save("API_FOOTBALL_DAILY_LIMIT", str(new_limit))
                 st.rerun()
+
+    sd_on = st.toggle(
+        "soccerdata kaynağını kullan (Understat xG)",
+        soccerdata_adapter.enabled(),
+        help="Günlük güncellemede büyük 5 ligin boş xG alanları Understat'tan doldurulur. Kütüphane "
+        "kurulu değilse ya da site yanıt vermezse program diğer kaynaklarla devam eder.",
+    )
+    if sd_on != soccerdata_adapter.enabled():
+        saved("soccerdata.enabled", sd_on)
+    if sd_on and not soccerdata_adapter.installed():
+        st.info("Kütüphane kurulu değil. Program klasöründe: `uv pip install soccerdata`")
 
     with st.expander("Veri türü başına kaynak sırası"):
         st.caption(

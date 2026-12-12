@@ -90,6 +90,15 @@ SOURCES = {
         "https://beyondelo.com/developers",
         "beyondelo",
     ),
+    "soccerdata": Source(
+        "soccerdata (Understat xG)",
+        None,
+        ("xg",),
+        True,
+        "İsteğe bağlı: büyük 5 ligde maç xG'si (Understat), açık kaynak soccerdata kütüphanesiyle. "
+        "Kurulum: uv pip install soccerdata. Yanıt vermezse diğer kaynaklarla devam edilir.",
+        "https://github.com/probberechts/soccerdata",
+    ),
     "thestatsapi": Source(
         "TheStatsAPI", "THESTATSAPI_KEY", ("results", "player_stats"), False, "Uzun tarihsel veri (ücretli)."
     ),
@@ -124,6 +133,12 @@ def order(dtype: str) -> list[str]:
 def status(conn: sqlite3.Connection, name: str) -> tuple[bool, str]:
     """(kullanilabilir_mi, aciklama)."""
     src = SOURCES[name]
+    if name == "soccerdata":
+        from matchsim.ingest import soccerdata_adapter as sda
+
+        if not sda.enabled():
+            return False, "kapalı (aşağıdan açılır)"
+        return (True, "açık · ücretsiz") if sda.installed() else (False, "açık ama kütüphane kurulu değil")
     if src.key_env and not config.env(src.key_env):
         return False, "anahtar yok"
     if not src.ready:
