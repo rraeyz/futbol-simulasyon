@@ -15,7 +15,7 @@ from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
 
 from matchsim import config
-from matchsim.ingest import backfill, espn, free_sources, router, soccerdata_adapter
+from matchsim.ingest import backfill, backup, espn, free_sources, router, soccerdata_adapter
 from matchsim.ingest import fixtures as store
 from matchsim.ingest.providers.api_football import ApiFootball
 from matchsim.ingest.providers.base import ProviderError, QuotaExceededError
@@ -65,7 +65,8 @@ def daily_job(conn: sqlite3.Connection, api: ApiFootball, scheduler=None) -> dic
             if status in FINISHED:
                 mark_missed(conn, match_id, kickoff.isoformat())
                 has_stats = conn.execute(
-                    "SELECT 1 FROM player_match_stats WHERE match_id = ? AND coalesce(source, '') != 'espn'",
+                    "SELECT 1 FROM player_match_stats WHERE match_id = ?"
+                    f" AND coalesce(source, '') NOT IN {backup.SQL}",
                     (match_id,),
                 ).fetchone()
                 if fx["league"]["id"] in stats_comps and not has_stats:
@@ -157,7 +158,11 @@ def free_job(conn: sqlite3.Connection) -> dict:
         ("uefa_sonuclari", free_sources.load_odds_scores),  # yalnizca sonucu eksik mac varsa (2 kredi)
         ("beyondelo", free_sources.load_beyondelo),  # UEFA lig asamasi sonuclari; anahtar yoksa bos
         ("understat_xg", soccerdata_adapter.load_understat_xg),  # istege bagli; kapaliysa bos
+        # yedek kadrolar oncelik sirasiyla: once WhoScored, sonra FBref, en son ESPN (ingest/backup.py)
+        ("whoscored", soccerdata_adapter.load_whoscored),  # istege bagli; kapaliysa bos
+        ("fbref", soccerdata_adapter.load_fbref),  # istege bagli; kapaliysa bos
         ("espn_kadro", espn.load_lineups),  # istege bagli; Super Lig eksik 11 ve istatistik
+        ("sofascore", soccerdata_adapter.load_sofascore),  # istege bagli; eksik skor
     ):
         try:
             report[name] = fn(conn)

@@ -135,6 +135,25 @@ with tab_src:
     )
     if sd_on != soccerdata_adapter.enabled():
         saved("soccerdata.enabled", sd_on)
+    for key, label, help_ in (
+        (
+            "whoscored",
+            "WhoScored kaynağını kullan (ilk 11 ve oyuncu puanı)",
+            "Günlük güncellemede bitmiş maçların eksik ilk 11'i, oyuncu puanı, dakika, gol ve şutu "
+            "WhoScored'dan alınır. Bilgisayarda Chrome gerekir. İlk çalışma sezonun bütün maçlarını "
+            "çektiği için uzun sürebilir.",
+        ),
+        (
+            "fbref",
+            "FBref kaynağını kullan (ilk 11, istatistik ve oyuncu xG'si)",
+            "Günlük güncellemede bitmiş maçların eksik ilk 11'i, dakika, gol, asist, şut, kart ve varsa "
+            "oyuncu xG'si FBref'ten alınır. Bilgisayarda Chrome gerekir. İlk çalışma uzun sürebilir.",
+        ),
+        ("sofascore", "Sofascore kaynağını kullan (eksik maç skorları)", "Bitmiş maçların eksik skorları."),
+    ):
+        val = st.toggle(label, soccerdata_adapter.on(key), help=help_)
+        if val != soccerdata_adapter.on(key):
+            saved(f"soccerdata.{key}", val)
     if sd_on and not soccerdata_adapter.installed():
         st.info("soccerdata kütüphanesi yüklenemedi; programı güncellemek kurulumu tamamlar.")
 

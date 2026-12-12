@@ -63,8 +63,31 @@ free_sources:
   international:             # github.com/martj42/international_results (CC0), 1872'den beri milli maclar
     since: "1990-01-01"
 
-# soccerdata kaynagi (Understat xG); programla kurulur, Ayarlar'dan kapatilabilir.
-soccerdata: {enabled: true}
+# soccerdata kaynaklari; programla kurulur. Her biri Ayarlar'dan acilip kapatilir.
+#   enabled: Understat (buyuk 5 lig mac xG'si) · whoscored: 11 + oyuncu puani · fbref: 11 + istatistik + xG
+#   sofascore: eksik mac skoru
+soccerdata:
+  enabled: true
+  whoscored: false
+  fbref: false
+  sofascore: false
+  # soccerdata lig adi -> API-Football lig kimligi (WhoScored, FBref, Sofascore bu ligleri ceker)
+  leagues:
+    "TUR-Süper Lig": 203
+    "ENG-Premier League": 39
+    "ESP-La Liga": 140
+    "ITA-Serie A": 135
+    "GER-Bundesliga": 78
+    "FRA-Ligue 1": 61
+  # kutuphanede olmayan ligler: sitelerdeki lig adlari (canli dogrulanmadi; site adi farkliysa buradan duzeltilir)
+  custom_leagues:
+    "TUR-Süper Lig":
+      WhoScored: "Turkey - Super Lig"
+      FBref: "Süper Lig"
+      Sofascore: "Trendyol Süper Lig"
+      ESPN: "tur.1"
+      season_start: Aug
+      season_end: May
 # ESPN kaynagi: Super Lig ilk 11'i ve oyuncu istatistigi (anahtarsiz); yalniz bosluklari doldurur.
 espn: {enabled: true}
 

@@ -76,6 +76,10 @@ def test_disabled_or_missing_library_does_nothing(conn, monkeypatch):
     assert sda.load_understat_xg(conn) == {}
 
 
-def test_bot_protected_readers_are_refused():
+def test_unknown_reader_refused_and_each_source_has_own_switch(monkeypatch):
     with pytest.raises(ValueError):
-        sda.read("FBref", "read_schedule")
+        sda.read("Bilinmeyen", "read_schedule")
+    monkeypatch.setattr(sda, "installed", lambda: True)
+    monkeypatch.setattr(config, "settings", lambda: {"soccerdata": {"enabled": True, "whoscored": False}})
+    assert sda.read("WhoScored", "read_schedule") is None  # kendi anahtari kapali
+    assert sda.load_whoscored(None) == {} and sda.load_fbref(None) == {} and sda.load_sofascore(None) == {}

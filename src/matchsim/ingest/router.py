@@ -100,6 +100,29 @@ SOURCES = {
         "Programla birlikte kurulur. Yanıt vermezse diğer kaynaklarla devam edilir.",
         "https://github.com/probberechts/soccerdata",
     ),
+    "whoscored": Source(
+        "WhoScored (soccerdata)",
+        None,
+        ("lineups", "player_stats"),
+        True,
+        "İsteğe bağlı: Süper Lig ve büyük 5 ligde ilk 11, yedekler, oyuncu puanı, dakika, gol ve şut. "
+        "Bilgisayarda Chrome gerekir. API-Football verisine dokunmaz, ESPN ve FBref yedeğinin yerini alır.",
+    ),
+    "fbref": Source(
+        "FBref (soccerdata)",
+        None,
+        ("lineups", "player_stats", "xg"),
+        True,
+        "İsteğe bağlı: ilk 11, dakika, gol, asist, şut, kart ve varsa oyuncu xG'si. Bilgisayarda Chrome "
+        "gerekir. API-Football ve WhoScored verisine dokunmaz, ESPN yedeğinin yerini alır.",
+    ),
+    "sofascore": Source(
+        "Sofascore (soccerdata)",
+        None,
+        ("results",),
+        True,
+        "İsteğe bağlı: bitmiş maçların eksik skoru (soccerdata'da Sofascore yalnız fikstür ve skor veriyor).",
+    ),
     "espn": Source(
         "ESPN (Süper Lig kadroları)",
         None,
@@ -147,6 +170,12 @@ def status(conn: sqlite3.Connection, name: str) -> tuple[bool, str]:
         from matchsim.ingest import espn
 
         return (True, "açık · ücretsiz") if espn.enabled() else (False, "kapalı (aşağıdan açılır)")
+    if name in ("whoscored", "fbref", "sofascore"):
+        from matchsim.ingest import soccerdata_adapter as sda
+
+        if not sda.on(name):
+            return False, "kapalı (aşağıdan açılır)"
+        return (True, "açık · ücretsiz") if sda.installed() else (False, "açık ama kütüphane yüklenemedi")
     if name == "soccerdata":
         from matchsim.ingest import soccerdata_adapter as sda
 

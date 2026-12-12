@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from matchsim import config
 from matchsim.db import aliases
+from matchsim.ingest import backup
 
 POS = {"G": "GK", "D": "DF", "M": "MF", "F": "FW"}
 
@@ -74,7 +75,7 @@ def store_full(conn: sqlite3.Connection, fx: dict) -> int:
     """fixtures?id yaniti: mac, varsa ilk 11 ve (bitmis macta) oyuncu istatistigi; tek istekten hepsi."""
     match_id = upsert_fixture(conn, fx)
     has = lambda t: conn.execute(  # noqa: E731  ESPN yedek verisi API-Football verisini engellemez
-        f"SELECT 1 FROM {t} WHERE match_id = ? AND coalesce(source, '') != 'espn'", (match_id,)
+        f"SELECT 1 FROM {t} WHERE match_id = ? AND coalesce(source, '') NOT IN {backup.SQL}", (match_id,)
     ).fetchone()
     if fx.get("lineups") and not has("lineups"):
         store_lineups(conn, match_id, fx["lineups"])
@@ -96,7 +97,7 @@ def _player(conn: sqlite3.Connection, p: dict, team_id: int, pos: str | None) ->
 
 def store_lineups(conn: sqlite3.Connection, match_id: int, lineups: list) -> int:
     """Resmi 11 + yedekler. Donen: kaydedilen oyuncu sayisi. Ayni macin ESPN yedek kadrosunun yerini alir."""
-    conn.execute("DELETE FROM lineups WHERE match_id = ? AND source = 'espn'", (match_id,))
+    conn.execute(f"DELETE FROM lineups WHERE match_id = ? AND source IN {backup.SQL}", (match_id,))
     n, fetched = 0, now_utc()
     for side in lineups:
         team_id = aliases.lookup(conn, "api_football", side["team"]["id"])
@@ -129,7 +130,7 @@ def store_lineups(conn: sqlite3.Connection, match_id: int, lineups: list) -> int
 
 def store_player_stats(conn: sqlite3.Connection, match_id: int, teams: list) -> int:
     """/fixtures/players yaniti: oyuncu basina dakika, gol, sut, pas, savunma, kaleci ve mac puani."""
-    conn.execute("DELETE FROM player_match_stats WHERE match_id = ? AND source = 'espn'", (match_id,))
+    conn.execute(f"DELETE FROM player_match_stats WHERE match_id = ? AND source IN {backup.SQL}", (match_id,))
     n, touched = 0, []
     for side in teams:
         team_id = aliases.lookup(conn, "api_football", side["team"]["id"])

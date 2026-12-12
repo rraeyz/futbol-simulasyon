@@ -10,6 +10,7 @@ import json
 import logging
 import sqlite3
 
+from matchsim.ingest import backup
 from matchsim.ingest import fixtures as store
 from matchsim.ingest.providers.api_football import ApiFootball
 from matchsim.ingest.providers.base import ProviderError, QuotaExceededError
@@ -63,7 +64,7 @@ def load_player_stats(conn: sqlite3.Connection, api: ApiFootball, league: int, s
         "SELECT id, api_id FROM matches WHERE competition = ? AND season = ? AND api_id IS NOT NULL"
         # ESPN yedegi API-Football verisine yer acar
         " AND home_goals IS NOT NULL AND id NOT IN"
-        " (SELECT match_id FROM player_match_stats WHERE coalesce(source, '') != 'espn')"
+        f" (SELECT match_id FROM player_match_stats WHERE coalesce(source, '') NOT IN {backup.SQL})"
         " ORDER BY kickoff_utc",
         (league, season),
     ).fetchall()
@@ -89,7 +90,8 @@ def from_cache(conn: sqlite3.Connection, api: ApiFootball, leagues: set[int]) ->
         r[0]
         for r in conn.execute(
             "SELECT m.api_id FROM matches m WHERE m.api_id IS NOT NULL AND EXISTS"
-            " (SELECT 1 FROM lineups l WHERE l.match_id = m.id AND coalesce(l.source, '') != 'espn')"
+            " (SELECT 1 FROM lineups l WHERE l.match_id = m.id"
+            f" AND coalesce(l.source, '') NOT IN {backup.SQL})"
         )
     }
     n = 0

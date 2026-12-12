@@ -18,7 +18,7 @@ import sqlite3
 from datetime import UTC, date, datetime, timedelta
 
 from matchsim import config
-from matchsim.features import lineup_editor
+from matchsim.ingest import backup
 from matchsim.ingest.fixtures import find_duplicate
 from matchsim.ingest.free_sources import _download, _resolve_team, season_start
 
@@ -64,75 +64,27 @@ def _stats(p: dict) -> dict:
     return {s["name"]: int(s.get("value") or 0) for s in p.get("stats") or []}
 
 
+def _player(p: dict) -> dict:
+    s = _stats(p)
+    return {
+        "name": p["athlete"]["displayName"],
+        "starter": bool(p.get("starter")),
+        "position": position((p.get("position") or {}).get("abbreviation")),
+        "number": p.get("jersey"),
+        "minutes": minutes(p),
+        "goals": s.get("totalGoals"),
+        "assists": s.get("goalAssists"),
+        "shots": s.get("totalShots"),
+        "shots_on_target": s.get("shotsOnTarget"),
+        "saves": s.get("saves"),
+        "cards": s.get("yellowCards", 0) + s.get("redCards", 0),
+        "goals_conceded": s.get("goalsConceded"),
+    }
+
+
 def _store_side(conn: sqlite3.Connection, match_id: int, team_id: int, roster: dict, out: dict) -> None:
-    has = lambda t: conn.execute(  # noqa: E731
-        f"SELECT 1 FROM {t} WHERE match_id = ? AND team_id = ? LIMIT 1", (match_id, team_id)
-    ).fetchone()
-    if has("lineups"):
-        return  # 11 baska kaynaktan var: dokunma
-    players = roster.get("roster") or []
-    squad = lineup_editor.squad(conn, team_id)
-    names = [p["athlete"]["displayName"] for p in players]
-    found = lineup_editor.match_text("\n".join(names), squad) if squad and names else []
-    by_name = {r["input"]: r["player"] for r in found if r["status"] == "ok"}
-    starters = [p for p in players if p.get("starter")]
-    ids = [by_name.get(p["athlete"]["displayName"].strip(" .-\t"), {}) for p in starters]
-    pids = [x.get("player_id") for x in ids]
-    if len(starters) != 11 or None in pids or len(set(pids)) != 11:
-        out["eslesmeyen_oyuncu"] += [
-            p["athlete"]["displayName"] for p, i in zip(starters, pids, strict=True) if i is None
-        ]
-        out["atlanan_kadro"] += 1
-        return
-    fetched = datetime.now(UTC).isoformat(timespec="seconds")
-    write_stats = not has("player_match_stats")
-    used = set()
-    for p in players:
-        hit = by_name.get(p["athlete"]["displayName"].strip(" .-\t"))
-        if not hit or hit["player_id"] in used:
-            continue
-        pid, pos = hit["player_id"], position((p.get("position") or {}).get("abbreviation"))
-        used.add(pid)
-        conn.execute(
-            "INSERT OR IGNORE INTO lineups (match_id, team_id, player_id, is_starter, position, source,"
-            " fetched_at_utc, number, formation) VALUES (?, ?, ?, ?, ?, 'espn', ?, ?, ?)",
-            (
-                match_id,
-                team_id,
-                pid,
-                int(bool(p.get("starter"))),
-                pos,
-                fetched,
-                p.get("jersey"),
-                roster.get("formation"),
-            ),
-        )
-        mins = minutes(p)
-        if write_stats and mins > 0:
-            s = _stats(p)
-            conn.execute(
-                "INSERT OR IGNORE INTO player_match_stats (match_id, player_id, minutes, goals, assists,"
-                " shots, shots_on_target, saves, cards, goals_conceded, position, substitute, team_id,"
-                " source)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'espn')",
-                (
-                    match_id,
-                    pid,
-                    mins,
-                    s.get("totalGoals"),
-                    s.get("goalAssists"),
-                    s.get("totalShots"),
-                    s.get("shotsOnTarget"),
-                    s.get("saves"),
-                    s.get("yellowCards", 0) + s.get("redCards", 0),
-                    s.get("goalsConceded"),
-                    pos or hit.get("position"),
-                    int(not p.get("starter")),
-                    team_id,
-                ),
-            )
-            out["istatistik"] += 1
-    out["kadro"] += 1
+    players = [_player(p) for p in roster.get("roster") or []]
+    backup.store_team(conn, match_id, team_id, "espn", players, roster.get("formation"), out)
 
 
 def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
@@ -144,7 +96,7 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
     if not enabled():
         return {}
     today = today or datetime.now(UTC).date()
-    out = {"kadro": 0, "istatistik": 0, "atlanan_kadro": 0, "eslesmeyen_takim": [], "eslesmeyen_oyuncu": []}
+    out = backup.new_report()
     for code, league in LEAGUES.items():
         season = season_start(today)
         teams = [
@@ -199,6 +151,4 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
                     if team_id is not None:
                         _store_side(conn, match_id, team_id, roster, out)
                 conn.commit()
-    out["eslesmeyen_takim"] = sorted(set(out["eslesmeyen_takim"]))
-    out["eslesmeyen_oyuncu"] = sorted(set(out["eslesmeyen_oyuncu"]))
-    return out
+    return backup.finish(out)
