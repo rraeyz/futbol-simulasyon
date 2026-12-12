@@ -49,6 +49,7 @@ Name: "{userdesktop}\Futbol Maç Simülasyonu"; Filename: "{app}\.venv\Scripts\f
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\.venv"
+Type: files; Name: "{userstartup}\FutbolSim.vbs"
 ; Veriler (%LOCALAPPDATA%\FutbolSim) kaldirmada silinmez: simulasyon gecmisi ve anahtarlar korunur.
 
 [Code]

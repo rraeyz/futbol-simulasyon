@@ -2,7 +2,7 @@ from zoneinfo import available_timezones
 
 import streamlit as st
 
-from matchsim import config, keystore, preview
+from matchsim import config, keystore, preview, updater
 from matchsim.db import repo
 from matchsim.ingest import connection, router, scheduler
 
@@ -259,3 +259,13 @@ with tab_view:
     )
     if close != cfg.get("app", {}).get("close_with_tab", False):
         saved("app.close_with_tab", close)
+    if updater.installed():
+        auto = st.toggle(
+            "Bilgisayar açılınca programı arka planda başlat",
+            updater.autostart_enabled(),
+            help="Açıksa oturum açınca program tarayıcı açmadan başlar ve veri toplar (maç önü oranlar, "
+            "resmi 11, tahmin günlüğü). Arayüzü açmak için kısayola tıklamanız yeterli.",
+        )
+        if auto != updater.autostart_enabled():
+            updater.set_autostart(auto)
+            st.toast("Açılışta başlatma açıldı." if auto else "Açılışta başlatma kapatıldı.")

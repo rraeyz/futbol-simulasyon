@@ -65,3 +65,26 @@ def test_launcher_exits_when_interface_stops(monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as e:
         launcher.main()
     assert e.value.code == 7 and time.monotonic() - start < 10
+
+
+def test_autostart_file_written_and_removed(monkeypatch, tmp_path):
+    from matchsim import updater
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    assert not updater.autostart_enabled()
+    updater.set_autostart(True)
+    assert updater.autostart_enabled() and "--background" in updater._autostart_file().read_text("utf-8")
+    updater.set_autostart(False)
+    assert not updater.autostart_enabled()
+
+
+def test_background_start_does_not_open_browser(monkeypatch):
+    opened = []
+    monkeypatch.setattr(launcher, "_alive", lambda: True)  # program zaten acik
+    monkeypatch.setattr(launcher.webbrowser, "open", opened.append)
+    monkeypatch.setattr(launcher.sys, "argv", ["futbolsim", "--background"])
+    launcher.main()
+    monkeypatch.setattr(launcher.sys, "argv", ["futbolsim"])
+    launcher.main()
+    assert opened == [launcher.URL]

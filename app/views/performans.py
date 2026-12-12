@@ -136,6 +136,23 @@ if done:
     calibration_chart(metrics.calibration(probs, hits))
     if len(done) < 100:
         st.caption(f"{len(done)} maç az: noktalar 100+ maçta anlamlı olur.")
+    from matchsim.eval import calibration
+
+    cal = calibration.status()
+    if cal and cal.get("active"):
+        how = "aşırı emin tahminler yumuşatılıyor" if cal["a"] < 1 else "çekingen tahminler keskinleşiyor"
+        st.success(
+            f"Otomatik kalibrasyon açık: {cal['n']} kilitli tahminden düzeltme katsayısı {cal['a']:.2f} "
+            f"({how}). "
+            f"Görülmemiş maçlarda RPS {cal['rps_test_raw']:.4f} → {cal['rps_test_cal']:.4f}."
+        )
+    else:
+        st.caption(
+            f"Otomatik kalibrasyon: {calibration.MIN_N} kilitli tahmin birikince her gece denenir; yalnızca "
+            f"görülmemiş maçlarda isabeti artırırsa açılır (şu an {len(done)} maç"
+            + (f"; son deneme: {cal['reason']}" if cal and cal.get("reason") else "")
+            + ")."
+        )
 elif log:
     st.info("Kilitlenen maçların sonuçları geldikçe başarı burada görünecek.")
 else:

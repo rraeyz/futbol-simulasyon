@@ -57,3 +57,8 @@ standings:                   # elle yapistirilan puan durumundaki kisa adlar -> 
   Lincoln RI: Lincoln Red Imps FC
   U. Craiova: Univ. Craiova
   Crvena zvezda: FK Crvena Zvezda
+beyondelo:                 # beyondELO adlari (2026-12-12 gercek yanittan; digerleri otomatik eslesti)
+  Union SG: St. Gilloise
+  Sint-Truidense VV: St Truiden
+  OFI: OFI Crete
+  Hearts: Heart Of Midlothian

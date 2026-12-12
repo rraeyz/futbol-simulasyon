@@ -43,8 +43,10 @@ def _collector() -> None:
 
 
 def main() -> None:
+    background = "--background" in sys.argv[1:]  # bilgisayar acilinca: tarayici acilmaz, veri toplanir
     if _alive():
-        webbrowser.open(URL)
+        if not background:
+            webbrowser.open(URL)
         return
     os.environ.setdefault("MATCHSIM_DATA_DIR", str(user_data_dir() / "data"))
     Path(os.environ["MATCHSIM_DATA_DIR"]).mkdir(parents=True, exist_ok=True)
@@ -66,7 +68,8 @@ def main() -> None:
     threading.Thread(target=_collector, daemon=True).start()
     for _ in range(120):
         if _alive():
-            webbrowser.open(URL)
+            if not background:
+                webbrowser.open(URL)
             break
         if proc.poll() is not None:
             sys.exit(proc.returncode)

@@ -44,20 +44,38 @@ PRIORITY = [203, 2, 3, 848, 39, 140, 135, 78, 61, 1, 4, 5, 960, 10]
 
 
 @st.cache_data(ttl=900, show_spinner="Yaklaşan maçlar hesaplanıyor…")
-def _coupon(days: int, picks: int, min_prob: float, leagues: tuple[int, ...]) -> dict:
-    return service.suggest_coupon(conn, days, picks, min_prob, leagues=list(leagues) or None)
+def _coupon(days: int, picks: int, band: tuple[float, float], leagues: tuple[int, ...]) -> dict:
+    return service.suggest_coupon(conn, days, picks, band[0], band[1], leagues=list(leagues) or None)
+
+
+# risk -> secim basina olasilik araligi (adil oran = 1 / olasilik)
+RISK = {"Düşük": (0.75, 0.95), "Orta": (0.55, 0.75), "Yüksek": (0.40, 0.55), "Çok yüksek": (0.20, 0.40)}
 
 
 def coupon_suggestion(order: list[int], league_names: dict):
     with st.expander("🎫 Otomatik kupon önerisi"):
         st.caption(
-            "Seçilen liglerin yaklaşan maçlarından, modelin olasılığını en yüksek bulduğu seçenekler. "
-            "Her maçtan en fazla bir seçenek alınır. Bu bir olasılık sıralamasıdır, piyasa kıyası değildir."
+            "Seçilen liglerin yaklaşan maçlarından, seçtiğin risk aralığında modelin olasılığını en yüksek "
+            "bulduğu seçenekler. Her maçtan en fazla bir seçenek alınır. Bu bir olasılık sıralamasıdır, "
+            "piyasa kıyası değildir."
         )
-        c1, c2, c3 = st.columns(3)
+        c1, c2 = st.columns(2)
         days = c1.slider("Kaç gün içindeki maçlar", 1, 7, 3)
         picks = c2.slider("Seçim sayısı", 1, 8, 3)
-        min_prob = c3.slider("Seçim başına en az olasılık", 0.50, 0.90, 0.65, 0.05, format="%.2f")
+        risk = st.segmented_control("Risk", list(RISK), default="Orta") or "Orta"
+        band = st.slider(
+            "Seçim başına olasılık aralığı",
+            0.10,
+            0.95,
+            RISK[risk],
+            0.01,
+            format="%.2f",
+            key=f"band_{risk}",
+        )
+        st.caption(
+            f"Seçim başına adil oran {ui.odds(band[1])} – {ui.odds(band[0])}. Risk arttıkça oran yükselir, "
+            "tutma olasılığı düşer."
+        )
         leagues = st.multiselect(
             "Ligler (boş = hepsi)",
             order,
@@ -65,13 +83,13 @@ def coupon_suggestion(order: list[int], league_names: dict):
             format_func=league_names.get,
         )
         if st.button("Kupon oluştur", type="primary"):
-            st.session_state["coupon_suggestion"] = _coupon(days, picks, min_prob, tuple(leagues))
+            st.session_state["coupon_suggestion"] = _coupon(days, picks, band, tuple(leagues))
         res = st.session_state.get("coupon_suggestion")
         if not res:
             return
         if not res["picks"]:
             st.warning(
-                "Bu ayarlarla uygun seçenek bulunamadı; olasılık sınırını düşürmeyi ya da gün sayısını "
+                "Bu ayarlarla uygun seçenek bulunamadı; olasılık aralığını genişletmeyi ya da gün sayısını "
                 "artırmayı deneyin."
             )
             return
@@ -389,6 +407,44 @@ def ranges(key: str) -> dict:
     return service.prob_ranges(json.loads(key))
 
 
+def market_box(res: dict) -> None:
+    """Piyasanin (bahis oranlarindan, marji arindirilmis) olasiligi modelin yaninda."""
+    mk = service.market_probs(conn, res.get("match_id"))
+    if not mk:
+        return
+    k = res["markets"]
+    rows = [
+        (lab, model, market)
+        for lab, model, market in zip(
+            ("1", "X", "2"), (k["1x2"]["1"], k["1x2"]["X"], k["1x2"]["2"]), mk["1x2"], strict=True
+        )
+    ]
+    if "ou" in mk:
+        rows.append(("2.5 Üst", k["over_under"]["2.5"]["ust"], mk["ou"][0]))
+    src = "Pinnacle" if mk["bookmaker"] == "Pinnacle" else "bahisçi ortalaması"
+    st.markdown(f"**Piyasa ile karşılaştırma** ({src}, {ui.local_time(mk['captured_utc'])})")
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {
+                    "Seçenek": lab,
+                    "Model": ui.pct(m),
+                    "Piyasa": ui.pct(p),
+                    "Fark (puan)": f"{(m - p) * 100:+.1f}".replace(".", ","),
+                }
+                for lab, m, p in rows
+            ]
+        ),
+        hide_index=True,
+        width="content",
+    )
+    st.caption(
+        "Piyasa olasılığı bahis oranlarından, bahisçi payı Shin yöntemiyle çıkarılarak hesaplanır. Geçmiş "
+        "ölçümlerde piyasa modelden biraz daha isabetli; büyük bir fark çoğu zaman modelin bilmediği bir "
+        "bilgiye (sakatlık, rotasyon, transfer) işaret eder, fırsat anlamına gelmez. " + ui.DISCLAIMER
+    )
+
+
 def summary_tab(res: dict):
     k = res["markets"]
     x = k["1x2"]
@@ -417,6 +473,7 @@ def summary_tab(res: dict):
         + " · ".join(f"{lab} {ui.pct(rg[key][0], 0)}–{ui.pct(rg[key][1], 0)[1:]}" for key, lab in labels)
         + ". Veri ne kadar azsa aralık o kadar geniş; tek sayı modelin en iyi tahminidir."
     )
+    market_box(res)
     if res.get("knockout"):
         ko = res["knockout"]
         st.info(

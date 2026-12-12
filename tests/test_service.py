@@ -271,3 +271,30 @@ def test_precompute_roundtrip_and_invalidation(conn, monkeypatch, tmp_path):
     assert service.precomputed(conn, "season", 501) is None
     conn.execute("UPDATE matches SET home_goals = 2, away_goals = 0 WHERE home_goals IS NULL")
     assert service.precomputed(conn, "season", 500) is None  # yeni sonuc geldi, eski hesap kullanilmaz
+
+
+def test_market_probs_latest_prematch_pinnacle(conn):
+    t = [
+        conn.execute("INSERT INTO teams (name, country) VALUES (?, 'X')", (f"t{i}",)).lastrowid
+        for i in range(2)
+    ]
+    mid = conn.execute(
+        "INSERT INTO matches (competition, kickoff_utc, home_team_id, away_team_id) VALUES (1, ?, ?, ?)",
+        ("2026-12-13T16:00:00+00:00", *t),
+    ).lastrowid
+    rows = [  # (dakika once, ev, beraberlik, deplasman); en yakin mac oncesi kayit kullanilir, mac ici degil
+        (600, 3.0, 3.4, 2.5),
+        (45, 1.80, 3.80, 4.60),
+        (-10, 1.20, 6.0, 12.0),
+    ]
+    for mins, *prices in rows:
+        for outcome, price in zip(("Home", "Draw", "Away"), prices, strict=True):
+            conn.execute(
+                "INSERT INTO odds (match_id, bookmaker, market, outcome, price, captured_at_utc,"
+                " minutes_before_kickoff) VALUES (?, 'Pinnacle', '1x2', ?, ?, ?, ?)",
+                (mid, outcome, price, f"2026-12-13T{15 - mins // 60 % 24:02d}:00:00+00:00", mins),
+            )
+    mk = service.market_probs(conn, mid)
+    assert mk["bookmaker"] == "Pinnacle" and "ou" not in mk
+    assert abs(sum(mk["1x2"]) - 1) < 1e-9 and mk["1x2"][0] > 0.5 > mk["1x2"][2]  # 45 dk onceki fiyat
+    assert service.market_probs(conn, None) is None

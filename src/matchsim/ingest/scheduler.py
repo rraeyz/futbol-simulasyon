@@ -127,8 +127,10 @@ def daily_job(conn: sqlite3.Connection, api: ApiFootball, scheduler=None) -> dic
 def precompute_job(conn: sqlite3.Connection) -> dict:
     """Gece: sezon ve turnuva simulasyonlari onceden hesaplanir; ekran hazir sonucu aninda gosterir."""
     from matchsim import service
+    from matchsim.eval import calibration
 
     try:
+        log.info("kalibrasyon: %s", calibration.refit(conn))  # sezon simulasyonundan once: yeni a kullanilir
         rep = service.precompute(conn)
     except Exception as e:  # toplayiciyi durdurmasin
         log.warning("on hesaplama yapilamadi: %s", e)

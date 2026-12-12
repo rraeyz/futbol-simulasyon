@@ -460,6 +460,10 @@ def _resolve_team(
     team_id = aliases.lookup(conn, source, name)
     if team_id is not None:
         return team_id
+    same = {r[0] for r in conn.execute("SELECT team_id FROM team_aliases WHERE source_key = ?", (name,))}
+    if len(same) == 1 and (not candidates or same <= set(candidates)):  # baska kaynakta ayni ad, tek takim
+        aliases.add(conn, same.pop(), source, name)
+        return aliases.lookup(conn, source, name)
     source_name, name = name, aliases._manual_name(source, name) or name
     where = f"id IN ({','.join('?' * len(candidates))})" if candidates else "national = 0"
     rows = conn.execute(f"SELECT id, name FROM teams WHERE {where}", tuple(candidates or ())).fetchall()

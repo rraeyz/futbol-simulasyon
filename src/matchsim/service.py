@@ -9,6 +9,7 @@ import numpy as np
 
 from matchsim import config
 from matchsim.db import aliases
+from matchsim.eval import calibration
 from matchsim.features import player_value
 from matchsim.features.typical_xi import lineup_for
 from matchsim.model import lineup_adjust
@@ -95,7 +96,7 @@ def _jsonable(x):
 
 def analyse(p: Prediction, match_type: str) -> dict:
     """Analitik sonuc (aninda): tum pazarlar, ilk yari/mac sonu, eleme ise tur atlama."""
-    m = analytic.score_matrix(p.lambda_home, p.lambda_away, p.rho)
+    m = calibration.apply(analytic.score_matrix(p.lambda_home, p.lambda_away, p.rho))
     out = {
         "markets": analytic.markets(m),
         "ht_ft": analytic.ht_ft(p.lambda_home, p.lambda_away),
@@ -297,7 +298,7 @@ def monte_carlo(conn, res: dict, progress=None) -> dict:
     # etkiler kapaliyken sonuc analitik matrisle birebir ortusur.
     x, y = np.indices(m.shape)
     m *= tau(x, y, np.full(m.shape, res["lambda_home"]), np.full(m.shape, res["lambda_away"]), res["rho"])
-    k = analytic.markets(m / m.sum())
+    k = analytic.markets(calibration.apply(m / m.sum()))
     res["mc"] = _jsonable({"n": len(hg), "markets": k, "effects": eff.__dict__})
     if res.get("id"):
         conn.execute("UPDATE simulations SET result_json = ? WHERE id = ?", (json.dumps(res), res["id"]))
@@ -356,6 +357,7 @@ COUPON_MARKETS = [
     ("2.5 Üst", lambda k: k["over_under"]["2.5"]["ust"]),
     ("2.5 Alt", lambda k: k["over_under"]["2.5"]["alt"]),
     ("3.5 Alt", lambda k: k["over_under"]["3.5"]["alt"]),
+    ("3.5 Üst", lambda k: k["over_under"]["3.5"]["ust"]),
     ("KG Var", lambda k: k["btts"]["var"]),
     ("KG Yok", lambda k: k["btts"]["yok"]),
 ]
@@ -534,7 +536,7 @@ def refresh_predictions(conn: sqlite3.Connection, hours: int = 48) -> dict:
     n = 0
     for m in upcoming(conn, days=max(1, hours // 24), limit=2000):
         p, lu = predict_full(conn, m["home_team_id"], m["away_team_id"], m["kickoff_utc"], match_id=m["id"])
-        k = analytic.markets(analytic.score_matrix(p.lambda_home, p.lambda_away, p.rho))
+        k = analytic.markets(calibration.apply(analytic.score_matrix(p.lambda_home, p.lambda_away, p.rho)))
         tier = max(p.tiers["home"][0], p.tiers["away"][0], key="ABCM".index)  # zayif olan belirler
         values = (
             p.model_version,
@@ -550,18 +552,19 @@ def refresh_predictions(conn: sqlite3.Connection, hours: int = 48) -> dict:
             json.dumps(_jsonable(k["top_scores"][:10])),
             tier,
             json.dumps(_jsonable(lu)),
+            p.rho,
         )
         cur = conn.execute(
             "UPDATE predictions SET model_version = ?, created_at_utc = ?, seed = ?, lambda_home = ?,"
             " lambda_away = ?, p_home = ?, p_draw = ?, p_away = ?, p_over25 = ?, p_btts = ?, scores_json = ?,"
-            " data_tier = ?, lineup_json = ? WHERE match_id = ? AND locked = 0",
+            " data_tier = ?, lineup_json = ?, rho = ? WHERE match_id = ? AND locked = 0",
             (*values, m["id"]),
         )
         if cur.rowcount == 0:
             conn.execute(
                 "INSERT INTO predictions (model_version, created_at_utc, seed, lambda_home, lambda_away,"
-                " p_home, p_draw, p_away, p_over25, p_btts, scores_json, data_tier, lineup_json, match_id)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " p_home, p_draw, p_away, p_over25, p_btts, scores_json, data_tier, lineup_json, rho,"
+                " match_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (*values, m["id"]),
             )
         n += 1
@@ -614,6 +617,31 @@ def prediction_log(conn: sqlite3.Connection) -> list[dict]:
                 d["market_rps"] = metrics.rps(analytic.shin([odds["Home"], odds["Draw"], odds["Away"]]), o)
         out.append(d)
     return out
+
+
+def market_probs(conn: sqlite3.Connection, match_id: int | None) -> dict | None:
+    """Maca en yakin mac oncesi oran (Pinnacle, yoksa ortalama), Shin ile marjdan arindirilmis olasilik."""
+    if match_id is None:
+        return None
+    for book in ("Pinnacle", "Ortalama"):
+        out = {}
+        for market, names in (("1x2", ("Home", "Draw", "Away")), ("ou", ("Over 2.5", "Under 2.5"))):
+            rows = dict(
+                conn.execute(
+                    "SELECT outcome, price FROM odds WHERE match_id = ? AND bookmaker = ? AND market = ?"
+                    " AND minutes_before_kickoff = (SELECT min(minutes_before_kickoff) FROM odds"
+                    " WHERE match_id = ? AND bookmaker = ? AND market = ? AND minutes_before_kickoff >= 0)",
+                    (match_id, book, market) * 2,
+                ).fetchall()
+            )
+            if all(n in rows for n in names):
+                out[market] = analytic.shin([rows[n] for n in names])
+        if "1x2" in out:
+            when = conn.execute(
+                "SELECT max(captured_at_utc) FROM odds WHERE match_id = ? AND bookmaker = ?", (match_id, book)
+            ).fetchone()[0]
+            return {"bookmaker": book, "captured_utc": when, **out}
+    return None
 
 
 UEFA_NAMES = {2: "Şampiyonlar Ligi", 3: "Avrupa Ligi", 848: "Konferans Ligi"}
