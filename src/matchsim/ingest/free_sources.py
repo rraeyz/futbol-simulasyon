@@ -16,7 +16,7 @@ import logging
 import os
 import sqlite3
 import time
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import requests
@@ -453,6 +453,78 @@ def _resolve_team(
     return hit[0]
 
 
+def _uefa_round(kickoff: datetime) -> str:
+    """Lig asamasi ocak sonunda biter; subattan sonraki maclar eleme turudur."""
+    season = season_start(kickoff.date())
+    return "League Stage" if kickoff.date().isoformat() < f"{season + 1}-02-01" else "Knockout"
+
+
+def load_odds_scores(conn: sqlite3.Connection) -> dict:
+    """The Odds API /scores: son 3 gunde biten UEFA maclarinin sonucu (tablo elle girilmeden guncel kalir).
+
+    Kredi korunur: bir turnuva icin ancak son 3 gunde sonucu eksik maci varsa istek atilir (2 kredi).
+    """
+    key = os.environ.get("ODDS_API_KEY")
+    if not key:
+        return {}
+    now = datetime.now(UTC)
+    out = {"sonuc": 0, "eslesmeyen": []}
+    for sport, league in ODDS_SPORTS.items():
+        if (
+            league not in UEFA_TITLES
+            or not conn.execute(
+                "SELECT 1 FROM matches WHERE competition = ? AND home_goals IS NULL"
+                " AND kickoff_utc < ? AND kickoff_utc >= ?",
+                (league, (now - timedelta(hours=2)).isoformat(), (now - timedelta(days=3)).isoformat()),
+            ).fetchone()
+        ):
+            continue
+        events = json.loads(
+            _download(
+                f"{ODDS_BASE}/{sport}/scores/?apiKey={key}&daysFrom=3",
+                f"{sport}_scores_{now:%Y%m%d%H}.json",
+                6,
+                conn,
+                "odds_api",
+            )
+            or "[]"
+        )
+        for ev in events:
+            if not ev.get("completed") or not ev.get("scores"):
+                continue
+            kickoff = datetime.fromisoformat(ev["commence_time"].replace("Z", "+00:00"))
+            ko = kickoff.isoformat(timespec="seconds")
+            home, away = _resolve_team(conn, ev["home_team"]), _resolve_team(conn, ev["away_team"])
+            if home is None or away is None:
+                out["eslesmeyen"] += [
+                    n for n, t in ((ev["home_team"], home), (ev["away_team"], away)) if t is None
+                ]
+                continue
+            goals = {sc["name"]: int(sc["score"]) for sc in ev["scores"]}
+            hg, ag = goals[ev["home_team"]], goals[ev["away_team"]]
+            mid = find_duplicate(conn, home, away, ko)
+            if mid is None:
+                _ensure_league(conn, league, UEFA_TITLES[league], "World", season_start(kickoff.date()))
+                conn.execute(
+                    "INSERT INTO matches (competition, season, round, kickoff_utc, home_team_id,"
+                    " away_team_id, status, home_goals, away_goals, source)"
+                    " VALUES (?, ?, ?, ?, ?, ?, 'FT', ?, ?, 'odds_api')",
+                    (league, season_start(kickoff.date()), _uefa_round(kickoff), ko, home, away, hg, ag),
+                )
+                out["sonuc"] += 1
+            elif conn.execute(
+                "UPDATE matches SET home_goals = ?, away_goals = ?, status = 'FT'"
+                " WHERE id = ? AND home_goals IS NULL",
+                (hg, ag, mid),
+            ).rowcount:
+                out["sonuc"] += 1
+    conn.commit()
+    if out["eslesmeyen"]:
+        log.warning("The Odds API sonuclari: eslesmeyen takimlar: %s", sorted(set(out["eslesmeyen"])))
+    log.info("The Odds API sonuclari: %s", out)
+    return out
+
+
 def load_odds_api(conn: sqlite3.Connection) -> dict:
     """The Odds API (ucretsiz anahtar): UEFA kalan fikstur (kredisiz) ve mac oncesi oranlar (gunde bir)."""
     key = os.environ.get("ODDS_API_KEY")
@@ -494,8 +566,8 @@ def load_odds_api(conn: sqlite3.Connection) -> dict:
                 _ensure_league(conn, league, UEFA_TITLES[league], "World", season_start(kickoff.date()))
                 mid = conn.execute(
                     "INSERT INTO matches (competition, season, round, kickoff_utc, home_team_id,"
-                    " away_team_id, status, source) VALUES (?, ?, 'League Stage', ?, ?, ?, 'NS', 'odds_api')",
-                    (league, season_start(kickoff.date()), ko, home, away),
+                    " away_team_id, status, source) VALUES (?, ?, ?, ?, ?, ?, 'NS', 'odds_api')",
+                    (league, season_start(kickoff.date()), _uefa_round(kickoff), ko, home, away),
                 ).lastrowid
                 out["fikstur"] += 1
             if kickoff <= now:

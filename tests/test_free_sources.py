@@ -196,3 +196,32 @@ def test_odds_api_links_existing_teams_and_stores_odds(conn, monkeypatch):
     assert tuple(m) == (3, gs, fb, "NS")
     assert conn.execute("SELECT count(*) FROM teams").fetchone()[0] == 2  # yeni takim acilmadi
     assert fs.load_odds_api(conn)["oran"] == 0  # ayni oran ikinci kez yazilmaz
+
+
+def test_odds_scores_fill_results_only_when_needed(conn, monkeypatch):
+    import json
+    from datetime import UTC, datetime, timedelta
+
+    gs = aliases.find_or_create(conn, "football_data_uk", "Galatasaray", "Galatasaray", "Turkey")
+    fb = aliases.find_or_create(conn, "football_data_uk", "Fenerbahce", "Fenerbahçe", "Turkey")
+    ko = (datetime.now(UTC) - timedelta(days=1)).replace(microsecond=0)
+    calls = []
+    ev = {
+        "commence_time": ko.isoformat().replace("+00:00", "Z"),
+        "completed": True,
+        "home_team": "Galatasaray",
+        "away_team": "Fenerbahce",
+        "scores": [{"name": "Galatasaray", "score": "2"}, {"name": "Fenerbahce", "score": "1"}],
+    }
+    monkeypatch.setattr(fs, "ODDS_SPORTS", {"soccer_uefa_europa_league": 3})
+    monkeypatch.setattr(fs, "_download", lambda *a, **k: calls.append(a[0]) or json.dumps([ev]))
+    monkeypatch.setenv("ODDS_API_KEY", "x")
+    assert fs.load_odds_scores(conn)["sonuc"] == 0 and not calls  # sonucu eksik mac yok: istek yok
+    conn.execute(
+        "INSERT INTO matches (competition, season, round, kickoff_utc, home_team_id, away_team_id, status)"
+        " VALUES (3, 2026, 'League Stage', ?, ?, ?, 'NS')",
+        (ko.isoformat(), gs, fb),
+    )
+    assert fs.load_odds_scores(conn)["sonuc"] == 1 and len(calls) == 1
+    row = conn.execute("SELECT home_goals, away_goals, status FROM matches").fetchone()
+    assert tuple(row) == (2, 1, "FT")
