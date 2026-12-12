@@ -104,3 +104,8 @@ simulation:
   red_card_own: 0.65         # kart sonrasi carpan; tum macta olculen 0,80 (kart ortalama mac ortasinda)
   red_card_opp: 1.40         # rakibin carpani; tum macta olculen 1,22
   lambda_sd: {A: 0.06, B: 0.08, C: 0.12, M: 0.18}   # lambda belirsizligi (log-normal, kademe basina)
+
+# Uygulama: son tarayici sekmesi kapaninca program ~1 dakika icinde kapanir. Kapaliysa program arka planda
+# calismaya (veri toplamaya) devam eder; kapatmak icin sol menudeki "Programi kapat".
+app:
+  close_with_tab: true

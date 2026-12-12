@@ -286,6 +286,33 @@ def suggest_coupon(
     return {"picks": sorted(chosen, key=lambda c: c["kickoff_utc"]), "p": total, "candidates": len(cands)}
 
 
+def standings(teams, played, base=None, base_played=None) -> dict:
+    """Guncel puan durumu: takim -> {rank, played, w, d, l, gf, ga, gd}; sira puan, averaj, atilan gole gore.
+
+    base: elle girilen tablo {takim: (puan, atilan, yenilen, galibiyet)}, base_played: {takim: oynanan}.
+    """
+    st = {t: {"played": 0, "w": 0, "d": 0, "l": 0, "gf": 0, "ga": 0, "pts": 0} for t in teams}
+    for t, (pts, gf, ga, w) in (base or {}).items():
+        n = (base_played or {}).get(t, 0)
+        d = pts - 3 * w
+        st[t].update(played=n, w=w, d=d, l=n - w - d, gf=gf, ga=ga, pts=pts)
+    for h, a, hg, ag in played:
+        for t, f, g in ((h, hg, ag), (a, ag, hg)):
+            r = st[t]
+            r["played"] += 1
+            r["gf"] += f
+            r["ga"] += g
+            key = "w" if f > g else "d" if f == g else "l"
+            r[key] += 1
+            r["pts"] += {"w": 3, "d": 1, "l": 0}[key]
+    order = sorted(teams, key=lambda t: (-st[t]["pts"], -(st[t]["gf"] - st[t]["ga"]), -st[t]["gf"]))
+    for i, t in enumerate(order, 1):
+        st[t]["rank"] = i
+        st[t]["gd"] = st[t]["gf"] - st[t]["ga"]
+        del st[t]["pts"]
+    return st
+
+
 def season_outlook(
     conn: sqlite3.Connection,
     competition: int,
@@ -350,8 +377,14 @@ def season_outlook(
         )
     ]
     table = []
+    now_table = standings(teams, played)
     for i, t in enumerate(res.teams):
-        row = {"team": names[t], "points": int(res.current_points[i]), "xpts": float(res.expected_points[i])}
+        row = {
+            "team": names[t],
+            **now_table[t],
+            "points": int(res.current_points[i]),
+            "xpts": float(res.expected_points[i]),
+        }
         for key, places in rules["places"].items():
             row[key] = float(res.prob(places)[i])
         table.append(row)
@@ -506,21 +539,25 @@ def tournament_outlook(
         Path(config.ROOT / "config" / "seasons" / "uefa_2026.yaml").read_text(encoding="utf-8")
     )
     lp = rules["league_phase"]
+    if len(teams) < lp["teams"]:  # sonucu olmayan turnuva (ör. AL ucretsiz kaynaklarda): tablo eksik
+        return {"too_few_teams": len(teams), "needed": lp["teams"]}
     lam = pair_matrix(conn, teams, as_of)
     lam = {k: (v[0], v[1]) for k, v in lam.items()}
     cfg = config.settings()["simulation"]
     res = tournament.simulate(teams, played, remaining, lam, n or cfg["n_season"], cfg["seed"], rules, base)
     names = {t: team_info(conn, t)["name"] for t in teams}
+    now_table = standings(teams, played, base, {r[0]: r[5] for r in snap} if base else None)
     table = [
         {
             "team": names[t],
+            **now_table[t],
             "points": int(res.current_points[i]),
             "xpts": float(res.expected_points[i]),
             **{k: float(v[i]) for k, v in res.probs.items()},
         }
         for i, t in enumerate(res.teams)
     ]
-    table.sort(key=lambda r: (-r["winner"], -r["xpts"]))
+    table.sort(key=lambda r: r["rank"])
     return {
         "competition": competition,
         "season": year,

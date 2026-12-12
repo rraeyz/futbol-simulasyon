@@ -42,6 +42,15 @@ def update_box() -> None:
             updater.start_update()
 
 
+@st.cache_resource
+def tab_watcher() -> bool:
+    """Surec basina bir kez: sekme kapaninca program da kapanir (kurulu surumde)."""
+    if updater.installed():
+        updater.watch_tabs()
+    return True
+
+
+tab_watcher()
 with st.sidebar:
     st.caption(f"Sürüm v{__version__}")
     update_box()

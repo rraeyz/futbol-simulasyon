@@ -268,3 +268,17 @@ def test_free_job_reports_errors_without_urls(conn, monkeypatch, tmp_path):
     monkeypatch.setattr(scheduler, "LAST_FREE_JOB", tmp_path / "son.json")
     rep = scheduler.free_job(conn)
     assert rep["kulup"] == "HATA: ConnectionError" and "GIZLI" not in (tmp_path / "son.json").read_text()
+
+
+def test_ssl_error_explains_without_key(conn, monkeypatch, tmp_path):
+    monkeypatch.setattr(fs.config, "RAW_DIR", tmp_path)
+
+    def bad_cert(*a, **k):
+        raise fs.requests.exceptions.SSLError("cert verify failed https://x/?apiKey=GIZLI")
+
+    monkeypatch.setattr(fs.requests, "get", bad_cert)
+    monkeypatch.setattr(fs.socket, "getaddrinfo", lambda *a: [(0, 0, 0, "", ("195.175.254.2", 443))])
+    with pytest.raises(RuntimeError) as e:
+        fs._download("https://www.example.com/a.csv?apiKey=GIZLI", "a.csv", 1, conn, "fdu")
+    msg = str(e.value)
+    assert "www.example.com" in msg and "195.175.254.2" in msg and "DNS" in msg and "GIZLI" not in msg

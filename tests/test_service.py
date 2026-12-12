@@ -236,3 +236,13 @@ def test_table_backtest_uses_only_past_results(conn, monkeypatch):
     (r,) = table_backtest.season(conn, 500, 2024, fractions=(0.5,), n=2000)
     assert r["as_of"] == "2024-09-07" and 0 <= r["sampiyona_verilen"] <= 1
     assert r["puan_hatasi_model"] >= 0 and -1 <= r["sira_korelasyonu"] <= 1
+
+
+def test_standings_table_from_results_and_manual_base():
+    played = [(1, 2, 2, 0), (2, 3, 1, 1), (3, 1, 0, 1)]
+    st = service.standings([1, 2, 3], played)
+    assert st[1] == {"played": 2, "w": 2, "d": 0, "l": 0, "gf": 3, "ga": 0, "rank": 1, "gd": 3}
+    assert (st[2]["rank"], st[3]["rank"]) == (3, 2) and st[2]["d"] == 1  # esit puan, averaj
+    base = {4: (10, 8, 3, 3)}  # elle girilen: 10 puan, 3 galibiyet -> 1 beraberlik
+    st = service.standings([1, 4], [(1, 4, 0, 0)], base, {4: 5})
+    assert st[4] == {"played": 6, "w": 3, "d": 2, "l": 1, "gf": 8, "ga": 3, "rank": 1, "gd": 5}

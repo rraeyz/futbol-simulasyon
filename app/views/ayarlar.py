@@ -250,3 +250,12 @@ with tab_view:
     tz = st.selectbox("Saat dilimi", zones, zones.index(cfg["timezone"]) if cfg["timezone"] in zones else 0)
     if tz != cfg["timezone"]:
         saved("timezone", tz)
+    close = st.toggle(
+        "Tarayıcı sekmesi kapanınca programı kapat",
+        cfg.get("app", {}).get("close_with_tab", True),
+        help="Açıksa son sekme kapandıktan yaklaşık 1 dakika sonra program kendiliğinden kapanır. Kapalıysa "
+        "program arka planda çalışıp veri toplamaya (maç önü oranlar, tahmin günlüğü) devam eder; "
+        "kapatmak için sol menüdeki 'Programı kapat'.",
+    )
+    if close != cfg.get("app", {}).get("close_with_tab", True):
+        saved("app.close_with_tab", close)

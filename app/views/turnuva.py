@@ -51,9 +51,19 @@ def outlook(comp_id: int, as_of: str) -> dict:
     return service.tournament_outlook(conn, comp_id, as_of)
 
 
+r = None
 if st.button("Simüle et", type="primary") or st.session_state.get("tour") == (comp, day):
     st.session_state["tour"] = (comp, day)
     r = outlook(comp, f"{day.isoformat()}T00:00:00+00:00")
+    if r and r.get("too_few_teams") is not None:
+        st.warning(
+            f"Lig aşamasında {r['needed']} takım olmalı; programda bu sezon için yalnızca "
+            f"{r['too_few_teams']} takımın maçı var (ücretsiz kaynaklarda bu turnuvanın sonuçları yok). "
+            "Güncel puan durumunu aşağıdaki 'Puan durumunu yapıştır' bölümünden girin; sonra yeniden "
+            "simüle edin."
+        )
+        r = None
+if r:
     st.markdown(
         f"**{year}-{year + 1}** · lig aşamasında {r['played']} maç oynandı, {r['remaining']} maç kaldı"
     )
@@ -73,8 +83,22 @@ if st.button("Simüle et", type="primary") or st.session_state.get("tour") == (c
         st.caption(
             "Eleme ağacının UEFA ekindeki çizimi okunamadı; ağaç 2024/25'te oynanan eşleşmelerden çıkarıldı."
         )
+    if r["played"] == 0:
+        st.warning(
+            "Bu turnuvanın oynanmış maç sonuçları ücretsiz kaynaklarda yok: puanlar sıfırdan başlıyor, "
+            "sonuçlar yanıltıcı olur. Güncel puan durumunu aşağıdaki 'Puan durumunu yapıştır' bölümünden "
+            "girin."
+        )
     labels = {
+        "rank": "Sıra",
         "team": "Takım",
+        "played": "O",
+        "w": "G",
+        "d": "B",
+        "l": "M",
+        "gf": "AG",
+        "ga": "YG",
+        "gd": "AV",
         "points": "Puan",
         "xpts": "Beklenen puan",
         "top8": "İlk 8",
@@ -94,7 +118,11 @@ if st.button("Simüle et", type="primary") or st.session_state.get("tour") == (c
         height=36 * 37,
         column_config={
             "Beklenen puan": st.column_config.NumberColumn(format="%.1f"),
-            **{v: pcol for k, v in labels.items() if k not in ("team", "points", "xpts")},
+            **{
+                v: pcol
+                for k, v in labels.items()
+                if k in ("top8", "top24", "r16", "qf", "sf", "final", "winner")
+            },
         },
     )
 
@@ -106,9 +134,12 @@ with st.expander("📋 Puan durumunu yapıştır (otomatik sonucu olmayan turnuv
         "simüle edilir."
     )
     text = st.text_area("Puan durumu", height=240, key=f"standings_{comp}", label_visibility="collapsed")
-    if st.button("Kaydet", disabled=not text.strip()):
+    # pasif dugme kullanma: metin kutusu tiklamayla onaylanir, pasif dugmede ilk tiklama bosa gider
+    if st.button("Kaydet"):
         rows, bad = service.parse_standings(text)
-        if bad:
+        if not text.strip():
+            st.warning("Önce puan durumunu kutuya yapıştırın.")
+        elif bad:
             st.error(
                 "Okunamayan ya da tutarsız satırlar (O = G+B+M ve puan = 3G+B olmalı):\n\n" + "\n\n".join(bad)
             )

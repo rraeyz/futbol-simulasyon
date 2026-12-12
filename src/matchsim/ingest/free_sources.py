@@ -13,9 +13,11 @@ import difflib
 import io
 import json
 import logging
+import socket
 import sqlite3
 import time
 from datetime import UTC, date, datetime, timedelta
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import requests
@@ -62,7 +64,10 @@ def _download(
         path.unlink()
     if path.exists() and (max_age_h is None or time.time() - path.stat().st_mtime < max_age_h * 3600):
         return path.read_bytes().decode("utf-8-sig", errors="replace")
-    resp = requests.get(url, headers=headers, timeout=60)
+    try:
+        resp = requests.get(url, headers=headers, timeout=60)
+    except requests.exceptions.SSLError as e:
+        raise RuntimeError(_ssl_hint(source, url)) from e
     repo.add_usage(conn, source)
     if resp.status_code == 404:
         return ""
@@ -73,6 +78,20 @@ def _download(
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(resp.content)
     return resp.content.decode("utf-8-sig", errors="replace")
+
+
+def _ssl_hint(source: str, url: str) -> str:
+    """Sertifika hatasi cogunlukla agdaki engelden gelir; kullaniciya adin nereye cozuldugunu soyler."""
+    host = urlsplit(url).hostname or "?"  # yalnizca ad: adresteki anahtar hata metnine girmesin
+    try:
+        ips = sorted({a[4][0] for a in socket.getaddrinfo(host, 443)})
+    except OSError:
+        ips = ["çözülemedi"]
+    return (
+        f"{source}: {host} ile güvenli bağlantı kurulamadı (sertifika doğrulanamadı; bu ağda ad "
+        f"{', '.join(ips)} adresine çözülüyor). İnternet sağlayıcısı siteyi engelliyor olabilir: "
+        "bilgisayarın DNS sunucusunu değiştirmeyi (ör. 1.1.1.1 veya 8.8.8.8) deneyin."
+    )
 
 
 def _is_html(content: bytes) -> bool:

@@ -563,64 +563,102 @@ def dynamic_tab(res: dict):
         st.caption(f"{res['mc']['n']:,} simülasyon. ".replace(",", ".") + ui.DISCLAIMER)
 
 
+COUPON_GROUPS = {
+    "Maç sonucu": {
+        "MS 1": lambda i, j: i > j,
+        "MS X": lambda i, j: i == j,
+        "MS 2": lambda i, j: i < j,
+    },
+    "Çifte şans": {
+        "1X": lambda i, j: i >= j,
+        "X2": lambda i, j: i <= j,
+        "12": lambda i, j: i != j,
+    },
+    "Alt / Üst": {
+        f"{line} {side}": (lambda i, j, t=t: i + j > t) if side == "Üst" else (lambda i, j, t=t: i + j < t)
+        for t, line in ((0.5, "0.5"), (1.5, "1.5"), (2.5, "2.5"), (3.5, "3.5"), (4.5, "4.5"))
+        for side in ("Alt", "Üst")
+    },
+    "Karşılıklı gol": {
+        "KG Var": lambda i, j: (i > 0) & (j > 0),
+        "KG Yok": lambda i, j: (i == 0) | (j == 0),
+    },
+}
+
+
+def coupon_options(res: dict) -> dict[str, dict]:
+    """Grup -> {secenek: skor matrisinde maske}; kesin skor icin en olasi skorlar."""
+    import numpy as np
+
+    m = np.array(res["matrix"])
+    i, j = np.indices(m.shape)
+    groups = {g: {k: f(i, j) for k, f in opts.items()} for g, opts in COUPON_GROUPS.items()}
+    groups["Kesin skor"] = {f"Skor {a}-{b}": (i == a) & (j == b) for a, b, _ in res["markets"]["top_scores"]}
+    return groups
+
+
 def coupon_box(res: dict):
     """Ayni mactaki secenekler skor matrisinden ortak hesaplanir; farkli maclar carpilir."""
     import numpy as np
 
-    preds = {
-        "MS 1": lambda i, j: i > j,
-        "MS X": lambda i, j: i == j,
-        "MS 2": lambda i, j: i < j,
-        "1X": lambda i, j: i >= j,
-        "X2": lambda i, j: i <= j,
-        "12": lambda i, j: i != j,
-        "1.5 Üst": lambda i, j: i + j > 1.5,
-        "2.5 Üst": lambda i, j: i + j > 2.5,
-        "3.5 Üst": lambda i, j: i + j > 3.5,
-        "1.5 Alt": lambda i, j: i + j < 1.5,
-        "2.5 Alt": lambda i, j: i + j < 2.5,
-        "3.5 Alt": lambda i, j: i + j < 3.5,
-        "KG Var": lambda i, j: i > 0 and j > 0,
-        "KG Yok": lambda i, j: i == 0 or j == 0,
-    }
-    for i, j, _ in res["markets"]["top_scores"]:  # kesin skor: en olası 10 skor
-        preds[f"Skor {i}-{j}"] = lambda x, y, i=i, j=j: x == i and y == j
+    m = np.array(res["matrix"])
+    groups = coupon_options(res)
+    masks = {k: v for g in groups.values() for k, v in g.items()}
     coupon = st.session_state.setdefault("coupon", {})
-    with st.expander("🎫 Kupon olasılığı hesapla"):
-        picks = st.multiselect(
-            "Bu maçtan seçenekler",
-            list(preds),
-            default=[p for p in coupon.get(res["id"], {}).get("picks", []) if p in preds],
-            key=f"cp_{res['id']}",
+    saved = coupon.get(res["id"], {}).get("picks", [])
+    label = f"{res['home']['name']} – {res['away']['name']}"
+    with st.expander("🎫 Kupon olasılığı hesapla", expanded=bool(coupon)):
+        st.caption(
+            f"Bu maçtan ({label}) seçenek ekleyin; her seçeneğin yanında modelin olasılığı yazar. "
+            "MS 1 ev sahibi, MS 2 deplasman takımıdır."
         )
-        m = np.array(res["matrix"])
-        if picks:
-            mask = np.array(
-                [[all(preds[p](i, j) for p in picks) for j in range(m.shape[1])] for i in range(m.shape[0])]
+        picks = []
+        for g, opts in groups.items():
+            picks += st.pills(
+                g,
+                list(opts),
+                format_func=lambda k: f"{k} · {ui.pct(float(m[masks[k]].sum()), 0)}",
+                selection_mode="multi",
+                default=[k for k in saved if k in opts],
+                key=f"cp_{res['id']}_{g}",
             )
-            coupon[res["id"]] = {
-                "picks": picks,
-                "p": float(m[mask].sum()),
-                "label": f"{res['home']['name']} – {res['away']['name']}",
-            }
+        if picks:
+            mask = np.logical_and.reduce([masks[k] for k in picks])
+            coupon[res["id"]] = {"picks": picks, "p": float(m[mask].sum()), "label": label}
         else:
             coupon.pop(res["id"], None)
-        if coupon:
-            total = 1.0
-            for v in coupon.values():
-                st.write(f"{v['label']}: {', '.join(v['picks'])} → **{ui.pct(v['p'])}**")
-                total *= v["p"]
-            st.markdown(
-                f"**Hepsinin birlikte tutma olasılığı: {ui.pct(total)}** · adil kupon oranı {ui.odds(total)}"
-            )
-            st.caption(
-                "Aynı maçtaki seçenekler skor dağılımından birlikte hesaplanır; farklı maçlar bağımsız "
-                "kabul edilip çarpılır. Örnek: dört tane %75'lik seçeneğin hepsinin tutma olasılığı "
-                "yaklaşık %32'dir. " + ui.DISCLAIMER
-            )
-            if st.button("Kuponu temizle"):
-                coupon.clear()
+        if not coupon:
+            return
+        st.divider()
+        st.markdown("**Kuponunuz**")
+        total = 1.0
+        for sid, v in list(coupon.items()):
+            c1, c2, c3 = st.columns([6, 2, 1], vertical_alignment="center")
+            c1.markdown(f"**{html.escape(v['label'])}**  \n{', '.join(v['picks'])}")
+            c2.markdown(f"{ui.pct(v['p'])} · oran {ui.odds(v['p'])}")
+            if c3.button("✕", key=f"cp_del_{sid}", help="Bu maçı kupondan çıkar"):
+                coupon.pop(sid)
+                for g in COUPON_GROUPS.keys() | {"Kesin skor"}:
+                    st.session_state.pop(f"cp_{sid}_{g}", None)
                 st.rerun()
+            total *= v["p"]
+        if any(v["p"] < 1e-9 for v in coupon.values()):
+            st.warning("Bir maçtaki seçenekler birlikte gerçekleşemez (ör. MS 1 ve MS 2); olasılık sıfır.")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Maç sayısı", len(coupon))
+        c2.metric("Hepsinin tutma olasılığı", ui.pct(total))
+        c3.metric("Adil kupon oranı", ui.odds(total))
+        st.caption(
+            "Aynı maçtaki seçenekler skor dağılımından birlikte hesaplanır (bağımsız sayılıp çarpılmaz); "
+            "farklı maçlar bağımsız kabul edilip çarpılır. Örnek: dört tane %75'lik seçeneğin hepsinin "
+            "tutma olasılığı yaklaşık %32'dir. Başka maç eklemek için o maçı açın. " + ui.DISCLAIMER
+        )
+        if st.button("Kuponu temizle"):
+            for sid in coupon:
+                for g in COUPON_GROUPS.keys() | {"Kesin skor"}:
+                    st.session_state.pop(f"cp_{sid}_{g}", None)
+            coupon.clear()
+            st.rerun()
 
 
 def scenario_box(res: dict) -> dict:

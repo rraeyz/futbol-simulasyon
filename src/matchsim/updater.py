@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import requests
@@ -68,3 +69,31 @@ def start_update() -> None:
         cmd = f"sleep 3; curl -fsSL {DOWNLOAD}/install.sh | sh -s -- --start"
         subprocess.Popen(["sh", "-c", cmd], start_new_session=True, stdout=out, stderr=out)
     shutdown()
+
+
+def watch_tabs(idle_s: float = 60, every_s: float = 10) -> None:
+    """Hic tarayici sekmesi bagli degilse idle_s sonra programi kapatir (Ayarlar'dan kapatilabilir).
+
+    Sayfa yenileme ya da kisa kopma kapatmaz; yalnizca kurulu surumde calisir.
+    """
+    from streamlit.runtime import Runtime
+
+    from matchsim import config
+
+    def loop() -> None:
+        empty_since = None
+        while True:
+            time.sleep(every_s)
+            if not config.settings().get("app", {}).get("close_with_tab", True):
+                empty_since = None
+                continue
+            # shortcut: Streamlit'in ic oturum yoneticisi (1.68); surum degisirse testi kirilir
+            if Runtime.instance()._session_mgr.num_active_sessions():
+                empty_since = None
+            elif empty_since is None:
+                empty_since = time.monotonic()
+            elif time.monotonic() - empty_since >= idle_s:
+                os.kill(os.getpid(), signal.SIGTERM)
+                return
+
+    threading.Thread(target=loop, daemon=True, name="sekme-izleyici").start()

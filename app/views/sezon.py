@@ -26,6 +26,19 @@ if not leagues:
     )
     st.stop()
 league = st.selectbox("Lig", list(label), format_func=label.get)
+STANDING = {
+    "rank": "Sıra",
+    "team": "Takım",
+    "played": "O",
+    "w": "G",
+    "d": "B",
+    "l": "M",
+    "gf": "AG",
+    "ga": "YG",
+    "gd": "AV",
+    "points": "Puan",
+    "xpts": "Beklenen puan",
+}
 LABELS = {
     "champion": "Şampiyon",
     "top2": "İlk 2",
@@ -76,8 +89,12 @@ if st.button("Simüle et", type="primary") or st.session_state.get("season_leagu
         st.caption(
             "Bu ligin puan eşitliği kuralları ayrıca yazılmadı; genel averaj ve atılan gol kullanıldı."
         )
-    df = pd.DataFrame(r["table"])
-    show = df.rename(columns={"team": "Takım", "points": "Puan", "xpts": "Beklenen puan", **LABELS})
+    df = pd.DataFrame(r["table"]).sort_values("rank")
+    st.caption(
+        "Tablo bugünkü puan durumuna göre dizili; beklenen puan ve olasılıklar sezon sonu içindir. "
+        "Başlığa tıklayarak yeniden sıralayabilirsiniz."
+    )
+    show = df[list(STANDING) + r["places"]].rename(columns={**STANDING, **LABELS})
     st.dataframe(
         show,
         hide_index=True,
