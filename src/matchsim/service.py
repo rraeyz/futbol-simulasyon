@@ -48,13 +48,18 @@ def predict_full(
     """
     p = predict(conn, home_id, away_id, kickoff_utc, neutral=neutral)
     lus = {s: lineup_for(conn, t, kickoff_utc, match_id) for s, t in (("home", home_id), ("away", away_id))}
-    xi = {}
+    xi, bench = {}, {}
     for s, lu in lus.items():
         if xis and xis.get(s):
             xi[s], lu["source"] = list(xis[s]), "Seçilen 11"
         else:
             xi[s] = [(r["player_id"], r["position"]) for r in lu["starters"]]
-    info = {"sources": {s: lu["source"] for s, lu in lus.items()}, "xi": xi, "applied": False}
+        bench[s] = [
+            (r["player_id"], r["position"])
+            for r in lu["subs"]
+            if (r["player_id"], r["position"]) not in xi[s]
+        ]
+    info = {"sources": {s: lu["source"] for s, lu in lus.items()}, "xi": xi, "bench": bench, "applied": False}
     beta = lineup_adjust.coefficients()
     if not any(beta.values()):
         return p, info
@@ -161,6 +166,12 @@ def monte_carlo(conn, res: dict, progress=None) -> dict:
     cfg = config.settings()["simulation"]
     worst = max(res["tiers"]["home"][0], res["tiers"]["away"][0])  # A < B < C < M
     eff = montecarlo.Effects(lambda_sd=cfg["lambda_sd"][worst])
+    lu = res.get("lineup") or {}
+    if lu.get("applied"):  # oyuncu degisikligi: kulube derinligi (kadro katmani aciksa)
+        values = player_value.player_values(conn, res["kickoff_utc"], [res["home"]["id"], res["away"]["id"]])
+        as_pairs = {s: [tuple(x) for x in v] for s, v in lu["xi"].items()}
+        bench = {s: [tuple(x) for x in v] for s, v in lu.get("bench", {}).items()}
+        eff.subs = lineup_adjust.sub_multipliers(values, as_pairs, bench)
     hs, as_ = [], []
     for i, n, (hg, ag) in montecarlo.chunks(
         res["lambda_home"], res["lambda_away"], cfg["n_match"], res["seed"], eff

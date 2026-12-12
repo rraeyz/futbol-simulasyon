@@ -140,3 +140,23 @@ def test_estimated_xi_replaces_injured_player(conn):
     ids = [r["player_id"] for r in lu["starters"]]
     assert lu["source"] == "Tahmini 11" and len(ids) == 11
     assert 110 not in ids and 111 in ids and "p110 → p111" in lu["note"]
+
+
+def test_substitutions_shift_late_goals_to_deeper_bench(conn):
+    from matchsim.sim import montecarlo
+
+    _db(conn)
+    v = player_value.player_values(conn, "2026-03-01T00:00:00+00:00")
+    xi = {s: player_value.match_xi(conn, 1, t) for s, t in (("home", 1), ("away", 2))}
+    home_xi = [(p, pos) if p != 110 else (111, "FW") for p, pos in xi["home"]]  # yildiz yedekte
+    late = lineup_adjust.late_xi(v, home_xi, [(110, "FW")])
+    assert (110, "FW") in late and (109, "FW") not in late  # zayif olan forvet cikar
+    beta = dict(zip(lineup_adjust.FEATURES, (0.5, 0.2, 0.3, 0.3), strict=True))
+    mh, ma = lineup_adjust.sub_multipliers(
+        v, {"home": home_xi, "away": xi["away"]}, {"home": [(110, "FW")], "away": [(211, "FW")]}, beta
+    )
+    assert mh > 1 > ma and mh * ma == pytest.approx(1.0)
+    eff = montecarlo.Effects(game_state=False, red_cards=False, subs=(mh, ma))
+    hg, ag = montecarlo.simulate(1.4, 1.2, 50_000, 1, eff)
+    h0, a0 = montecarlo.simulate(1.4, 1.2, 50_000, 1, montecarlo.OFF)
+    assert hg.mean() > h0.mean() and ag.mean() < a0.mean()

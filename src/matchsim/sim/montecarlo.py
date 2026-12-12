@@ -16,6 +16,7 @@ class Effects:
     game_state: bool = True
     red_cards: bool = True
     lambda_sd: float = 0.0
+    subs: tuple[float, float] = (1.0, 1.0)  # oyuncu degisikligi sonrasi (65. dk) lambda carpanlari
 
 
 OFF = Effects(game_state=False, red_cards=False, lambda_sd=0.0)
@@ -39,7 +40,7 @@ def simulate(lh: float, la: float, n: int, seed: int, effects: Effects = DEFAULT
     """
     cfg = config.settings()["simulation"]
     if effects.game_state or effects.red_cards:
-        eff = Effects(effects.game_state, effects.red_cards, 0.0)
+        eff = Effects(effects.game_state, effects.red_cards, 0.0)  # degisiklik etkisi pilotta yok
         ph, pa = _play(lh, la, PILOT, np.random.default_rng(seed + 99991), eff, minutes, cfg)
         scale = minutes / 90
         lh, la = lh * lh * scale / max(ph.mean(), 1e-9), la * la * scale / max(pa.mean(), 1e-9)
@@ -65,7 +66,10 @@ def _play(lh, la, n, rng, effects, minutes, cfg):
     mult_h = np.ones(n)
     mult_a = np.ones(n)
     p_red = cfg["red_card_per_match"] / cfg["slices"]
+    sub_from = cfg["slices"] * 65 // 90 if minutes >= 90 else 0  # 55-75. dk degisikliklerinin ortasi
     for k in range(slices):
+        if k == sub_from and effects.subs != (1.0, 1.0):
+            mult_h, mult_a = mult_h * effects.subs[0], mult_a * effects.subs[1]
         gh, ga = lh_n * share[k] * mult_h, la_n * share[k] * mult_a
         if effects.game_state:
             d = hg - ag

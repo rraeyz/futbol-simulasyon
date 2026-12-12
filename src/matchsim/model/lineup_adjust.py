@@ -49,3 +49,31 @@ def adjust(lh: float, la: float, d_home, d_away, beta: dict | None = None) -> tu
     mh = float(np.exp(features(d_home, d_away) @ b))
     ma = float(np.exp(features(d_away, d_home) @ b))
     return lh * mh, la * ma, [("Kadro (ev)", lh * mh - lh), ("Kadro (deplasman)", la * ma - la)]
+
+
+def late_xi(values, xi, bench, k: int = 3) -> list:
+    """55-75. dakika: en iyi k yedek, kendi mevkisindeki en zayif ilk 11 oyuncusunun yerine (daha iyiyse)."""
+    xi, n = list(xi), 0
+    for b in sorted(bench, key=lambda b: -values.r(*b)):
+        same = [x for x in xi if x[1] == b[1] and x[1] != "GK"]
+        worst = min(same, key=lambda x: values.r(*x), default=None)
+        if worst and values.r(*b) > values.r(*worst) and n < k:
+            xi[xi.index(worst)], n = b, n + 1
+    return xi
+
+
+def sub_multipliers(values, xi: dict, bench: dict, beta: dict | None = None) -> tuple[float, float]:
+    """Degisiklik sonrasi lambda carpanlari; toplam gol seviyesi korunur (her zamanki degisiklikler
+    lambda'nin icinde), yalnizca kulubesi daha derin takim one gecer."""
+    beta = beta or coefficients()
+    if not any(beta.values()) or any(len(xi.get(s, [])) != 11 or not bench.get(s) for s in ("home", "away")):
+        return 1.0, 1.0
+    b = np.array([beta[k] for k in FEATURES])
+    d = {
+        s: player_value.index(values, late_xi(values, xi[s], bench[s])) - player_value.index(values, xi[s])
+        for s in ("home", "away")
+    }
+    mh = float(np.exp(features(d["home"], d["away"]) @ b))
+    ma = float(np.exp(features(d["away"], d["home"]) @ b))
+    g = np.sqrt(mh * ma)
+    return mh / g, ma / g

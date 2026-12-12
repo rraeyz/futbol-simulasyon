@@ -401,7 +401,7 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 
 ### Faz 4 — Dinamik simülasyon ve ŞL/AL turnuvası (Hafta 8–9)
 
-- [x] Dakika bazlı Monte Carlo (skor durumu, kırmızı kart, λ belirsizliği; katsayılar 19.505 maçlık ilk yarı verisinden). Oyuncu değişikliği etkisi kadro verisi gelince (Faz 2'ye bağlı).
+- [x] Dakika bazlı Monte Carlo (skor durumu, kırmızı kart, λ belirsizliği; katsayılar 19.505 maçlık ilk yarı verisinden). Oyuncu değişikliği: 65. dakikadan sonra kulübe derinliği λ'ları göreli kaydırır (toplam gol korunur); kadro katmanı açıkken çalışır.
 - [x] Eleme kuralları (uzatma, penaltı, çift maç, tarafsız saha).
 - [x] ŞL/AL lig aşaması + eleme ağacı + kura simülasyonu (Ek B ağaç görseli okunamadı; ağaç 2024/25 eşleşmelerinden, `bracket_verified: false`).
 - [x] Bağlam faktörleri ablasyonla: dinlenme günü farkı ölçüldü (25.396 maç; 3+ gün eksik dinlenme −0,08 ± 0,05 gol, anlamlı değil, kupa maçları veride eksik) → kapalı. Seyahat/iklim/motivasyon/hoca için veri yok → kapalı.
