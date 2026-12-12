@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import sqlite3
 import threading
 import time
@@ -12,6 +13,8 @@ import requests
 
 from matchsim import config
 from matchsim.db import repo
+
+log = logging.getLogger("matchsim.provider")
 
 
 class ProviderError(RuntimeError):
@@ -95,6 +98,10 @@ class Provider:
         ident = url + "?" + json.dumps(params or {}, sort_keys=True)
         return self.raw_dir / f"{hashlib.sha256(ident.encode()).hexdigest()[:24]}.json"
 
+    def _key_error(self, content: bytes) -> str | None:
+        """Kaynak anahtar hatasini HTTP 200 govdesinde donduruyorsa aciklamasi (alt sinif doldurur)."""
+        return None
+
     def get(
         self,
         url: str,
@@ -102,24 +109,64 @@ class Provider:
         headers: dict | None = None,
         cache: bool = True,
         bulk: bool = False,
+        key_header: str | None = None,
     ) -> tuple[bytes, bool]:
-        """(govde, onbellekten_mi) dondurur. cache=False: degisken veri (oran, gunun fikstur)."""
+        """(govde, onbellekten_mi) dondurur. cache=False: degisken veri (oran, gunun fikstur).
+
+        key_header verilirse anahtar havuzu sirayla denenir: 401/403/429, govdedeki anahtar hatasi ya da
+        baglanti hatasinda siradaki anahtara gecilir (keypool).
+        """
+        from matchsim.ingest import keypool
+
         path = self._cache_path(url, params)
         if cache and path.exists():
             return path.read_bytes(), True
         if not self.has_key():
             raise MissingKeyError(f"{self.source}: {self.key_env} tanimli degil")
-        self._check_quota(bulk)
-        self.conn.commit()  # yazma kilidi hiz siniri ve ag beklenirken tutulmasin
-        self._throttle()
-        resp = requests.get(url, params=params, headers=headers, timeout=self.timeout)
-        repo.add_usage(self.conn, self.source)
-        if resp.status_code != 200:
-            raise ProviderError(f"{self.source}: HTTP {resp.status_code} {url}")
-        self.raw_dir.mkdir(parents=True, exist_ok=True)
-        if cache:
-            path.write_bytes(resp.content)
-        else:  # anlik goruntuyu zaman damgasiyla sakla, yeniden kullanma
-            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
-            path.with_name(f"{path.stem}_{stamp}.json").write_bytes(resp.content)
-        return resp.content, False
+        if self.key_env and key_header:
+            q = self.quota()
+            keys = keypool.usable(
+                self.conn,
+                self.source,
+                self.key_env,
+                q.get("daily_limit"),
+                q.get("bulk_stop_at") if bulk else None,
+            )
+            if not keys:
+                raise QuotaExceededError(f"{self.source}: kullanılabilir anahtar kalmadı (sınır/hata)")
+        else:
+            self._check_quota(bulk)
+            keys = [None]
+        errors = []
+        for key in keys:
+            self.conn.commit()  # yazma kilidi hiz siniri ve ag beklenirken tutulmasin
+            self._throttle()
+            h = {**(headers or {}), **({key_header: key} if key else {})}
+            try:
+                resp = requests.get(url, params=params, headers=h, timeout=self.timeout)
+            except (requests.ConnectionError, requests.Timeout) as e:
+                if key is None:
+                    raise
+                log.warning("%s: baglanti hatasi (%s), siradaki anahtar", self.source, type(e).__name__)
+                errors.append(type(e).__name__)
+                continue
+            repo.add_usage(self.conn, self.source)
+            if key:
+                repo.add_usage(self.conn, keypool.counter(self.source, key))
+            bad = keypool.HTTP_FAIL.get(resp.status_code) or (
+                self._key_error(resp.content) if resp.status_code == 200 else None
+            )
+            if key and bad:
+                keypool.mark(self.conn, self.source, key, bad)
+                errors.append(bad)
+                continue
+            if resp.status_code != 200:
+                raise ProviderError(f"{self.source}: HTTP {resp.status_code} {url}")
+            self.raw_dir.mkdir(parents=True, exist_ok=True)
+            if cache:
+                path.write_bytes(resp.content)
+            else:  # anlik goruntuyu zaman damgasiyla sakla, yeniden kullanma
+                stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+                path.with_name(f"{path.stem}_{stamp}.json").write_bytes(resp.content)
+            return resp.content, False
+        raise ProviderError(f"{self.source}: bütün anahtarlar başarısız ({'; '.join(errors)})")

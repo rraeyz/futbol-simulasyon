@@ -11,8 +11,9 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from matchsim import config
+from matchsim import config, keystore
 from matchsim.db import repo
+from matchsim.ingest import keypool
 from matchsim.ingest.providers.api_football import ApiFootball
 from matchsim.ingest.providers.base import MissingKeyError, ProviderError, QuotaExceededError
 
@@ -149,6 +150,14 @@ def status(conn: sqlite3.Connection, name: str) -> tuple[bool, str]:
         if q.get("limit_env") and config.env(q["limit_env"]):
             limit = int(config.env(q["limit_env"]))
         used = repo.usage_today(conn, src.quota_source)
+        if src.key_env:  # sinir anahtar basina (her hesabin kendi kotasi)
+            n, ok = (
+                len(keystore.pool(src.key_env)),
+                len(keypool.usable(conn, src.quota_source, src.key_env, limit)),
+            )
+            if not ok:
+                return False, f"bugün kullanılabilir anahtar yok ({n} anahtar, {used} istek)"
+            return True, f"hazır · {ok}/{n} anahtar · bugün {used} istek (anahtar başına {limit})"
         if limit is not None and used >= limit:
             return False, f"bugünkü kota doldu ({used}/{limit})"
         return True, f"hazır · bugün {used}/{limit} istek"

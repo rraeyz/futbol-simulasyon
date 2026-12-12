@@ -119,3 +119,21 @@ def test_probability_layers_coin_flip_group(monkeypatch):
     assert "Maç sonucu 1" in groups["Yazı tura"] and "Maç sonucu X" in groups["Düşük olasılık"]
     assert "2.5 Üst" in groups["Dengeli"] and "Çifte şans 1X" in groups["Yüksek olasılık"]
     assert sum(map(len, groups.values())) == 18  # her secenek tek grupta
+
+
+def test_settings_key_pool_list(tmp_path, monkeypatch):
+    from matchsim import keystore
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "a.sqlite")
+    monkeypatch.setattr(config, "LOCAL_SETTINGS_PATH", tmp_path / "settings.local.yaml")
+    monkeypatch.syspath_prepend(str(config.ROOT / "app"))
+    for n in ("API_FOOTBALL_KEY", "API_FOOTBALL_KEY_2"):
+        monkeypatch.setenv(n, "")  # keystore.save ortami degistirir; test sonunda geri alinir
+    keystore.save_pool("API_FOOTBALL_KEY", ["birinci-1111", "ikinci-2222"])
+    at = AppTest.from_file("../app/views/ayarlar.py", default_timeout=60).run()
+    assert not at.exception, at.exception
+    at.button(key="down_api_football_0").click().run()  # ilk anahtari asagi tasi
+    assert not at.exception, at.exception
+    assert keystore.pool("API_FOOTBALL_KEY") == ["ikinci-2222", "birinci-1111"]
+    at.button(key="del_api_football_1").click().run()
+    assert keystore.pool("API_FOOTBALL_KEY") == ["ikinci-2222"]

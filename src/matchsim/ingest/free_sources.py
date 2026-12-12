@@ -24,6 +24,7 @@ import requests
 
 from matchsim import config
 from matchsim.db import aliases, repo
+from matchsim.ingest import keypool
 from matchsim.ingest.fixtures import find_duplicate
 
 log = logging.getLogger("matchsim.free")
@@ -64,12 +65,7 @@ def _download(
         path.unlink()
     if path.exists() and (max_age_h is None or time.time() - path.stat().st_mtime < max_age_h * 3600):
         return path.read_bytes().decode("utf-8-sig", errors="replace")
-    conn.commit()  # yazma kilidi ag beklenirken tutulmasin (arayuz ayni veritabanini okuyor)
-    try:
-        resp = requests.get(url, headers=headers, timeout=60)
-    except requests.exceptions.SSLError as e:
-        raise RuntimeError(_ssl_hint(source, url)) from e
-    repo.add_usage(conn, source)
+    resp = _get_with_pool(conn, source, url, headers)
     if resp.status_code == 404:
         return ""
     if not resp.ok:  # adresi hata metnine koyma: bazi kaynaklarda anahtar adreste (loga dusmesin)
@@ -79,6 +75,48 @@ def _download(
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(resp.content)
     return resp.content.decode("utf-8-sig", errors="replace")
+
+
+# anahtarli kaynaklar: cagiran adreste/basliklarda ilk anahtari verir, havuzdaki digerleri onun yerine konur
+KEY_ENVS = {
+    "football_data_org": "FOOTBALL_DATA_ORG_KEY",
+    "odds_api": "ODDS_API_KEY",
+    "beyondelo": "BEYONDELO_KEY",
+}
+
+
+def _get_with_pool(conn: sqlite3.Connection, source: str, url: str, headers=None) -> requests.Response:
+    """Anahtar 401/403/429 ya da baglanti hatasi verirse havuzdaki siradaki anahtarla tekrar dener."""
+    env = KEY_ENVS.get(source)
+    primary = config.env(env) if env else None
+    keys = keypool.usable(conn, source, env) if primary else [None]
+    if not keys:
+        raise RuntimeError(f"{source}: kullanılabilir anahtar kalmadı (hepsi bugün hata verdi)")
+    for i, key in enumerate(keys):
+        last = i == len(keys) - 1
+        u, h = url, headers
+        if key:
+            u = url.replace(primary, key)
+            h = {k: v.replace(primary, key) for k, v in (headers or {}).items()}
+        conn.commit()  # yazma kilidi ag beklenirken tutulmasin (arayuz ayni veritabanini okuyor)
+        try:
+            resp = requests.get(u, headers=h, timeout=60)
+        except requests.exceptions.SSLError as e:
+            raise RuntimeError(_ssl_hint(source, url)) from e
+        except (requests.ConnectionError, requests.Timeout) as e:
+            if key is None or last:
+                raise
+            log.warning("%s: baglanti hatasi (%s), siradaki anahtar", source, type(e).__name__)
+            continue
+        repo.add_usage(conn, source)
+        if key:
+            repo.add_usage(conn, keypool.counter(source, key))
+            if resp.status_code in keypool.HTTP_FAIL:
+                keypool.mark(conn, source, key, keypool.HTTP_FAIL[resp.status_code])
+                if not last:
+                    continue
+        return resp
+    raise AssertionError("ulasilamaz")  # son anahtarin yaniti her zaman dondurulur
 
 
 def _ssl_hint(source: str, url: str) -> str:

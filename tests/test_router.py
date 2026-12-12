@@ -1,15 +1,15 @@
 from matchsim import config
 from matchsim.db import repo
-from matchsim.ingest import router
+from matchsim.ingest import keypool, router
 
 
 def test_order_and_fallback(conn, monkeypatch):
     monkeypatch.setattr(config, "env", lambda n: "x" if n in ("API_FOOTBALL_KEY", "SPORTMONKS_KEY") else None)
     names = [n for n, ok, _ in router.chain(conn, "fixtures") if ok]
     assert names == ["api_football"]  # sportmonks anahtarli ama baglayici dogrulanmadi -> atlanir
-    repo.add_usage(conn, "api_football", 100)
+    repo.add_usage(conn, keypool.counter("api_football", "x"), 100)  # sinir anahtar basina
     ok, why = router.status(conn, "api_football")
-    assert not ok and "kota doldu" in why
+    assert not ok and "kullanılabilir anahtar yok" in why
 
 
 def test_call_switches_source_on_quota(conn, monkeypatch):

@@ -17,9 +17,9 @@ class ApiFootball(Provider):
             body, _ = self.get(
                 f"{BASE}/{endpoint}",
                 params,
-                headers={"x-apisports-key": self.key or ""},
                 cache=cache,
                 bulk=bulk,
+                key_header="x-apisports-key",
             )
             data = json.loads(body)
             if not data.get("errors"):  # hata govdede, HTTP 200 ile gelir
@@ -29,6 +29,22 @@ class ApiFootball(Provider):
                 time.sleep(61)  # dakikalik sinir: bekle, tekrar dene
                 continue
             raise ProviderError(f"api_football {endpoint}: {data['errors']}")
+
+    def _key_error(self, content: bytes) -> str | None:
+        """Anahtar hatalari HTTP 200 ile govdede gelir ("access" askisi 2026-12-12 olculdu)."""
+        try:
+            errors = json.loads(content).get("errors")
+        except ValueError:
+            return None
+        if isinstance(errors, dict):
+            for field, label in (
+                ("access", "hesap askıda"),
+                ("token", "geçersiz anahtar"),
+                ("requests", "günlük kota doldu"),
+            ):
+                if field in errors:
+                    return label
+        return None
 
     def league(self, league_id: int) -> dict:
         """Lig ve sezonlari; her sezonun 'coverage' alani ucretsiz planda neyin geldigini soyler."""

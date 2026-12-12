@@ -4,7 +4,7 @@ import streamlit as st
 
 from matchsim import config, keystore, preview, updater
 from matchsim.db import repo
-from matchsim.ingest import connection, router, scheduler, soccerdata_adapter
+from matchsim.ingest import connection, keypool, router, scheduler, soccerdata_adapter
 
 conn = repo.connect()
 cfg = config.settings()
@@ -39,7 +39,14 @@ with tab_src:
     rows = []
     for name, src in router.SOURCES.items():
         ok, why = router.status(conn, name)
-        key = keystore.mask(config.env(src.key_env)) if src.key_env else "gerekmez"
+        n_keys = len(keystore.pool(src.key_env)) if src.key_env else 0
+        key = (
+            "gerekmez"
+            if not src.key_env
+            else f"{n_keys} anahtar"
+            if n_keys > 1
+            else keystore.mask(config.env(src.key_env))
+        )
         rows.append(
             {
                 "Kaynak": src.label,
@@ -51,32 +58,61 @@ with tab_src:
     st.dataframe(rows, hide_index=True, width="stretch")
 
     with st.container(border=True):
-        st.markdown("**Anahtar ekle / değiştir**")
+        st.markdown("**Anahtarlar**")
         keyed = {n: s for n, s in router.SOURCES.items() if s.key_env}
         name = st.selectbox("Kaynak", list(keyed), format_func=lambda n: keyed[n].label)
         src = keyed[name]
-        st.caption(src.note + (f" · Kayıt: {src.signup}" if src.signup else ""))
-        with st.form(f"key_{name}", border=False):
+        st.caption(
+            src.note
+            + (f" · Kayıt: {src.signup}" if src.signup else "")
+            + " · Birden fazla anahtar girilebilir: üstteki önce kullanılır; geçersiz, askıda ya da kotası "
+            "dolan anahtar (401/403/429) o gün atlanır ve sıradakine geçilir."
+        )
+        q = cfg["quota"].get(src.quota_source or "", {})
+        limit = q.get("daily_limit")
+        if q.get("limit_env") and config.env(q["limit_env"]):
+            limit = int(config.env(q["limit_env"]))
+        keys = keystore.pool(src.key_env)
+        if keys:
+            st.dataframe(keypool.rows(conn, name, src.key_env, limit), hide_index=True, width="stretch")
+        for i, k in enumerate(keys):
+            c0, c1, c2, c3, c4 = st.columns([3, 1, 1, 2, 1], vertical_alignment="center")
+            c0.write(f"{i + 1}. {keystore.mask(k)}")
+            if c1.button("↑", key=f"up_{name}_{i}", disabled=i == 0, help="Yukarı taşı"):
+                keys[i - 1], keys[i] = keys[i], keys[i - 1]
+                keystore.save_pool(src.key_env, keys)
+                st.rerun()
+            if c2.button("↓", key=f"down_{name}_{i}", disabled=i == len(keys) - 1, help="Aşağı taşı"):
+                keys[i + 1], keys[i] = keys[i], keys[i + 1]
+                keystore.save_pool(src.key_env, keys)
+                st.rerun()
+            if c3.button("Bağlantıyı test et", key=f"test_{name}_{i}"):
+                status, msg = connection.check(conn, src.key_env, k)
+                if status == "bagli":
+                    keypool.mark(conn, name, k, "", block=False)
+                elif status == "hata":
+                    keypool.mark(conn, name, k, msg)
+                {"bagli": st.success, "hata": st.error}.get(status, st.info)(f"{i + 1}. anahtar: {msg}")
+            if c4.button("Sil", key=f"del_{name}_{i}"):
+                keystore.save_pool(src.key_env, keys[:i] + keys[i + 1 :])
+                st.rerun()
+        with st.form(f"key_{name}", border=False, clear_on_submit=True):
             c1, c2 = st.columns([4, 1], vertical_alignment="bottom")
-            new = c1.text_input(
-                "Anahtar", type="password", placeholder=keystore.mask(config.env(src.key_env))
-            )
-            if c2.form_submit_button("Kaydet", type="primary", width="stretch"):
-                if new.strip():
-                    keystore.save(src.key_env, new)
-                    st.toast(f"{src.label} anahtarı kaydedildi")
+            new = c1.text_input("Yeni anahtar ekle", type="password")
+            if c2.form_submit_button("Ekle", type="primary", width="stretch"):
+                if not new.strip():
+                    st.warning("Anahtar boş.")
+                elif new.strip() in keys:
+                    st.warning("Bu anahtar zaten listede.")
+                else:
+                    keystore.save_pool(src.key_env, keys + [new])
+                    st.toast(f"{src.label} anahtarı eklendi")
                     st.rerun()
-                st.warning("Anahtar boş.")
-        b1, b2, _ = st.columns([1, 1, 4])
-        if b1.button("Bağlantıyı test et", disabled=not config.env(src.key_env)):
-            status, msg = connection.check(conn, src.key_env)
-            {"bagli": st.success, "hata": st.error}.get(status, st.info)(msg)
-        if b2.button("Anahtarı sil", disabled=not config.env(src.key_env)):
-            keystore.save(src.key_env, "")
-            st.rerun()
         if name == "api_football":
             limit = int(config.env("API_FOOTBALL_DAILY_LIMIT") or cfg["quota"]["api_football"]["daily_limit"])
-            new_limit = st.number_input("Günlük istek sınırı (ücretli planda artırın)", 1, 1_000_000, limit)
+            new_limit = st.number_input(
+                "Anahtar başına günlük istek sınırı (ücretli planda artırın)", 1, 1_000_000, limit
+            )
             if new_limit != limit:
                 keystore.save("API_FOOTBALL_DAILY_LIMIT", str(new_limit))
                 st.rerun()

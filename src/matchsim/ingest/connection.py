@@ -12,9 +12,9 @@ LLM = {
 }
 
 
-def check(conn, name: str) -> tuple[str, str]:
-    """(durum, mesaj); durum: 'bagli' | 'anahtar yok' | 'hata' | 'test yok'."""
-    key = config.env(name)
+def check(conn, name: str, key: str | None = None) -> tuple[str, str]:
+    """(durum, mesaj); durum: 'bagli' | 'anahtar yok' | 'hata' | 'test yok'. key: havuzdaki anahtar."""
+    key = key or config.env(name)
     if not key:
         return "anahtar yok", "Anahtar girilmemiş."
     try:

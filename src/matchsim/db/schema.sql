@@ -134,6 +134,15 @@ CREATE TABLE IF NOT EXISTS api_usage (
     requests INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (date_utc, source)
 );
+-- Anahtar havuzu: anahtar basina son hata (gecersiz/askida/kota). Anahtarin kendisi saklanmaz, kimligi saklanir.
+CREATE TABLE IF NOT EXISTS api_key_status (
+    source TEXT NOT NULL,
+    key_id TEXT NOT NULL,
+    date_utc TEXT NOT NULL,
+    status TEXT NOT NULL,
+    blocked INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (source, key_id)
+);
 -- Kullanicinin calistirdigi simulasyonlar; kullanici silene kadar durur.
 CREATE TABLE IF NOT EXISTS simulations (
     id INTEGER PRIMARY KEY,
