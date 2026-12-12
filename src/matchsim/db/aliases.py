@@ -243,6 +243,109 @@ def merge(conn: sqlite3.Connection, keep: int, drop: int) -> None:
         (drop, keep),
     )
     conn.execute("DELETE FROM team_aliases WHERE team_id = ?", (drop,))
-    conn.execute("DELETE FROM standings_base WHERE team_id = ?", (drop,))  # keep'in ayni turnuva satiri kalir
+    for table in ("standings_base", "elo"):  # keep'in ayni turnuva / ayni gun satiri kalir
+        conn.execute(f"DELETE FROM {table} WHERE team_id = ?", (drop,))
     conn.execute("DELETE FROM teams WHERE id = ?", (drop,))
     conn.commit()
+
+
+def _manual_pairs() -> list[tuple[str, str]]:
+    """config/team_aliases.yaml'daki butun ad -> kanonik ad eslemeleri (kaynak fark etmez)."""
+    if not MANUAL_NAMES.exists():
+        return []
+    data = yaml.safe_load(MANUAL_NAMES.read_text(encoding="utf-8")) or {}
+    return [(k, v) for m in data.values() for k, v in (m or {}).items() if isinstance(v, str)]
+
+
+def merge_duplicates(conn: sqlite3.Connection) -> int:
+    """Ayni kulubun iki kaydini birlestirir; birlestirilen sayisini dondurur.
+
+    Ayni kulup: normalize adi ayni ya da elle eslemede esit sayilan ('Sparta Prague' ~ 'Sparta Praha') ve
+    ulkesi ayni. Ulkesiz (UEFA macindan acilmis) kayit, ancak o adda tek ulke varsa ona katilir. Ayni mac
+    iki kez kaydedilmisse tek kayda indirilir. Iki kayit varken kaynaklar takimi bulamiyordu (iki aday).
+    """
+    parent: dict[str, str] = {}
+
+    def root(k: str) -> str:
+        while parent.get(k, k) != k:
+            k = parent[k]
+        return k
+
+    for a, b in _manual_pairs():
+        ra, rb = root(_key(a)), root(_key(b))
+        if ra != rb:
+            parent[ra] = rb
+    groups: dict[str, list] = {}
+    for r in conn.execute(
+        "SELECT t.id, t.name, t.country, coalesce(c.n, 0) AS n FROM teams t LEFT JOIN (SELECT team_id,"
+        " count(*) AS n FROM (SELECT home_team_id AS team_id FROM matches UNION ALL SELECT away_team_id"
+        " FROM matches) GROUP BY team_id) c ON c.team_id = t.id WHERE t.national = 0"
+    ):
+        groups.setdefault(root(_key(r["name"])), []).append(r)
+    merged = 0
+    for rows in groups.values():
+        countries = {r["country"] for r in rows if r["country"]}
+        for c in countries:
+            same = [r for r in rows if r["country"] == c or (r["country"] is None and len(countries) == 1)]
+            if len(same) < 2:
+                continue
+            keep = max(same, key=lambda r: (r["n"], -r["id"]))["id"]
+            for r in same:
+                if r["id"] != keep:
+                    merge(conn, keep, r["id"])
+                    merged += 1
+            _dedupe_matches(conn, keep)
+    conn.commit()
+    return merged
+
+
+def _dedupe_matches(conn: sqlite3.Connection, team_id: int) -> None:
+    """Takimin ayni macini (ayni eslesme, +-1 gun) tek kayitta toplar; kilitli tahminli kayit korunur."""
+    pairs = conn.execute(
+        "SELECT a.id, b.id FROM matches a JOIN matches b ON b.home_team_id = a.home_team_id"
+        " AND b.away_team_id = a.away_team_id AND b.id > a.id"
+        " AND abs(julianday(a.kickoff_utc) - julianday(b.kickoff_utc)) <= 1.1"
+        " WHERE ? IN (a.home_team_id, a.away_team_id)",
+        (team_id,),
+    ).fetchall()
+    gone: set[int] = set()
+    for a, b in pairs:
+        if a in gone or b in gone:
+            continue
+        locked = {
+            m
+            for (m,) in conn.execute(
+                "SELECT DISTINCT match_id FROM predictions WHERE locked = 1 AND match_id IN (?, ?)", (a, b)
+            )
+        }
+        if len(locked) == 2:  # dondurulmus tahmin silinemez (CLAUDE.md 0.3); iki kayit kalir
+            continue
+        keep, drop = (b, a) if b in locked else (a, b)
+        _merge_match(conn, keep, drop)
+        gone.add(drop)
+
+
+def _merge_match(conn: sqlite3.Connection, keep: int, drop: int) -> None:
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(matches)")]
+    k, d = (conn.execute("SELECT * FROM matches WHERE id = ?", (i,)).fetchone() for i in (keep, drop))
+    conn.execute("UPDATE matches SET api_id = NULL WHERE id = ?", (drop,))  # UNIQUE: keep'e tasinabilsin
+    if k["home_goals"] is None and d["home_goals"] is not None:  # sonuc ve durumu birlikte al
+        conn.execute(
+            "UPDATE matches SET home_goals = ?, away_goals = ?, status = ? WHERE id = ?",
+            (d["home_goals"], d["away_goals"], d["status"], keep),
+        )
+    if k["home_xg"] is None and d["home_xg"] is not None:
+        conn.execute(
+            "UPDATE matches SET home_xg = ?, away_xg = ?, xg_source = ? WHERE id = ?",
+            (d["home_xg"], d["away_xg"], d["xg_source"], keep),
+        )
+    skip = {"id", "home_team_id", "away_team_id", "kickoff_utc", "home_goals", "away_goals", "status"}
+    skip |= {"home_xg", "away_xg", "xg_source"}
+    for c in cols:
+        if c not in skip and k[c] is None and d[c] is not None:
+            conn.execute(f"UPDATE matches SET {c} = ? WHERE id = ?", (d[c], keep))
+    for table in ("lineups", "player_match_stats", "unavailable", "odds", "predictions"):
+        conn.execute(f"UPDATE OR IGNORE {table} SET match_id = ? WHERE match_id = ?", (keep, drop))
+        conn.execute(f"DELETE FROM {table} WHERE match_id = ?", (drop,))
+    conn.execute("UPDATE simulations SET match_id = ? WHERE match_id = ?", (keep, drop))
+    conn.execute("DELETE FROM matches WHERE id = ?", (drop,))

@@ -43,6 +43,10 @@ odds_api:                    # The Odds API adi -> kanonik ad (otomatik eslesmey
   Hapoel Beer Sheva: H. Beer-Sheva
   Torreense: SC União Torreense
   Union Saint-Gilloise: St. Gilloise
+  Atlético Madrid: Atletico Madrid   # 2026-12-12 kullanici loglari; kanonik adlar beyondELO listesinden
+  Brighton and Hove Albion: Brighton
+  Hapoel Be'er Sheva: H. Beer-Sheva
+  Inter Club d'Escaldes: Inter Escaldes
 
 standings:                   # elle yapistirilan puan durumundaki kisa adlar -> kanonik ad
   Ferencváros: Ferencvarosi TC

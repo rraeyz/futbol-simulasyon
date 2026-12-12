@@ -79,6 +79,7 @@ def migrate(conn: sqlite3.Connection) -> None:
     from matchsim.db import aliases
 
     aliases.drop_loose_aliases(conn)
+    aliases.merge_duplicates(conn)
     # eski surum canli maclarin anlik skorunu sonuc gibi kaydediyordu (API-Football 'goals' alani)
     conn.execute(
         "UPDATE matches SET home_goals = NULL, away_goals = NULL WHERE source = 'api_football'"
