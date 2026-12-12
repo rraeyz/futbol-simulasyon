@@ -43,6 +43,14 @@ def check(conn, name: str) -> tuple[str, str]:
             if r.status_code != 200:
                 return "hata", f"HTTP {r.status_code}: anahtar geçersiz ya da kapalı."
             return "bagli", f"Bağlı. Bu ay kalan kredi: {r.headers.get('x-requests-remaining', '?')}"
+        if name == "BEYONDELO_KEY":  # tek kucuk istek; gunluk 100'den duser
+            r = requests.get(
+                "https://public-api.beyondelo.com/v1/competitions", headers={"X-API-Key": key}, timeout=20
+            )
+            repo.add_usage(conn, "beyondelo")
+            if r.status_code != 200:
+                return "hata", f"HTTP {r.status_code}: anahtar geçersiz ya da kapalı."
+            return "bagli", f"Bağlı. Bugün kalan istek: {r.headers.get('X-RateLimit-Remaining', '?')}"
         if name == "OPENROUTER_API_KEY":
             r = requests.get(
                 "https://openrouter.ai/api/v1/key", headers={"Authorization": f"Bearer {key}"}, timeout=20

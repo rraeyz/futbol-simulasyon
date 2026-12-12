@@ -21,12 +21,18 @@ have = [
 ]
 if not have:
     st.info(
-        "Avrupa kupası fikstürü henüz yok. Ücretsiz kaynaklardan gelir (football-data.org ve The Odds API "
-        "anahtarlarıyla); Ayarlar → Veri kaynakları → 'Ücretsiz kaynaklardan verileri şimdi güncelle'."
+        "Avrupa kupası fikstürü henüz yok. Ücretsiz kaynaklardan gelir (football-data.org, The Odds API "
+        "ve beyondELO anahtarlarıyla); Ayarlar → Veri kaynakları → "
+        "'Ücretsiz kaynaklardan verileri şimdi güncelle'."
     )
     st.stop()
 c1, c2 = st.columns([3, 2])
 comp = c1.selectbox("Turnuva", have, format_func=service.UEFA_NAMES.get)
+if conn.execute("SELECT 1 FROM matches WHERE competition = ? AND source = 'beyondelo'", (comp,)).fetchone():
+    st.caption(  # CC BY 4.0 atif kosulu
+        "Sonuçların bir kısmı: [beyondELO](https://beyondelo.com), "
+        "[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); skorlar değiştirilmeden kullanıldı."
+    )
 year = conn.execute(
     "SELECT max(season) FROM matches WHERE competition = ? AND round LIKE 'League Stage%'", (comp,)
 ).fetchone()[0]

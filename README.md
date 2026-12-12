@@ -69,6 +69,7 @@ Varsayılan olarak her şey **ücretsiz ve anahtarsız** çalışır:
 | [Milli maç arşivi](https://github.com/martj42/international_results) (CC0) | 1872'den bu yana bütün milli maçlar |
 | [football-data.org](https://www.football-data.org/client/register) (isteğe bağlı, ücretsiz anahtar) | Şampiyonlar Ligi'nin güncel sonuçları ve kalan fikstürü |
 | [The Odds API](https://the-odds-api.com) (isteğe bağlı, ücretsiz anahtar, aylık 500 kredi) | Süper Lig ve Avrupa kupalarının maç öncesi oranları, Avrupa Ligi / Konferans Ligi fikstürü |
+| [beyondELO](https://beyondelo.com/developers) (isteğe bağlı, ücretsiz anahtar, 100 istek/gün; CC BY 4.0) | Şampiyonlar Ligi, Avrupa Ligi ve Konferans Ligi lig aşaması sonuçları. Veri: beyondELO (https://beyondelo.com), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); değiştirilmeden, takım adları programın takımlarıyla eşleştirilerek kullanılır |
 | [API-Football](https://www.api-football.com) (isteğe bağlı, ücretsiz plan 100 istek/gün) | Resmi 11, sakat/cezalı listesi, oyuncu istatistiği (kadro katmanı), maç öncesi oranlar, logolar |
 | [Anthropic](https://console.anthropic.com) / OpenAI (isteğe bağlı, ücretli) | Yalnızca maç önü yazısı; olasılık hesabına karışmaz |
 | [Google Gemini](https://aistudio.google.com) (isteğe bağlı, ücretsiz katmanı var) | Yalnızca maç önü yazısı; ücretsiz katmanda gönderilen tahmin özeti Google tarafından ürün geliştirmede kullanılabilir |

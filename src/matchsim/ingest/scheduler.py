@@ -147,6 +147,7 @@ def free_job(conn: sqlite3.Connection) -> dict:
         ("sampiyonlar_ligi", free_sources.load_football_data_org),  # anahtar yoksa bos doner
         ("oranlar", free_sources.load_odds_api),  # UEFA fiksturu + mac oncesi oranlar; anahtar yoksa bos
         ("uefa_sonuclari", free_sources.load_odds_scores),  # yalnizca sonucu eksik mac varsa (2 kredi)
+        ("beyondelo", free_sources.load_beyondelo),  # UEFA lig asamasi sonuclari; anahtar yoksa bos
     ):
         try:
             report[name] = fn(conn)

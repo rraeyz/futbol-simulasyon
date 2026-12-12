@@ -13,6 +13,7 @@ KEYS = {
     "SPORTMONKS_KEY": "Sportmonks",
     "THESTATSAPI_KEY": "TheStatsAPI",
     "ODDS_API_KEY": "The Odds API",
+    "BEYONDELO_KEY": "beyondELO",
     "ANTHROPIC_API_KEY": "Anthropic (Faz 5)",
     "OPENAI_API_KEY": "OpenAI (Faz 5)",
     "GEMINI_API_KEY": "Google Gemini (Faz 5)",

@@ -80,6 +80,16 @@ SOURCES = {
         "Ücretsiz anahtar (aylık 500 kredi): Süper Lig ve UEFA maç öncesi oranları + UEFA fikstürü.",
         "https://the-odds-api.com",
     ),
+    "beyondelo": Source(
+        "beyondELO",
+        "BEYONDELO_KEY",
+        ("results",),
+        True,
+        "Ücretsiz anahtar (100 istek/gün): Şampiyonlar Ligi, Avrupa Ligi ve Konferans Ligi lig aşaması "
+        "sonuçları günde bir yüklenir. Veri: beyondELO (https://beyondelo.com), CC BY 4.0.",
+        "https://beyondelo.com/developers",
+        "beyondelo",
+    ),
     "thestatsapi": Source(
         "TheStatsAPI", "THESTATSAPI_KEY", ("results", "player_stats"), False, "Uzun tarihsel veri (ücretli)."
     ),

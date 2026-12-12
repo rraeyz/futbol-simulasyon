@@ -31,6 +31,7 @@ SOURCES = {
     "intl": "Milli maçlar (martj42 arşivi)",
     "football_data_org": "Avrupa kupaları (football-data.org)",
     "odds_api": "Fikstür ve oranlar (The Odds API)",
+    "beyondelo": "Avrupa kupaları (beyondELO, CC BY 4.0)",
     "api_football": "API-Football",
 }
 st.subheader("Kaynak başına maç")

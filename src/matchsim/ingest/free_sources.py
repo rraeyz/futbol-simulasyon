@@ -643,3 +643,81 @@ def load_odds_api(conn: sqlite3.Connection) -> dict:
         )
     log.info("The Odds API: %s", out)
     return out
+
+
+BEYONDELO_BASE = "https://public-api.beyondelo.com/v1"
+BEYONDELO_COMPETITIONS = {"ucl": 2, "uel": 3, "uecl": 848}
+BEYONDELO_CREDIT = "beyondELO (https://beyondelo.com), CC BY 4.0"
+
+
+def load_beyondelo(conn: sqlite3.Connection) -> dict:
+    """beyondELO (ucretsiz anahtar, CC BY 4.0): guncel sezon UEFA lig asamasi sonuclari.
+
+    Gunde ~6 istek (turnuva basina 1-2 sayfa, 20 saat onbellek); sinir dakikada 10, gunde 100.
+    Yalnizca biten maclar gelir ve saat yok: yeni kayit gunun sonuna (23:00 UTC) yazilir, boylece ayni
+    gunun daha erken maclarinin tahminine sizmaz.
+    shortcut: eleme turlari alinmaz (uzatma golunun skora dahil olup olmadigi belgede yok); subatta bakilir.
+    """
+    key = config.env("BEYONDELO_KEY")
+    if not key:
+        return {}
+    season = season_start()
+    out = {"sonuc": 0, "eslesmeyen": []}
+    for code, league in BEYONDELO_COMPETITIONS.items():
+        page, rows = 1, []
+        while True:
+            data = json.loads(
+                _download(
+                    f"{BEYONDELO_BASE}/matches?competition={code}&season={season}-{season + 1}"
+                    f"&page={page}&per_page=100",
+                    f"{code}_{season}_p{page}.json",
+                    20,
+                    conn,
+                    "beyondelo",
+                    {"X-API-Key": key},
+                )
+                or "{}"
+            )
+            rows += data.get("data", [])
+            meta = data.get("meta", {})
+            if page * meta.get("per_page", 100) >= meta.get("total", 0):
+                break
+            page += 1
+        for m in rows:
+            if m.get("stage") != "League Phase" or m.get("home_score") is None:
+                continue
+            home, away = (_resolve_team(conn, m[s], source="beyondelo") for s in ("home", "away"))
+            if home is None or away is None:
+                out["eslesmeyen"] += [m[s] for s, t in (("home", home), ("away", away)) if t is None]
+                continue
+            ko = f"{m['date']}T23:00:00+00:00"
+            mid = find_duplicate(conn, home, away, ko)
+            if mid is None:
+                _ensure_league(conn, league, UEFA_TITLES[league], "World", season)
+                conn.execute(
+                    "INSERT INTO matches (competition, season, round, kickoff_utc, home_team_id,"
+                    " away_team_id, status, home_goals, away_goals, source)"
+                    " VALUES (?, ?, ?, ?, ?, ?, 'FT', ?, ?, 'beyondelo')",
+                    (
+                        league,
+                        season,
+                        f"League Stage - {m['matchday']}",
+                        ko,
+                        home,
+                        away,
+                        m["home_score"],
+                        m["away_score"],
+                    ),
+                )
+                out["sonuc"] += 1
+            elif conn.execute(
+                "UPDATE matches SET home_goals = ?, away_goals = ?, status = 'FT'"
+                " WHERE id = ? AND home_goals IS NULL",
+                (m["home_score"], m["away_score"], mid),
+            ).rowcount:
+                out["sonuc"] += 1
+    conn.commit()
+    if out["eslesmeyen"]:
+        log.warning("beyondELO: eslesmeyen takimlar: %s", sorted(set(out["eslesmeyen"])))
+    log.info("beyondELO: %s", out)
+    return out

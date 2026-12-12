@@ -282,3 +282,71 @@ def test_ssl_error_explains_without_key(conn, monkeypatch, tmp_path):
         fs._download("https://www.example.com/a.csv?apiKey=GIZLI", "a.csv", 1, conn, "fdu")
     msg = str(e.value)
     assert "www.example.com" in msg and "195.175.254.2" in msg and "DNS" in msg and "GIZLI" not in msg
+
+
+def test_beyondelo_pages_results_and_unmatched(conn, monkeypatch):
+    import json
+
+    gs = aliases.find_or_create(conn, "football_data_uk", "Galatasaray", "Galatasaray", "Turkey")
+    fb = aliases.find_or_create(conn, "football_data_uk", "Fenerbahce", "Fenerbahçe", "Turkey")
+    conn.execute(  # football-data.org'dan gelmis, sonucu henuz yok: guncellenir, ikinci kayit acilmaz
+        "INSERT INTO matches (competition, season, round, kickoff_utc, home_team_id, away_team_id, status)"
+        " VALUES (3, 2026, 'League Stage - 1', '2026-10-02T16:45:00+00:00', ?, ?, 'NS')",
+        (fb, gs),
+    )
+
+    def match(home, away, day, hs, as_, stage="League Phase", md=1):
+        return {
+            "date": day,
+            "stage": stage,
+            "matchday": md,
+            "home": home,
+            "away": away,
+            "home_score": hs,
+            "away_score": as_,
+        }
+
+    pages = {
+        1: [
+            match("Galatasaray", "Fenerbahce", "2026-11-06", 2, 1, md=4),
+            match("Fenerbahce", "Galatasaray", "2026-10-02", 0, 0),
+        ],
+        2: [
+            match("Uzak Kulup", "Galatasaray", "2026-12-11", 1, 1, md=6),
+            match("Galatasaray", "Fenerbahce", "2027-02-19", 3, 0, stage="Knockout Round Play-offs"),
+        ],
+    }
+    calls = []
+
+    def fake(url, name, *a, **k):
+        calls.append((url, a[-1]))
+        page = int(url.split("page=")[1].split("&")[0])
+        comp = url.split("competition=")[1].split("&")[0]
+        rows = pages[page] if comp == "uel" else []
+        return json.dumps(
+            {
+                "data": rows,
+                "meta": {
+                    "total": 4 if comp == "uel" else 0,
+                    "page": page,
+                    "per_page": 2 if comp == "uel" else 100,
+                },
+            }
+        )
+
+    monkeypatch.setattr(fs, "_download", fake)
+    monkeypatch.setattr(fs, "season_start", lambda *a: 2026)
+    monkeypatch.delenv("BEYONDELO_KEY", raising=False)
+    assert fs.load_beyondelo(conn) == {} and not calls  # anahtar yoksa istek yok
+    monkeypatch.setenv("BEYONDELO_KEY", "x")
+    out = fs.load_beyondelo(conn)
+    assert out == {"sonuc": 2, "eslesmeyen": ["Uzak Kulup"]}  # eslesmeyen sessizce atlanmaz, listelenir
+    assert all(h == {"X-API-Key": "x"} for _, h in calls) and len(calls) == 4  # uel 2 sayfa + ucl + uecl
+    rows = conn.execute(
+        "SELECT round, kickoff_utc, home_team_id, home_goals, away_goals, source FROM matches"
+        " ORDER BY kickoff_utc"
+    ).fetchall()
+    assert [tuple(r) for r in rows] == [
+        ("League Stage - 1", "2026-10-02T16:45:00+00:00", fb, 0, 0, None),
+        ("League Stage - 4", "2026-11-06T23:00:00+00:00", gs, 2, 1, "beyondelo"),
+    ]
