@@ -65,6 +65,8 @@ free_sources:
 
 # Istege bagli soccerdata kaynagi (Understat xG); kutuphane ayrica kurulur, Ayarlar'dan acilir.
 soccerdata: {enabled: false}
+# Istege bagli ESPN kaynagi: Super Lig ilk 11'i ve oyuncu istatistigi (anahtarsiz); yalniz bosluklari doldurur.
+espn: {enabled: false}
 
 collector:
   minutes_before_kickoff: 45

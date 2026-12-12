@@ -100,6 +100,15 @@ SOURCES = {
         "Kurulum: uv pip install soccerdata. Yanıt vermezse diğer kaynaklarla devam edilir.",
         "https://github.com/probberechts/soccerdata",
     ),
+    "espn": Source(
+        "ESPN (Süper Lig kadroları)",
+        None,
+        ("lineups", "player_stats"),
+        True,
+        "İsteğe bağlı: Süper Lig maçlarının ilk 11'i, yedekleri ve oyuncu istatistiği (gol, asist, şut, "
+        "kart, dakika; puan ve xG yok). Anahtarsız. Yalnızca boşlukları doldurur; API-Football verisi "
+        "gelirse onun yerini ona bırakır.",
+    ),
     "thestatsapi": Source(
         "TheStatsAPI", "THESTATSAPI_KEY", ("results", "player_stats"), False, "Uzun tarihsel veri (ücretli)."
     ),
@@ -134,6 +143,10 @@ def order(dtype: str) -> list[str]:
 def status(conn: sqlite3.Connection, name: str) -> tuple[bool, str]:
     """(kullanilabilir_mi, aciklama)."""
     src = SOURCES[name]
+    if name == "espn":
+        from matchsim.ingest import espn
+
+        return (True, "açık · ücretsiz") if espn.enabled() else (False, "kapalı (aşağıdan açılır)")
     if name == "soccerdata":
         from matchsim.ingest import soccerdata_adapter as sda
 

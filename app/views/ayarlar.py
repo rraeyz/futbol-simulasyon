@@ -4,7 +4,7 @@ import streamlit as st
 
 from matchsim import config, keystore, preview, updater
 from matchsim.db import repo
-from matchsim.ingest import connection, keypool, router, scheduler, soccerdata_adapter
+from matchsim.ingest import connection, espn, keypool, router, scheduler, soccerdata_adapter
 
 conn = repo.connect()
 cfg = config.settings()
@@ -117,6 +117,16 @@ with tab_src:
                 keystore.save("API_FOOTBALL_DAILY_LIMIT", str(new_limit))
                 st.rerun()
 
+    espn_on = st.toggle(
+        "ESPN kaynağını kullan (Süper Lig ilk 11'i ve oyuncu istatistiği)",
+        espn.enabled(),
+        help="Günlük güncellemede bitmiş Süper Lig maçlarının eksik ilk 11'i ve oyuncu istatistiği ESPN'den "
+        "doldurulur. API-Football'dan gelen veriye dokunulmaz; API-Football verisi sonradan gelirse ESPN "
+        "satırlarının yerini alır. Oyuncu yalnızca takımın bilinen kadrosuyla eşlenir; 11'in tamamı "
+        "eşlenmezse o takımın kadrosu yazılmaz.",
+    )
+    if espn_on != espn.enabled():
+        saved("espn.enabled", espn_on)
     sd_on = st.toggle(
         "soccerdata kaynağını kullan (Understat xG)",
         soccerdata_adapter.enabled(),
