@@ -687,7 +687,24 @@ def match_screen(sim_id: int):
         transparency_tab(res)
     with tabs[3]:
         dynamic_tab(res)
+    preview_box(res)
     coupon_box(res)
+
+
+def preview_box(res: dict):
+    with st.expander("📝 Maç önü yazısı"):
+        pv = res.get("preview")
+        if st.button("Yazıyı oluştur" if not pv else "Yeniden oluştur", key=f"pv_{res.get('id')}"):
+            with st.spinner("Yazı hazırlanıyor…"):
+                pv = service.write_preview(conn, res)["preview"]
+        if not pv:
+            st.caption(
+                "Sayılar yalnızca bu tahminden gelir. Ayarlar'da dil modeli seçiliyse metni o yazar; yazdığı "
+                "her sayı tahminle karşılaştırılır, uyuşmazsa şablon metin kullanılır."
+            )
+            return
+        st.markdown(pv["text"])
+        st.caption(f"Kaynak: {pv['source']}" + (f" · {pv['note']}" if pv.get("note") else ""))
 
 
 sim = st.session_state.get("sim") or (

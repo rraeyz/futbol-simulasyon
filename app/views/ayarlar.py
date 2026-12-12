@@ -10,8 +10,8 @@ conn = repo.connect()
 cfg = config.settings()
 st.title("Ayarlar")
 
-tab_src, tab_sim, tab_collect, tab_view = st.tabs(
-    ["Veri kaynakları", "Simülasyon", "Veri toplama", "Görünüm"]
+tab_src, tab_sim, tab_collect, tab_text, tab_view = st.tabs(
+    ["Veri kaynakları", "Simülasyon", "Veri toplama", "Analiz yazısı", "Görünüm"]
 )
 
 
@@ -141,6 +141,56 @@ with tab_collect:
             saved("collector.minutes_before_kickoff", mins)
     size = sum(f.stat().st_size for f in config.DATA_DIR.rglob("*") if f.is_file()) / 1e6
     st.caption(f"Veri klasörü: `{config.DATA_DIR}` · {size:.0f} MB")
+
+# --- Analiz yazisi (Faz 5) ---------------------------------------------------------------------
+with tab_text:
+    pv = cfg["preview"]
+    st.caption(
+        "Maç önü yazısı varsayılan olarak şablondan üretilir (ücretsiz). Bir dil modeli seçerseniz metni o "
+        "yazar; olasılık hesabına karışmaz, yazdığı her sayı tahminle karşılaştırılır ve uyuşmazsa metin "
+        "reddedilir. Harcama aşağıdaki aylık sınırı geçmez."
+    )
+    names = {"none": "Yok (şablon metin)", "anthropic": "Anthropic (Claude)", "openai": "OpenAI"}
+    envs = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
+    month = conn.execute(
+        "SELECT coalesce(sum(usd), 0) FROM llm_usage WHERE created_utc LIKE strftime('%Y-%m', 'now') || '%'"
+    ).fetchone()[0]
+    st.metric("Bu ayki harcama", f"{month:.2f} $ / {float(pv['monthly_limit_usd']):.2f} $".replace(".", ","))
+    with st.form("preview"):
+        prov = st.selectbox(
+            "Sağlayıcı", list(names), list(names).index(pv["provider"]), format_func=names.get
+        )
+        c1, c2 = st.columns(2)
+        limit = c1.number_input("Aylık üst sınır ($)", 0.0, 100.0, float(pv["monthly_limit_usd"]), 0.5)
+        model = c2.text_input(
+            "Model", pv["model"].get(prov, "") if prov in envs else "", disabled=prov not in envs
+        )
+        c1, c2 = st.columns(2)
+        price = pv["price_per_mtok"].get(prov, [0.0, 0.0]) if prov in envs else [0.0, 0.0]
+        p_in = c1.number_input(
+            "Girdi fiyatı ($ / 1M token)", 0.0, 200.0, float(price[0]), disabled=prov not in envs
+        )
+        p_out = c2.number_input(
+            "Çıktı fiyatı ($ / 1M token)", 0.0, 500.0, float(price[1]), disabled=prov not in envs
+        )
+        key = st.text_input(
+            "Anahtar",
+            type="password",
+            placeholder=keystore.mask(config.env(envs[prov])) if prov in envs else "gerekmez",
+            disabled=prov not in envs,
+        )
+        if st.form_submit_button("Kaydet", type="primary"):
+            if prov in envs:
+                if key.strip():
+                    keystore.save(envs[prov], key)
+                config.save_local(f"preview.model.{prov}", model.strip())
+                config.save_local(f"preview.price_per_mtok.{prov}", [p_in, p_out])
+            config.save_local("preview.monthly_limit_usd", limit)
+            saved("preview.provider", prov)
+    if pv["provider"] == "openai":
+        st.caption(
+            "OpenAI için model adını ve güncel fiyatı sağlayıcının sayfasından girin; fiyat 0 ise kullanılmaz"
+        )
 
 # --- Gorunum ------------------------------------------------------------------------------------
 with tab_view:

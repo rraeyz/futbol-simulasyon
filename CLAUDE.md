@@ -418,7 +418,7 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 - [ ] Talep üzerine global veri yükleme (`backfill.py`).
 - [ ] RAPM oyuncu değeri.
 - [ ] İsteğe bağlı web sürümü (sadece olasılıklar, ham veri yok).
-- [ ] Otomatik maç önü analiz yazıları, iki aşamalı:
+- [x] Otomatik maç önü analiz yazıları, iki aşamalı (`preview.py`; Anthropic yolu sahte yanıtla test edildi, OpenAI yolu anahtar olmadığı için canlı denenmedi):
     - **Kural:** dil modeli olasılık hesabına asla karışmaz. Bütün sayılar Python motorunun JSON çıktısından gelir; dil modeli sadece bu JSON'u okuyup yorumlar.
     - **Doğrulama:** üretilen metindeki her sayı JSON ile otomatik karşılaştırılır; uyuşmayan sayı varsa metin reddedilir ve yeniden üretilir ya da yayınlanmaz.
     - **Sağlayıcı:** Ayarlar'da Anthropic veya OpenAI anahtarı varsa o kullanılır ve aylık harcama üst sınırına uyulur; anahtar yoksa şablon tabanlı metin (dil modeli yok) üretilir. Sistem iki durumda da çalışır.
@@ -477,6 +477,7 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 | 2026-12-11 | Dinamik simülasyon katsayıları veriden: ilk yarı payı 0,446, geride +%15, önde −%3, kırmızı kart ×0,65 / ×1,40; etkiler beklenen golü değiştirmez | 19.505 maç (ilk yarı skoru + Pinnacle kapanış oranından çözülen λ) |
 | 2026-12-11 | Dixon-Coles eğitim hedefi: %50 gol + %50 xG (yoksa isabetli şut × lig gol/şut oranı) | 10 lig: 2024/25 RPS 0,2004 → 0,1995, 2025/26 0,2037 → 0,2033; Brier Ü/A 0,2436 → 0,2420 ve 0,2465 → 0,2447 |
 | 2026-12-12 | Kullanıcıyla bütün yazışma (ara mesajlar dahil) Türkçe | Kullanıcı kararı (kesin) |
+| 2026-12-12 | Maç önü yazısında Claude için resmi `anthropic` paketi (varsayılan model `claude-opus-5-5`, düşük efor; Ayarlar'dan değiştirilebilir); OpenAI için doğrudan HTTP | Anthropic'in resmi istemcisi; yazı varsayılan olarak şablondan, ücretsiz |
 | 2026-12-11 | Dinlenme günü bağlam terimi kapalı | Ablasyon: etki küçük ve anlamsız (−0,08 ± 0,05 gol), kupa maçları veride eksik |
 
 ---

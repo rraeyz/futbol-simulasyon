@@ -189,6 +189,17 @@ def monte_carlo(conn, res: dict, progress=None) -> dict:
     return res
 
 
+def write_preview(conn, res: dict) -> dict:
+    """Mac onu yazisi (sablon ya da dil modeli, sayilar denetlenmis); sonucu gecmise yazar."""
+    from matchsim import preview
+
+    res["preview"] = preview.write(conn, res)
+    if res.get("id"):
+        conn.execute("UPDATE simulations SET result_json = ? WHERE id = ?", (json.dumps(res), res["id"]))
+        conn.commit()
+    return res
+
+
 def history(conn, limit: int = 50) -> list[dict]:
     rows = conn.execute(
         "SELECT id, result_json FROM simulations ORDER BY id DESC LIMIT ?", (limit,)

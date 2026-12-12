@@ -12,6 +12,7 @@ dependencies = [
     "streamlit>=1.46",
     "numpy>=2.0",
     "scipy>=1.13",
+    "anthropic>=2.20.0",
 ]
 
 [project.scripts]

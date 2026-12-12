@@ -161,3 +161,14 @@ CREATE TABLE IF NOT EXISTS standings_base (
     captured_utc TEXT NOT NULL,
     UNIQUE (competition, season, team_id)
 );
+
+-- Dil modeli harcamasi (Faz 5 mac onu yazilari; aylik ust sinir icin)
+CREATE TABLE IF NOT EXISTS llm_usage (
+    id INTEGER PRIMARY KEY,
+    created_utc TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    usd REAL NOT NULL
+);
