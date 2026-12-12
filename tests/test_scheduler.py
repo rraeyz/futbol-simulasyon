@@ -73,3 +73,27 @@ def test_daily_job(conn):
     # ikinci calisma ayni istatistigi tekrar cekmez
     scheduler.daily_job(conn, api, sched)
     assert api.calls.count(("stats", 1)) == 1
+
+
+def test_player_backfill_resumes_after_quota(conn):
+    from matchsim.ingest import backfill
+    from matchsim.ingest import fixtures as store
+    from matchsim.ingest.providers.base import QuotaExceededError
+
+    for fid, day in ((77, "01"), (78, "08")):
+        store.upsert_fixture(
+            conn,
+            make_fixture(fid, season=2024, status="FT", goals=(1, 0), date=f"2024-10-{day}T17:00:00+00:00"),
+        )
+
+    class Limited(FakeApi):
+        def player_stats(self, fid):
+            if len([c for c in self.calls if c[0] == "stats"]) >= 1:
+                raise QuotaExceededError("toplu kota doldu")
+            return super().player_stats(fid)
+
+    r = backfill.load_player_stats(conn, Limited({}), 203, 2024)
+    assert r == {"matches": 1, "left": 1, "complete": False}
+    api = FakeApi({})
+    assert backfill.load_player_stats(conn, api, 203, 2024) == {"matches": 1, "left": 0, "complete": True}
+    assert api.calls == [("stats", 78)]  # ilk mac tekrar cekilmez

@@ -48,3 +48,28 @@ def load_season(conn: sqlite3.Connection, api: ApiFootball, league: int, season:
                 gap += 1
             fid += step
     return {"method": "scan", "matches": found, "complete": True}
+
+
+def load_player_stats(conn: sqlite3.Connection, api: ApiFootball, league: int, season: int) -> dict:
+    """Bitmis maclarin oyuncu istatistigi (mac basi 1 toplu istek, onbellekli); kota dolunca durur,
+    ertesi gun kaldigi yerden devam eder. Kadro katmaninin kalibrasyonu bu veriyle yapilir."""
+    has_ids = conn.execute(
+        "SELECT 1 FROM matches WHERE competition = ? AND season = ? AND api_id IS NOT NULL", (league, season)
+    ).fetchone()
+    if not has_ids:
+        load_season(conn, api, league, season)
+    todo = conn.execute(
+        "SELECT id, api_id FROM matches WHERE competition = ? AND season = ? AND api_id IS NOT NULL"
+        " AND home_goals IS NOT NULL AND id NOT IN (SELECT match_id FROM player_match_stats)"
+        " ORDER BY kickoff_utc",
+        (league, season),
+    ).fetchall()
+    done = 0
+    for m in todo:
+        try:
+            store.store_player_stats(conn, m["id"], api.player_stats(m["api_id"]))
+        except QuotaExceededError as e:
+            log.info("oyuncu istatistigi kotada durdu: %s", e)
+            return {"matches": done, "left": len(todo) - done, "complete": False}
+        done += 1
+    return {"matches": done, "left": 0, "complete": True}

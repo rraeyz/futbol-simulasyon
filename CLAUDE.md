@@ -411,11 +411,13 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 
 **Kapı ölçümü (2026-12-11):** etkiler kapalıyken dinamik mod analitikle örtüşüyor (`tests/test_sim_consistency.py`); etkiler açıkken de beklenen gol λ'da kalıyor (pilot düzeltme). Ligler arası: 2024/25 ŞL/AL 540 maçta RPS 0,2137 (ülke ofsetiyle; ofsetsiz 0,2199).
 
+**Tablo testi (2026-12-12, `matchsim table-backtest`, sızıntısız):** 6 lig (Süper Lig, PL, La Liga, Serie A, Bundesliga, Ligue 1) × 2023-24 ve 2024-25; sezonun %25 / %50 / %75'inde başlatılan 4.000 tekrarlık simülasyon sezon sonuyla kıyaslandı. Takım başına sezon sonu puan hatası: %25'te model 7,23 / naif (şimdiki puan ortalamasıyla devam) 9,49 (12/12 testte model iyi); %50'de 5,10 / 5,75 (10/12); %75'te 3,30 / 3,42 (6/12, başa baş). Sıra korelasyonu 0,80 → 0,90 → 0,94; gerçek şampiyona verilen ortalama olasılık %47 → %61 → %81. ŞL/AL 2024-25 lig aşaması (hafta hafta): ilk 8 Brier ŞL 0,153 → 0,045, AL 0,173 → 0,064 (sabit tahmin 0,173); ilk 24 Brier ŞL 0,133 → 0,017. Kupa sahipleri düşük olasılıkla başladı (PSG lig aşamasını 15. bitirdi, %1; Tottenham AL'de %5–18).
+
 ### Faz 5 — Genişleme (Hafta 10+, her kalem kullanıcı onayıyla tek tek açılır)
 
 - [x] Çok lig + milli takımlar (football-data.co.uk + milli maç arşivi, kotasız).
 - [x] Kolay kurulum: Windows `.exe`, Linux `install.sh`, GitHub Release iş akışı.
-- [ ] Talep üzerine global veri yükleme (`backfill.py`).
+- [x] Talep üzerine global veri yükleme (`backfill.py`): sezon fikstürü + bitmiş maçların oyuncu istatistiği (`collector.player_backfill`, kalan toplu kotayla, kesilirse ertesi gün devam). API-Football hesabı askıda olduğu için canlı çalıştırılamadı.
 - [ ] RAPM oyuncu değeri.
 - [ ] İsteğe bağlı web sürümü (sadece olasılıklar, ham veri yok).
 - [x] Otomatik maç önü analiz yazıları, iki aşamalı (`preview.py`; Anthropic yolu sahte yanıtla test edildi, OpenAI yolu anahtar olmadığı için canlı denenmedi):

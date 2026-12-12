@@ -73,6 +73,8 @@ collector:
                          35, 36, 37, 536, 960]
   stats_competitions: [203]   # ertesi gun oyuncu istatistigi (once sadece Super Lig)
   backfill_competitions: [203] # guncel sezonun tum fiksturu (ucretsiz planda kimlik taramasi)
+  # Kadro katmani kalibrasyonu icin bitmis maclarin oyuncu istatistigi (mac basi 1 istek, kalan toplu kotayla)
+  player_backfill: [[203, 2026], [203, 2025], [203, 2024], [203, 2023]]
   # SL/AL takimlarinin yerel ligleri (Elo ve lig parametreleri icin). Kimlikler /leagues istegiyle dogrulandi.
   # ENG, ESP, ITA, GER, FRA, POR, NED, BEL, SCO, AUT, SUI, GRE, CZE, DEN, POL, CRO
   history_leagues: [39, 140, 135, 78, 61, 94, 88, 144, 179, 218, 207, 197, 345, 119, 106, 210]

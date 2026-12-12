@@ -112,7 +112,7 @@ def store_lineups(conn: sqlite3.Connection, match_id: int, lineups: list) -> int
 
 def store_player_stats(conn: sqlite3.Connection, match_id: int, teams: list) -> int:
     """/fixtures/players yaniti: oyuncu basina dakika, gol, sut, pas, savunma, kaleci ve mac puani."""
-    n = 0
+    n, touched = 0, []
     for side in teams:
         team_id = aliases.lookup(conn, "api_football", side["team"]["id"])
         for item in side["players"]:
@@ -152,7 +152,15 @@ def store_player_stats(conn: sqlite3.Connection, match_id: int, teams: list) -> 
                     team_id,
                 ),
             )
+            touched.append(pid)
             n += 1
+    # oyuncunun takimi = en son macindaki takim (eski sezon verisi sonradan cekilse de guncel takim kalir)
+    conn.executemany(
+        "UPDATE players SET team_id = coalesce((SELECT s.team_id FROM player_match_stats s"
+        " JOIN matches m ON m.id = s.match_id WHERE s.player_id = players.id AND s.team_id IS NOT NULL"
+        " ORDER BY m.kickoff_utc DESC LIMIT 1), team_id) WHERE id = ?",
+        [(p,) for p in touched],
+    )
     conn.commit()
     return n
 
