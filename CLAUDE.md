@@ -418,8 +418,8 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 - [x] Çok lig + milli takımlar (football-data.co.uk + milli maç arşivi, kotasız).
 - [x] Kolay kurulum: Windows `.exe`, Linux `install.sh`, GitHub Release iş akışı.
 - [x] Talep üzerine global veri yükleme (`backfill.py`): sezon fikstürü + bitmiş maçların oyuncu istatistiği (`collector.player_backfill`, kalan toplu kotayla, kesilirse ertesi gün devam). API-Football hesabı askıda olduğu için canlı çalıştırılamadı.
-- [ ] RAPM oyuncu değeri.
-- [ ] İsteğe bağlı web sürümü (sadece olasılıklar, ham veri yok).
+- [ ] RAPM oyuncu değeri. (Engelli: oyuncu-dakika verisi gerekiyor; `player_backfill` veriyi biriktirdikten sonra.)
+- [ ] İsteğe bağlı web sürümü (sadece olasılıklar, ham veri yok). (Kullanıcı kararı bekliyor: barındırma gerektirir, Bölüm 1 "sunucu yok" kuralına dokunur.)
 - [x] Otomatik maç önü analiz yazıları, iki aşamalı (`preview.py`; Anthropic yolu sahte yanıtla test edildi, OpenAI yolu anahtar olmadığı için canlı denenmedi):
     - **Kural:** dil modeli olasılık hesabına asla karışmaz. Bütün sayılar Python motorunun JSON çıktısından gelir; dil modeli sadece bu JSON'u okuyup yorumlar.
     - **Doğrulama:** üretilen metindeki her sayı JSON ile otomatik karşılaştırılır; uyuşmayan sayı varsa metin reddedilir ve yeniden üretilir ya da yayınlanmaz.
