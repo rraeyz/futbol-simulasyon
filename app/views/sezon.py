@@ -77,7 +77,11 @@ def pin_editor(r: dict) -> None:
         st.caption("Sabitlenen maç oynanmışsa yok sayılır. Sabit varken sonuçlar 'senaryo'dur.")
 
 
-if st.button("Simüle et", type="primary") or st.session_state.get("season_league") == league:
+if (
+    st.button("Simüle et", type="primary")
+    or st.session_state.get("season_league") == league
+    or service.precomputed(conn, "season", league) is not None  # gece hesaplandi: dugmesiz gosterilir
+):
     st.session_state["season_league"] = league
     r = outlook(league, tuple(st.session_state.get("pins", {}).get(league, [])))
     st.markdown(

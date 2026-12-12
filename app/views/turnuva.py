@@ -60,7 +60,11 @@ def outlook(comp_id: int, as_of: str) -> dict:
 
 
 r = None
-if st.button("Simüle et", type="primary") or st.session_state.get("tour") == (comp, day):
+if (
+    st.button("Simüle et", type="primary")
+    or st.session_state.get("tour") == (comp, day)
+    or service.precomputed(conn, "tournament", comp, f"{day.isoformat()}T00:00:00+00:00") is not None
+):
     st.session_state["tour"] = (comp, day)
     r = outlook(comp, f"{day.isoformat()}T00:00:00+00:00")
     if r and r.get("too_few_teams") is not None:

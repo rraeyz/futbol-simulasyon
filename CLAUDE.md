@@ -136,6 +136,7 @@ match_simulator/
 | football-data.co.uk | 33 lig (Avrupa'nın 17 ligi + 16 ek lig), güncel sezon dahil sonuçlar; bazı liglerde xG; Pinnacle ve ortalama kapanış oranları | Ücretsiz, anahtarsız, kotasız (CSV) | Sonuç verisinin ana kaynağı; piyasa kıyası |
 | martj42/international_results (CC0) | 1872'den beri bütün milli maçlar | Ücretsiz, anahtarsız (GitHub'daki CSV) | Milli takım Elo'su |
 | Open-Meteo | Maç saati hava durumu | Ticari olmayan kullanımda ücretsiz | İklim faktörü |
+| beyondELO (ücretsiz anahtar) | ŞL/AL/KL maç sonuçları, kulüp Elo'su; CC BY 4.0, atıf zorunlu | 10 istek/dakika, 100 istek/gün | Avrupa kupası sonuçları (isteğe bağlı) |
 | Kullanıcı girişi | Kadro, oyuncu puanı (1–10) | — | Kademe M |
 
 **İstek bütçesi:**
@@ -449,8 +450,10 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 
 - ~~Güncel sezon verisi ücretsiz planda geliyor mu?~~ Toplu sorguyla hayır, maç kimliğiyle evet (Faz 0 ölçümü). Sonuçlar artık football-data.co.uk'tan güncel geliyor.
 - API-Football oran güncelleme sıklığı: ölçüm yarım kaldı (hesap 2026-12-11 16:15'te askıya alındı). Piyasa kıyası football-data.co.uk kapanış oranlarıyla yapılıyor.
-- ClubElo kapsamı (TFF 1. Lig dahil): `api.clubelo.com` hem buluttan hem kullanıcının bilgisayarından çalışmıyor (2026-12-12; site açılıyor, veri API'si yanıt vermiyor). Ülke ofsetli kendi Elo'muz kullanılıyor.
-- football-data.co.uk kullanıcının ağında `SSLError` veriyor (2026-12-12). Sunucunun sertifika zinciri sağlam (SSL Labs A, certifi ile doğrulandı); büyük olasılıkla internet sağlayıcısı engeli. Program hatada adın hangi adrese çözüldüğünü gösterip DNS değişikliği öneriyor.
+- ClubElo kapsamı (TFF 1. Lig dahil): `api.clubelo.com` hem buluttan hem kullanıcının bilgisayarından (VPN dahil) çalışmıyor (2026-12-12; bulutta 503, `clubelo.com/API` ana sayfaya yönleniyor). Site sayfaları kazınmaz. Ülke ofsetli kendi Elo'muz kullanılıyor; Avrupa kupası sonuçları için beyondELO eklendi.
+- ~~football-data.co.uk kullanıcının ağında `SSLError` veriyor.~~ İnternet sağlayıcısı engeli; kullanıcı VPN ile çözdü (2026-12-12, 47.485 maç yüklendi).
+- Değerlendirilip kullanılmayan kaynaklar (2026-12-12): elofootball.com (API yok, robots.txt toplu çekimi engelliyor); soccerdata'nın FBref ve Sofascore sınıfları (kazıma, Bölüm 0.2 yasak); Understat (kazıma, Süper Lig yok); OpenFootball ve StatsBomb açık verisi (eski / seyrek turnuvalar). Transfermarkt veri setleri (Transfermarkt kazımasından türetilmiş) ve ESPN'in belgelenmemiş JSON'u kullanım koşulları belirsiz: kullanıcı kararı bekliyor.
+- Hava durumu (Open-Meteo): stat koordinatı verisi yok; bağlam terimi zaten ablasyonsuz kapalı. Stat listesi bulununca bakılır.
 
 ## 12. Karar günlüğü
 
@@ -488,6 +491,11 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 | 2026-12-12 | Programı kapatmak: son tarayıcı sekmesi kapanınca 60 sn sonra kendiliğinden kapanır (Ayarlar → Görünüm'den kapatılabilir), yan menüde "Programı kapat", uygulama menüsünde/Başlat menüsünde kapatma kısayolu | Kullanıcı isteği: her seferinde `pkill` gerekmesin |
 | 2026-12-12 | Sezon ve Avrupa kupaları tablolarında bugünkü puan durumu (O, G, B, M, AG, YG, AV, puan); takım listesi eksik turnuva (ör. AL) çökmez, puan durumu yapıştırmaya yönlendirir | Kullanıcı isteği |
 | 2026-12-12 | Kupon hesabı: seçenekler gruplu ve olasılıklı düğmeler, kuponda maç başına satır ve çıkarma, çelişen seçimde uyarı | Kullanıcı isteği |
+| 2026-12-12 | Dixon-Coles ρ, λ'lar bulunduktan sonra gerçek tam sayı skorlardan yeniden tahmin edilir | Kesirli (gol + xG) hedefte ρ sınıra (−0,25) dayanıp beraberliği şişiriyordu; 6 lig 2024-25 RPS 0,20187 → 0,20152, log-loss toplamı 5,928 → 5,907; 2025-26 RPS 0,20118 → 0,20103 |
+| 2026-12-12 | Dinamik Monte Carlo skor matrisi Dixon-Coles τ ile yeniden ağırlıklanır | Etkiler kapalıyken dinamik mod analitikle örtüşmüyordu (ρ yalnız analitikte vardı); test eklendi |
+| 2026-12-12 | Maç ekranında takımların son 5 maçı ve 1-X-2 / Ü/A için %80 belirsizlik aralığı; Performans'ta kademe ve maç tipine göre döküm, kümülatif RPS, kilitli tahmin kalibrasyonu | Kullanıcı isteği ve dış eleştiri (Gemini); Bölüm 7 raporlama kuralı |
+| 2026-12-12 | Sezon ve turnuva simülasyonları gece önceden hesaplanır (`data/onhesap/`); veri değişince eski hesap kullanılmaz | Bölüm 8 ("her gece arka planda önceden hesaplanır"); sezon simülasyonu ~8 sn sürüyordu |
+| 2026-12-12 | beyondELO (ücretsiz anahtar, CC BY 4.0) isteğe bağlı kaynak olarak eklendi: ŞL/AL/KL lig aşaması sonuçları; atıf README ve Turnuva sayfasında | Kullanıcı önerdi; Avrupa Ligi / Konferans Ligi sonuçlarının başka ücretsiz kaynağı yok. Eleme turları alınmıyor (uzatma golü skora dahil mi belgede yok) |
 | 2026-12-11 | Dinlenme günü bağlam terimi kapalı | Ablasyon: etki küçük ve anlamsız (−0,08 ± 0,05 gol), kupa maçları veride eksik |
 
 ---
