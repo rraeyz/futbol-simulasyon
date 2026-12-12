@@ -449,7 +449,8 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 
 - ~~Güncel sezon verisi ücretsiz planda geliyor mu?~~ Toplu sorguyla hayır, maç kimliğiyle evet (Faz 0 ölçümü). Sonuçlar artık football-data.co.uk'tan güncel geliyor.
 - API-Football oran güncelleme sıklığı: ölçüm yarım kaldı (hesap 2026-12-11 16:15'te askıya alındı). Piyasa kıyası football-data.co.uk kapanış oranlarıyla yapılıyor.
-- ClubElo kapsamı (TFF 1. Lig dahil): bulut ortamından `api.clubelo.com` zaman aşımı/503 veriyor; kullanıcının bilgisayarında denenmeli. Yerine ülke ofsetli kendi Elo'muz kullanılıyor.
+- ClubElo kapsamı (TFF 1. Lig dahil): `api.clubelo.com` hem buluttan hem kullanıcının bilgisayarından çalışmıyor (2026-12-12; site açılıyor, veri API'si yanıt vermiyor). Ülke ofsetli kendi Elo'muz kullanılıyor.
+- football-data.co.uk kullanıcının ağında `SSLError` veriyor (2026-12-12). Sunucunun sertifika zinciri sağlam (SSL Labs A, certifi ile doğrulandı); büyük olasılıkla internet sağlayıcısı engeli. Program hatada adın hangi adrese çözüldüğünü gösterip DNS değişikliği öneriyor.
 
 ## 12. Karar günlüğü
 
@@ -483,6 +484,10 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 | 2026-12-12 | Maç önü yazısına Google Gemini eklendi (varsayılan `gemini-3.8-flash`, REST `generateContent`); ücretsiz katmanda fiyat 0 kabul edilir | Kullanıcı isteği: ücretsiz dil modeli seçeneği |
 | 2026-12-12 | Maç önü yazısına OpenRouter eklendi (varsayılan `openrouter/free`); model seçimi her sağlayıcının model listesinden, OpenRouter fiyatı listeden otomatik | Kullanıcı isteği |
 | 2026-12-12 | API-Football: yeni anahtar 08:32 UTC'de açıktı (ücretsiz plan), toplayıcının ~27 isteğinden sonra 08:37'de yeniden askıya alındı; askı sırasında güncel sezon kimlik taraması çalışıyordu. Neden doğrulanamadı (site belgeleri otomatik okumaya 403); toplayıcı durduruldu, kullanıcı panelden bakacak | Ölçüm |
+| 2026-12-12 | Sürüm numarası arayüzde; kurulum betikleri kurulu sürümü denetler (aynıysa indirmez, eskiyse eski → yeni yazar); program içinden güncelleme denetimi ve otomatik güncelleme | Kullanıcı isteği |
+| 2026-12-12 | Programı kapatmak: son tarayıcı sekmesi kapanınca 60 sn sonra kendiliğinden kapanır (Ayarlar → Görünüm'den kapatılabilir), yan menüde "Programı kapat", uygulama menüsünde/Başlat menüsünde kapatma kısayolu | Kullanıcı isteği: her seferinde `pkill` gerekmesin |
+| 2026-12-12 | Sezon ve Avrupa kupaları tablolarında bugünkü puan durumu (O, G, B, M, AG, YG, AV, puan); takım listesi eksik turnuva (ör. AL) çökmez, puan durumu yapıştırmaya yönlendirir | Kullanıcı isteği |
+| 2026-12-12 | Kupon hesabı: seçenekler gruplu ve olasılıklı düğmeler, kuponda maç başına satır ve çıkarma, çelişen seçimde uyarı | Kullanıcı isteği |
 | 2026-12-11 | Dinlenme günü bağlam terimi kapalı | Ablasyon: etki küçük ve anlamsız (−0,08 ± 0,05 gol), kupa maçları veride eksik |
 
 ---
