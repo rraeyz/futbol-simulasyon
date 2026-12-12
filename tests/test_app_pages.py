@@ -137,3 +137,22 @@ def test_settings_key_pool_list(tmp_path, monkeypatch):
     assert keystore.pool("API_FOOTBALL_KEY") == ["ikinci-2222", "birinci-1111"]
     at.button(key="del_api_football_1").click().run()
     assert keystore.pool("API_FOOTBALL_KEY") == ["ikinci-2222"]
+
+
+def test_settings_browser_box_and_sidebar_errors(tmp_path, monkeypatch):
+    from matchsim.ingest import scheduler
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "b.sqlite")
+    monkeypatch.setattr(config, "LOCAL_SETTINGS_PATH", tmp_path / "settings.local.yaml")
+    monkeypatch.syspath_prepend(str(config.ROOT / "app"))
+    config.save_local("soccerdata.whoscored", True)
+    at = AppTest.from_file("../app/views/ayarlar.py", default_timeout=60).run()
+    assert not at.exception, at.exception
+    assert any("Tarayıcı" in m.value for m in at.markdown)
+    monkeypatch.setattr(scheduler, "LAST_FREE_JOB", tmp_path / "son.json")
+    (tmp_path / "son.json").write_text(
+        '{"utc": "2026-12-12T00:00:00+00:00", "report": {"fbref": {"hatalar": ["x"]}}}'
+    )
+    page = AppTest.from_file("../app/views/veri_durumu.py", default_timeout=60).run()
+    assert not page.exception, page.exception
+    assert any("fbref: x" in e.value for e in page.error)

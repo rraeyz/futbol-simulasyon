@@ -53,12 +53,19 @@ if last.exists():
     info = json.loads(last.read_text(encoding="utf-8"))
     when = pd.Timestamp(info["utc"]).tz_convert(tz).strftime("%d.%m.%Y %H:%M")
     st.subheader(f"Son ücretsiz veri güncellemesi · {when}")
+    errors, warnings = scheduler.problems(info["report"])
+    for e in errors:
+        st.error(e)
+    if warnings:
+        with st.expander(f"Uyarılar ve notlar ({len(warnings)})"):
+            for w in warnings:
+                st.caption(w)
+    failed = {e.split(":")[0] for e in errors}
     for step, result in info["report"].items():
-        if isinstance(result, str) and result.startswith("HATA"):
-            st.error(f"{step}: {result}")
-        else:
-            n = sum(v for v in result.values() if isinstance(v, int)) if isinstance(result, dict) else result
-            st.caption(f"✅ {step}: {n} yeni kayıt")
+        if step in failed or (isinstance(result, str) and result.startswith("HATA")):
+            continue
+        n = sum(v for v in result.values() if isinstance(v, int)) if isinstance(result, dict) else result
+        st.caption(f"✅ {step}: {n} yeni kayıt" if result else f"⚪ {step}: kapalı ya da yeni veri yok")
 
 st.subheader("Tahmin günlüğü (son 14 gün)")
 health = service.prediction_log_health(conn)

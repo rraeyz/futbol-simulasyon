@@ -4,7 +4,7 @@ Yalnizca bosluklari doldurur, var olan veriyle cakismaz:
 - Mac eklenmez; ESPN maci var olan maca (iki takim + 1 gun) baglanir, bulunamazsa atlanir.
 - Takim `team_aliases` ile eslenir; emin olunamayan ad baglanmaz, 'eslesmeyen_takim' listesine yazilir.
 - Bir takimin o mactaki 11'i baska kaynaktan (API-Football) varsa ESPN o takima dokunmaz.
-- Oyuncu yalnizca o takimin kadrosuna karsi eslenir (Turkce karakter + benzerlik); yeni oyuncu acilmaz.
+- Oyuncu takimin kadrosuyla eslenir (Turkce karakter + benzerlik); kadroda yoksa acilir (ingest/backup.py).
   11 oyuncunun hepsi tek tek eslenmezse o takimin kadrosu ve istatistigi yazilmaz (yarim 11 yok).
 - Satirlar source='espn' ile yazilir: gerekirse tek seferde silinir.
 soccerdata'nin ESPN.read_lineup'i Super Lig'de calismiyor (yanitta boxscore.form yok, 2026-12-12 olculdu);

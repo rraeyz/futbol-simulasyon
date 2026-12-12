@@ -2,6 +2,7 @@ import streamlit as st
 import ui
 
 from matchsim import __version__, config, updater
+from matchsim.ingest import scheduler
 
 st.set_page_config(page_title="Maç Simülasyonu", page_icon="⚽", layout="wide")
 
@@ -61,6 +62,13 @@ with st.sidebar:
         updater.shutdown()
     if not config.settings().get("app", {}).get("close_with_tab", False):
         st.caption("Sekmeyi kapatınca program arka planda veri toplar; tamamen kapatmak için bu düğme.")
+    last = scheduler.last_report()
+    errors = scheduler.problems(last["report"])[0] if last else []
+    if errors:  # sessiz hata olmasin: veri kaynagi sorunu her sayfada gorunur
+        st.error(f"⚠️ Son veri güncellemesinde {len(errors)} sorun var. Ayrıntı: Veri durumu sayfası.")
+        with st.expander("Sorunlar"):
+            for e in errors[:20]:
+                st.caption(e)
     st.caption("🌗 Gece/gündüz: sağ üst ⋮ → Settings → tema")
     st.caption("Bu bir bahis tavsiyesi değildir.")
     coupon_slot = st.empty()

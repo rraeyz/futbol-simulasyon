@@ -140,20 +140,42 @@ with tab_src:
             "whoscored",
             "WhoScored kaynağını kullan (ilk 11 ve oyuncu puanı)",
             "Günlük güncellemede bitmiş maçların eksik ilk 11'i, oyuncu puanı, dakika, gol ve şutu "
-            "WhoScored'dan alınır. Bilgisayarda Chrome gerekir. İlk çalışma sezonun bütün maçlarını "
-            "çektiği için uzun sürebilir.",
+            "WhoScored'dan alınır. Bilgisayarda Chrome ya da Brave gerekir. İlk çalışma sezonun bütün "
+            "maçlarını çektiği için uzun sürebilir.",
         ),
         (
             "fbref",
             "FBref kaynağını kullan (ilk 11, istatistik ve oyuncu xG'si)",
             "Günlük güncellemede bitmiş maçların eksik ilk 11'i, dakika, gol, asist, şut, kart ve varsa "
-            "oyuncu xG'si FBref'ten alınır. Bilgisayarda Chrome gerekir. İlk çalışma uzun sürebilir.",
+            "oyuncu xG'si FBref'ten alınır. Bilgisayarda Chrome ya da Brave gerekir. İlk çalışma uzun "
+            "sürebilir.",
         ),
         ("sofascore", "Sofascore kaynağını kullan (eksik maç skorları)", "Bitmiş maçların eksik skorları."),
     ):
         val = st.toggle(label, soccerdata_adapter.on(key), help=help_)
         if val != soccerdata_adapter.on(key):
             saved(f"soccerdata.{key}", val)
+    if soccerdata_adapter.on("whoscored") or soccerdata_adapter.on("fbref"):
+        with st.container(border=True):
+            st.markdown("**Tarayıcı (WhoScored ve FBref)**")
+            st.caption(soccerdata_adapter.find_browser()[1])
+            sd_cfg = cfg.get("soccerdata") or {}
+            with st.form("browser"):
+                path = st.text_input(
+                    "Tarayıcı yolu (boş: Chrome, yoksa Brave kendiliğinden bulunur)",
+                    sd_cfg.get("browser_path", ""),
+                    placeholder=r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+                )
+                show = st.toggle(
+                    "Tarayıcıyı görünür çalıştır",
+                    bool(sd_cfg.get("show_browser")),
+                    help="Kapalıyken tarayıcı arka planda (görünmez) çalışır. Site 'robot musunuz' "
+                    "doğrulaması gösterirse görünmez tarayıcı onu geçemez ve hata Veri durumu'nda görünür; "
+                    "açıkken kütüphane doğrulamayı kendisi tıklamayı dener.",
+                )
+                if st.form_submit_button("Kaydet"):
+                    config.save_local("soccerdata.browser_path", path.strip())
+                    saved("soccerdata.show_browser", show)
     if sd_on and not soccerdata_adapter.installed():
         st.info("soccerdata kütüphanesi yüklenemedi; programı güncellemek kurulumu tamamlar.")
 
@@ -179,11 +201,14 @@ with tab_src:
     if st.button("Ücretsiz kaynaklardan verileri şimdi güncelle"):
         with st.spinner("Lig sonuçları, milli maçlar ve fikstür güncelleniyor…"):
             rep = scheduler.free_job(conn)
-        errors = {k: v for k, v in rep.items() if isinstance(v, str) and v.startswith("HATA")}
-        for step, msg in errors.items():
-            st.error(f"{step}: {msg}")
-        if len(errors) < len(rep):
-            st.success(f"Güncellendi: {', '.join(k for k in rep if k not in errors)}")
+        errors, warnings = scheduler.problems(rep)
+        for msg in errors:
+            st.error(msg)
+        for msg in warnings[:20]:
+            st.caption(msg)
+        failed = {e.split(":")[0] for e in errors}
+        if len(failed) < len(rep):
+            st.success(f"Güncellendi: {', '.join(k for k in rep if k not in failed)}")
 
 # --- Simulasyon ---------------------------------------------------------------------------------
 with tab_sim:

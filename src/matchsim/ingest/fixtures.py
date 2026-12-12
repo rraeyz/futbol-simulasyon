@@ -86,6 +86,8 @@ def store_full(conn: sqlite3.Connection, fx: dict) -> int:
 
 
 def _player(conn: sqlite3.Connection, p: dict, team_id: int, pos: str | None) -> int:
+    if not conn.execute("SELECT 1 FROM players WHERE api_id = ?", (p["id"],)).fetchone():
+        _adopt(conn, p, team_id)
     conn.execute(
         "INSERT INTO players (api_id, team_id, name, position) VALUES (?, ?, ?, ?) "
         "ON CONFLICT (api_id) DO UPDATE SET team_id = excluded.team_id,"
@@ -93,6 +95,25 @@ def _player(conn: sqlite3.Connection, p: dict, team_id: int, pos: str | None) ->
         (p["id"], team_id, p["name"], POS.get(pos or "")),
     )
     return conn.execute("SELECT id FROM players WHERE api_id = ?", (p["id"],)).fetchone()["id"]
+
+
+def _adopt(conn: sqlite3.Connection, p: dict, team_id: int) -> None:
+    """Yedek kaynagin (ESPN, WhoScored, FBref) actigi kimliksiz oyuncu ayni takimda ve adi tutuyorsa
+    API-Football kimligi ona verilir: ayni oyuncu iki kayit olmaz, gecmis maclari birlesir."""
+    from matchsim.features import lineup_editor
+
+    loose = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id AS player_id, name, position FROM players WHERE team_id = ? AND api_id IS NULL",
+            (team_id,),
+        )
+    ]
+    if not loose or not p.get("name"):
+        return
+    hit = lineup_editor.match_text(p["name"], loose)
+    if hit and hit[0]["status"] == "ok":
+        conn.execute("UPDATE players SET api_id = ? WHERE id = ?", (p["id"], hit[0]["player"]["player_id"]))
 
 
 def store_lineups(conn: sqlite3.Connection, match_id: int, lineups: list) -> int:

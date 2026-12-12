@@ -165,3 +165,27 @@ def test_from_cache_recovers_lineups_and_stats_without_requests(conn, tmp_path):
         assert conn.execute(f"SELECT DISTINCT coalesce(source, 'api') FROM {t}").fetchall() != [("espn",)]
         assert conn.execute(f"SELECT count(*) FROM {t} WHERE source = 'espn'").fetchone()[0] == 0
     assert api.calls == []
+
+
+def test_problems_surface_every_error_and_mismatch():
+    from matchsim.ingest import scheduler as sch
+
+    errors, warnings = sch.problems(
+        {
+            "kulup": {"E0": 10},
+            "milli": "HATA: ConnectionError",
+            "understat_xg": {"durum": "soccerdata/Understat yanıt vermedi"},
+            "whoscored": {
+                "kadro": 3,
+                "hatalar": ["WhoScored TUR-Süper Lig: TimeoutError"],
+                "notlar": ["ad düzeltildi"],
+                "eslesmeyen_takim": ["A", "B"],
+            },
+        }
+    )
+    assert errors == [
+        "milli: ConnectionError",
+        "understat_xg: soccerdata/Understat yanıt vermedi",
+        "whoscored: WhoScored TUR-Süper Lig: TimeoutError",
+    ]
+    assert "whoscored: 2 eşleşmeyen takım (A, B)" in warnings and "whoscored: ad düzeltildi" in warnings

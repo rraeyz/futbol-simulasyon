@@ -105,23 +105,27 @@ SOURCES = {
         None,
         ("lineups", "player_stats"),
         True,
-        "İsteğe bağlı: Süper Lig ve büyük 5 ligde ilk 11, yedekler, oyuncu puanı, dakika, gol ve şut. "
-        "Bilgisayarda Chrome gerekir. API-Football verisine dokunmaz, ESPN ve FBref yedeğinin yerini alır.",
+        "İsteğe bağlı: 25 turnuvada (Süper Lig, TFF 1. Lig, büyük ligler, UEFA kupaları, milli) ilk 11, "
+        "oyuncu puanı, dakika, gol, şut. Bilgisayarda Chrome ya da Brave gerekir. API-Football verisine "
+        "dokunmaz, boş alanlarını doldurur; ESPN ve FBref yedeğinin yerini alır.",
     ),
     "fbref": Source(
         "FBref (soccerdata)",
         None,
         ("lineups", "player_stats", "xg"),
         True,
-        "İsteğe bağlı: ilk 11, dakika, gol, asist, şut, kart ve varsa oyuncu xG'si. Bilgisayarda Chrome "
-        "gerekir. API-Football ve WhoScored verisine dokunmaz, ESPN yedeğinin yerini alır.",
+        "İsteğe bağlı: 25 turnuvada ilk 11, dakika, gol, asist, şut, kart ve varsa oyuncu xG'si. "
+        "Bilgisayarda Chrome ya da Brave gerekir. API-Football ve WhoScored kadrosuna dokunmaz, boş "
+        "alanlarını (oyuncu xG'si) doldurur; ESPN yedeğinin yerini alır. TFF 1. Lig gibi başka kaynağı "
+        "olmayan ligde maçları açar.",
     ),
     "sofascore": Source(
         "Sofascore (soccerdata)",
         None,
         ("results",),
         True,
-        "İsteğe bağlı: bitmiş maçların eksik skoru (soccerdata'da Sofascore yalnız fikstür ve skor veriyor).",
+        "İsteğe bağlı: bitmiş maçların eksik skoru; TFF 1. Lig gibi başka kaynağı olmayan ligde maçları açar "
+        "(soccerdata'da Sofascore yalnız fikstür ve skor veriyor).",
     ),
     "espn": Source(
         "ESPN (Süper Lig kadroları)",

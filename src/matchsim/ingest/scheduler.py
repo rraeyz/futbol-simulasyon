@@ -178,6 +178,41 @@ def free_job(conn: sqlite3.Connection) -> dict:
     return report
 
 
+def last_report() -> dict | None:
+    """Son gunluk ucretsiz guncellemenin raporu: {'utc', 'report'}; hic calismadiysa None."""
+    if not LAST_FREE_JOB.exists():
+        return None
+    try:
+        return json.loads(LAST_FREE_JOB.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+
+
+def problems(report: dict) -> tuple[list[str], list[str]]:
+    """(hatalar, uyarilar): sessiz hata olmasin diye her adimin sorunlari ekranda gosterilir."""
+    errors, warnings = [], []
+    labels = {
+        "eslesmeyen_takim": "eşleşmeyen takım",
+        "eslesmeyen": "eşleşmeyen takım",
+        "eslesmeyen_oyuncu": "eşleşmeyen oyuncu",
+    }
+    for step, r in (report or {}).items():
+        if isinstance(r, str) and r.startswith("HATA"):
+            errors.append(f"{step}: {r.removeprefix('HATA: ')}")
+        if not isinstance(r, dict):
+            continue
+        errors += [f"{step}: {h}" for h in r.get("hatalar") or []]
+        if isinstance(r.get("durum"), str):
+            errors.append(f"{step}: {r['durum']}")
+        for key, label in labels.items():
+            names = r.get(key) or []
+            if names:
+                more = "…" if len(names) > 5 else ""
+                warnings.append(f"{step}: {len(names)} {label} ({', '.join(map(str, names[:5]))}{more})")
+        warnings += [f"{step}: {n}" for n in r.get("notlar") or []]
+    return errors, warnings
+
+
 def predictions_job(conn: sqlite3.Connection) -> None:
     """Her saat: yaklasan maclarin tahmini guncellenir, baslayanlar kilitlenir (tahmin gunlugu)."""
     from matchsim import service

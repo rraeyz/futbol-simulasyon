@@ -148,15 +148,20 @@ def db(conn, monkeypatch):
 def test_fills_missing_lineup_and_stats(db):
     conn, mid, ids = db
     rep = espn.load_lineups(conn, DAY)
-    assert rep["kadro"] == 1 and rep["atlanan_kadro"] == 1  # Samsunspor'un 11'i tam eslesmedi: yazilmadi
+    assert rep["kadro"] == 2 and rep["atlanan_kadro"] == 0
     assert rep["eslesmeyen_takim"] == ["Bilinmeyen Kulup"]
-    assert rep["eslesmeyen_oyuncu"] == ["Marius Mouandilmadji"]
+    assert rep["yeni_oyuncu"] == 2  # kadroda olmayan Mouandilmadji ve yedek oyuncu acildi (api_id bos)
+    new = conn.execute("SELECT name FROM players WHERE api_id IS NULL ORDER BY name").fetchall()
+    assert [r[0] for r in new] == ["Marius Mouandilmadji", "Yedek Oyuncu"]
     rows = conn.execute(
         "SELECT team_id, sum(is_starter), count(*), min(source) FROM lineups"
         " WHERE match_id = ? GROUP BY team_id",
         (mid,),
     ).fetchall()
-    assert [tuple(r) for r in rows] == [(ids["Beşiktaş"], 11, 12, "espn")]  # eslesmeyen yedek yazilmaz
+    assert [tuple(r) for r in rows] == [
+        (ids["Beşiktaş"], 11, 13, "espn"),
+        (ids["Samsunspor"], 11, 11, "espn"),
+    ]
     stats = dict(
         conn.execute(
             "SELECT p.name, s.minutes FROM player_match_stats s JOIN players p ON p.id = s.player_id"
@@ -165,7 +170,7 @@ def test_fills_missing_lineup_and_stats(db):
         ).fetchall()
     )
     assert stats["Milot Rashica"] == 70 and stats["Cengiz Ünder"] == 20 and stats["Tammy Abraham"] == 90
-    assert len(stats) == 12
+    assert len(stats) == 23  # sahaya cikanlar: 12 + 11
     assert espn.load_lineups(conn, DAY)["kadro"] == 0  # ikinci calisma tekrar yazmaz
 
 
@@ -178,7 +183,9 @@ def test_does_not_touch_existing_lineup(db):
         (mid, ids["Beşiktaş"], pid),
     )
     espn.load_lineups(conn, DAY)
-    assert conn.execute("SELECT count(*) FROM lineups WHERE source = 'espn'").fetchone()[0] == 0
+    q = "SELECT count(*) FROM lineups WHERE source = 'espn' AND team_id = ?"
+    assert conn.execute(q, (ids["Beşiktaş"],)).fetchone()[0] == 0  # API-Football kadrosuna dokunulmaz
+    assert conn.execute(q, (ids["Samsunspor"],)).fetchone()[0] == 11
 
 
 def test_api_football_replaces_espn_rows(db):

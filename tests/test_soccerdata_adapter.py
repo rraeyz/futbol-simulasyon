@@ -21,7 +21,8 @@ def _fake_soccerdata(monkeypatch, schedule=None, error=None):
                 raise error
             return schedule
 
-    monkeypatch.setitem(sys.modules, "soccerdata", types.SimpleNamespace(Understat=Understat))
+    fake = types.SimpleNamespace(Understat=Understat, _config=types.SimpleNamespace(LEAGUE_DICT={}))
+    monkeypatch.setitem(sys.modules, "soccerdata", fake)
     monkeypatch.setattr(sda, "installed", lambda: True)
     monkeypatch.setattr(config, "settings", lambda: {"soccerdata": {"enabled": True}})
 

@@ -9,18 +9,23 @@ API-Football verisine dokunulmaz, yarim 11 yazilmaz. Kutuphane ya da site hata v
 program diger kaynaklarla devam eder. Indirilen sayfalar data/soccerdata altinda onbellekte kalir.
 """
 
+import difflib
 import importlib.util
 import json
 import logging
 import os
+import re
+import shutil
 import sqlite3
 from collections import Counter
 from datetime import UTC, datetime
+from pathlib import Path
 
 from matchsim import config
+from matchsim.db import aliases
 from matchsim.ingest import backup
 from matchsim.ingest.fixtures import find_duplicate
-from matchsim.ingest.free_sources import _resolve_team, season_start
+from matchsim.ingest.free_sources import _ensure_league, _resolve_team, season_start, store_match
 
 log = logging.getLogger("matchsim.soccerdata")
 
@@ -61,40 +66,107 @@ def enabled() -> bool:
     return on("enabled")
 
 
+def league_info() -> dict[str, dict]:
+    """soccerdata lig adi -> {'id': API-Football lig kimligi, 'country', 'name', 'create', 'single_year'}."""
+    out = {}
+    for key, v in (_cfg().get("leagues") or {}).items():
+        out[key] = {"id": int(v)} if isinstance(v, int | str) else {**v, "id": int(v["id"])}
+    return out
+
+
 def leagues() -> dict[str, int]:
-    """soccerdata lig adi -> API-Football lig kimligi (Ayarlar/settings.yaml soccerdata.leagues)."""
-    return {k: int(v) for k, v in (_cfg().get("leagues") or {}).items()}
+    return {k: v["id"] for k, v in league_info().items()}
+
+
+def find_browser() -> tuple[str | None, str]:
+    """(kutuphaneye verilecek yol, ekranda gosterilecek durum). Sira: Ayarlar'daki yol, Chrome, Brave.
+
+    Yol None ise kutuphane Chrome'u kendisi bulur. Brave de Chromium tabanli oldugu icin yolu verilerek
+    calisir.
+    """
+    custom = (_cfg().get("browser_path") or "").strip()
+    if custom:
+        return custom, (
+            f"Ayarlanan tarayıcı: {custom}" if Path(custom).exists() else f"Yol bulunamadı: {custom}"
+        )
+    env = os.environ
+    names = ("google-chrome", "google-chrome-stable", "chrome", "chromium", "chromium-browser")
+    chrome = (
+        [shutil.which(n) for n in names]
+        + [
+            Path(env.get(v, "-")) / "Google/Chrome/Application/chrome.exe"
+            for v in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")
+        ]
+        + [Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")]
+    )
+    found = next((str(c) for c in chrome if c and Path(c).exists()), None)
+    if found:
+        return None, f"Chrome bulundu: {found}"
+    brave = (
+        [shutil.which(n) for n in ("brave-browser", "brave", "brave-browser-stable")]
+        + [
+            Path(env.get(v, "-")) / "BraveSoftware/Brave-Browser/Application/brave.exe"
+            for v in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")
+        ]
+        + [
+            Path("/opt/brave.com/brave/brave"),
+            Path("/snap/bin/brave"),
+            Path("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
+        ]
+    )
+    found = next((str(b) for b in brave if b and Path(b).exists()), None)
+    if found:
+        return found, f"Brave bulundu: {found}"
+    return None, "Chrome ya da Brave bulunamadı: WhoScored ve FBref çalışmaz (yolu aşağıya girin)"
+
+
+def browser_path() -> str | None:
+    return find_browser()[0]
 
 
 def _import():
-    """Kutuphaneyi veri klasorune yonlendirir; Super Lig gibi ek ligler league_dict.json ile tanitilir."""
-    home = config.DATA_DIR / "soccerdata"
-    os.environ.setdefault("SOCCERDATA_DIR", str(home))  # ev dizinine yazmasin
-    custom = _cfg().get("custom_leagues") or {}
-    if custom:  # kutuphane bu dosyayi ice aktarilirken okur
-        (home / "config").mkdir(parents=True, exist_ok=True)
-        (home / "config" / "league_dict.json").write_text(
-            json.dumps(custom, ensure_ascii=False), encoding="utf-8"
-        )
+    """Kutuphaneyi veri klasorune yonlendirir; Super Lig gibi ek ligleri ve site adlarini tanitir."""
+    os.environ.setdefault("SOCCERDATA_DIR", str(config.DATA_DIR / "soccerdata"))  # ev dizinine yazmasin
     import soccerdata as sd
 
+    table = sd._config.LEAGUE_DICT  # kutuphanenin lig tablosu: ek ligler bellekte eklenir
+    for key, names in (_cfg().get("custom_leagues") or {}).items():
+        table.setdefault(key, {}).update(names)
+    for reader in READERS:  # okuyucular tabloyu ilk kullanimda onbellege alir
+        cls = getattr(sd, reader, None)
+        if cls is not None and "_all_leagues_dict" in vars(cls):
+            delattr(cls, "_all_leagues_dict")
     return sd
+
+
+def _short(e: Exception) -> str:
+    text = (str(e).strip().splitlines() or [""])[0][:200]
+    return f"{type(e).__name__}: {text}" if text else type(e).__name__
+
+
+def _call(reader: str, method: str, init: dict | None = None, **kw):
+    """(sonuc, hata metni). Okuyucu kapali ya da kutuphane yoksa (None, None)."""
+    if reader not in READERS:
+        raise ValueError(f"{reader}: bilinmeyen soccerdata okuyucusu")
+    if not (on(READERS[reader]) and installed()):
+        return None, None
+    try:
+        sd = _import()
+        extra = {}
+        if reader in ("WhoScored", "FBref"):  # tarayiciyla calisanlar
+            extra = {"path_to_browser": browser_path(), "headless": not on("show_browser")}
+        obj = getattr(sd, reader)(data_dir=config.DATA_DIR / "soccerdata" / reader, **extra, **(init or {}))
+        if reader in ("WhoScored", "FBref") and not hasattr(obj, "_driver"):
+            return None, "tarayıcı başlatılamadı (Chrome ya da Brave bulunamadı; Ayarlar'dan yolu girin)"
+        return getattr(obj, method)(**kw), None
+    except Exception as e:  # ag, zaman asimi, robot dogrulamasi, site degisikligi: raporlanir, devam edilir
+        log.warning("soccerdata %s.%s basarisiz: %s", reader, method, e)
+        return None, _short(e)
 
 
 def read(reader: str, method: str, init: dict | None = None, **kw):
     """sd.<reader>(**init).<method>(**kw); kapali, kurulu degil ya da hata -> None."""
-    if reader not in READERS:
-        raise ValueError(f"{reader}: bilinmeyen soccerdata okuyucusu")
-    if not (on(READERS[reader]) and installed()):
-        return None
-    try:
-        sd = _import()
-
-        obj = getattr(sd, reader)(data_dir=config.DATA_DIR / "soccerdata" / reader, **(init or {}))
-        return getattr(obj, method)(**kw)
-    except Exception as e:  # ag, zaman asimi, site degisikligi: diger kaynaklarla devam
-        log.warning("soccerdata %s.%s basarisiz: %s", reader, method, e)
-        return None
+    return _call(reader, method, init, **kw)[0]
 
 
 def _num(v) -> float | None:
@@ -158,8 +230,65 @@ def load_understat_xg(conn: sqlite3.Connection) -> dict:
 
 
 # --- WhoScored / FBref / Sofascore ---------------------------------------------------------------
-def _season(s: int) -> str:
-    return f"{s % 100:02d}{(s + 1) % 100:02d}"  # soccerdata sezon kodu, ornek 2627
+SITE_LIST = {"WhoScored": "tiers.json", "FBref": "leagues.html", "Sofascore": "leagues.json"}
+
+
+def _season(s: int, single_year: bool = False) -> str:
+    return str(s) if single_year else f"{s % 100:02d}{(s + 1) % 100:02d}"  # soccerdata kodu: 2626 / 2627
+
+
+def _site_names(reader: str) -> list[str] | None:
+    """Sitenin kendi lig listesi (kutuphane read_leagues ile indirip onbellege yazar)."""
+    path = config.DATA_DIR / "soccerdata" / reader / SITE_LIST[reader]
+    if not path.exists():
+        _call(reader, "read_leagues", {"leagues": "ENG-Premier League"})  # liste dosyasi indirilir
+    if not path.exists():
+        return None
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if reader == "WhoScored":
+        return [f"{r['name']} - {t['name']}" for r in json.loads(text) for t in r.get("tournaments", [])]
+    if reader == "Sofascore":
+        return [t["name"] for t in json.loads(text).get("uniqueTournaments", [])]
+    from lxml import html  # soccerdata ile gelir
+
+    return [str(a) for a in html.fromstring(text).xpath("//th[@data-stat='league_name']/a/text()")]
+
+
+def _check_names(reader: str, out: dict) -> list[str]:
+    """Ayarlardaki site adlarini sitenin listesiyle karsilastirir; tek ve yakin ad varsa onu kullanir.
+
+    Donen: bu okuyucuyla cekilecek ligler. Bulunamayan lig raporlanir ve atlanir (digerleri etkilenmez).
+    """
+    sd = _import()
+    table = sd._config.LEAGUE_DICT
+    wanted = [k for k in league_info() if reader in table.get(k, {})]
+    names = _site_names(reader)
+    if names is None:
+        out["hatalar"].append(f"{reader}: lig listesi alınamadı; ligler ayarlardaki adlarla denenecek")
+        return wanted
+    norm = {aliases._key(n): n for n in names}
+    keep = []
+    for key in wanted:
+        given = table[key][reader]
+        if given in names:
+            keep.append(key)
+            continue
+        close = difflib.get_close_matches(aliases._key(given), list(norm), n=2, cutoff=0.8)
+        if len(close) == 1:
+            table[key][reader] = norm[close[0]]
+            out["notlar"].append(f"{reader}: '{given}' sitede yok, '{norm[close[0]]}' kullanıldı")
+            keep.append(key)
+        else:
+            hint = difflib.get_close_matches(aliases._key(given), list(norm), n=3, cutoff=0.5)
+            out["hatalar"].append(
+                f"{reader}: '{given}' ({key}) sitede bulunamadı"
+                + (f"; en yakın: {', '.join(norm[h] for h in hint)}" if hint else "")
+                + " — config/settings.yaml soccerdata.custom_leagues"
+            )
+    cls = getattr(sd, reader)
+    if "_all_leagues_dict" in vars(cls):
+        delattr(cls, "_all_leagues_dict")
+    return keep
 
 
 def _teams(conn: sqlite3.Connection, league: int, season: int) -> list[int]:
@@ -173,28 +302,87 @@ def _teams(conn: sqlite3.Connection, league: int, season: int) -> list[int]:
     ]
 
 
-def _games(conn: sqlite3.Connection, df, source: str, out: dict, finished: bool = True):
-    """Fikstur satirlarini var olan maclara baglar: (satir, mac, ev takimi, deplasman takimi)."""
-    s, lg = season_start(), leagues()
-    teams = {league: _teams(conn, league, s) for league in set(lg.values())}
+def _score(r: dict) -> tuple[int | None, int | None]:
+    if "home_score" in r:
+        return _int(r.get("home_score")), _int(r.get("away_score"))
+    parts = re.findall(r"\d+", str(r.get("score") or ""))  # FBref: '2–1'
+    return (int(parts[0]), int(parts[1])) if len(parts) == 2 else (None, None)
+
+
+def _games(conn: sqlite3.Connection, df, source: str, info: dict, out: dict, finished: bool = True):
+    """Fikstur satirlarini maclara baglar: (satir, mac, ev, deplasman).
+
+    Ligde baska kaynak yoksa (create: true, ornegin TFF 1. Lig) bitmis maclar ve takimlari acilir.
+    """
+    s, league = season_start(), info["id"]
+    cand = _teams(conn, league, s)
+    create = bool(info.get("create"))
+    if not cand and not create:
+        out["notlar"].append(f"{source}: {info.get('name') or league} için programda bu sezon maç yok")
+        return
     now = datetime.now(UTC).isoformat()
     for r in df.reset_index().to_dict("records"):
-        cand = teams.get(lg.get(r.get("league")), [])
-        if not cand:
-            continue
-        ids = [_resolve_team(conn, r[k], cand, source=source) for k in ("home_team", "away_team")]
+        hg, ag = _score(r)
+        ids = []
+        for k in ("home_team", "away_team"):
+            t = _resolve_team(conn, r[k], cand, source=source) if cand else None
+            if t is None and create and hg is not None:
+                t = aliases.find_or_create(conn, source, r[k], r[k], info.get("country"))
+                cand.append(t)
+            ids.append(t)
         if None in ids:
             out["eslesmeyen_takim"] += [
                 r[k] for k, i in zip(("home_team", "away_team"), ids, strict=True) if i is None
             ]
             continue
-        match = find_duplicate(conn, ids[0], ids[1], str(r["date"]))
+        kickoff = pd_iso(r["date"])
+        match = find_duplicate(conn, ids[0], ids[1], kickoff)
+        if match is None and create and hg is not None:
+            _ensure_league(conn, league, info.get("name") or league, info.get("country"), s)
+            match, _ = store_match(conn, league, s, kickoff, ids[0], ids[1], hg, ag, source)
+            out["yeni_mac"] = out.get("yeni_mac", 0) + 1
         if match is None:
             continue
         row = conn.execute("SELECT kickoff_utc, home_goals FROM matches WHERE id = ?", (match,)).fetchone()
         if finished and (row["home_goals"] is None or row["kickoff_utc"] > now):
             continue
         yield r, match, ids[0], ids[1]
+
+
+def pd_iso(value) -> str:
+    """pandas zamani -> ISO (saat dilimi yoksa UTC kabul edilir)."""
+    text = str(value).replace(" ", "T")
+    return text if ("+" in text[10:] or text.endswith("Z")) else text + "+00:00"
+
+
+def _int(v) -> int | None:
+    n = _num(v)
+    return None if n is None else int(n)
+
+
+def _report() -> dict:
+    return {**backup.new_report(), "bosluk": 0, "hatalar": [], "notlar": []}
+
+
+def _done(out: dict) -> dict:
+    backup.finish(out)
+    return out
+
+
+def _each_league(conn: sqlite3.Connection, reader: str, source: str, out: dict, finished: bool = True):
+    """Lig lig okur (bir ligin hatasi digerlerini durdurmaz): (lig ayari, init, fikstur, mac listesi)."""
+    info_all = league_info()
+    for key in _check_names(reader, out):
+        info = info_all[key]
+        init = {"leagues": key, "seasons": _season(season_start(), bool(info.get("single_year")))}
+        df, err = _call(reader, "read_schedule", init)
+        if err:
+            out["hatalar"].append(f"{reader} {key}: {err}")
+            continue
+        if df is None or len(df) == 0:
+            continue
+        yield info, init, df, list(_games(conn, df, source, info, out, finished))
+        conn.commit()
 
 
 def _ws_position(pos: str | None) -> str | None:
@@ -255,32 +443,38 @@ def whoscored_players(data: dict, side: str) -> tuple[list[dict], str | None]:
 
 
 def load_whoscored(conn: sqlite3.Connection) -> dict:
-    """WhoScored: bitmis maclarin eksik (ya da daha az oncelikli yedekten gelen) kadro ve oyuncu puanlari."""
+    """WhoScored: bitmis maclarin kadrosu, oyuncu puani, dakika, gol, sut; ana kaynakta bosluk doldurur."""
     if not (on("whoscored") and installed()):
         return {}
-    init = {"leagues": list(leagues()), "seasons": _season(season_start())}
-    df = read("WhoScored", "read_schedule", init)
-    if df is None:
-        return {"durum": "WhoScored yanıt vermedi; diğer kaynaklarla devam edildi"}
-    out = backup.new_report()
-    pending = {
-        int(r["game_id"]): (r, m, h, a)
-        for r, m, h, a in _games(conn, df, "whoscored", out)
-        if backup.needed(conn, m, h, "whoscored") or backup.needed(conn, m, a, "whoscored")
-    }
-    if pending:  # sayfalar kutuphanenin onbellegine yazilir (output_fmt=None: bellekte tutulmaz)
-        read("WhoScored", "read_events", init, match_id=list(pending), output_fmt=None, on_error="skip")
-    root = config.DATA_DIR / "soccerdata" / "WhoScored" / "events"
-    for gid, (r, match, home, away) in pending.items():
-        path = root / f"{r['league']}_{r['season']}" / f"{gid}.json"
-        data = json.loads(path.read_text(encoding="utf-8") or "null") if path.exists() else None
-        if not data:
+    out = _report()
+    for _info, init, _df, games in _each_league(conn, "WhoScored", "whoscored", out):
+        pending = {
+            int(r["game_id"]): (r, m, h, a)
+            for r, m, h, a in games
+            if backup.wanted(conn, m, (h, a), "whoscored")
+        }
+        if not pending:
             continue
-        for side, team_id in (("home", home), ("away", away)):
-            players, formation = whoscored_players(data, side)
-            backup.store_team(conn, match, team_id, "whoscored", players, formation, out)
-        conn.commit()
-    return backup.finish(out)
+        _, err = _call(
+            "WhoScored", "read_events", init, match_id=list(pending), output_fmt=None, on_error="skip"
+        )
+        if err:
+            out["hatalar"].append(f"WhoScored {init['leagues']} maç sayfaları: {err}")
+        root = config.DATA_DIR / "soccerdata" / "WhoScored" / "events"
+        missing = 0
+        for gid, (r, match, home, away) in pending.items():
+            path = root / f"{r['league']}_{r['season']}" / f"{gid}.json"
+            data = json.loads(path.read_text(encoding="utf-8") or "null") if path.exists() else None
+            if not data:
+                missing += 1
+                continue
+            for side, team_id in (("home", home), ("away", away)):
+                players, formation = whoscored_players(data, side)
+                backup.store_team(conn, match, team_id, "whoscored", players, formation, out)
+            conn.commit()
+        if missing:
+            out["hatalar"].append(f"WhoScored {init['leagues']}: {missing} maçın sayfası alınamadı")
+    return _done(out)
 
 
 def _flat(df) -> list[dict]:
@@ -310,94 +504,95 @@ def _fb_position(pos: str | None) -> str | None:
     return "MF"
 
 
-def _int(v) -> int | None:
-    n = _num(v)
-    return None if n is None else int(n)
-
-
 def load_fbref(conn: sqlite3.Connection) -> dict:
-    """FBref: bitmis maclarin eksik kadro, dakika, gol, asist, sut, kart ve (varsa) oyuncu xG'si."""
+    """FBref: bitmis maclarin kadrosu, dakika, gol, asist, sut, kart, oyuncu xG'si ve bos mac xG'si."""
     if not (on("fbref") and installed()):
         return {}
-    init = {"leagues": list(leagues()), "seasons": _season(season_start())}
-    df = read("FBref", "read_schedule", init)
-    if df is None:
-        return {"durum": "FBref yanıt vermedi; diğer kaynaklarla devam edildi"}
-    out = backup.new_report()
-    pending = {
-        r["game"]: (m, h, a)
-        for r, m, h, a in _games(conn, df, "fbref", out)
-        if r.get("game_id")
-        and str(r.get("game_id")) != "nan"
-        and (backup.needed(conn, m, h, "fbref") or backup.needed(conn, m, a, "fbref"))
-    }
-    ids = list({str(r["game_id"]) for r in df.reset_index().to_dict("records") if r["game"] in pending})
-    if not ids:
-        return backup.finish(out)
-    lineup = read("FBref", "read_lineup", init, match_id=ids)
-    stats = read("FBref", "read_player_match_stats", init, stat_type="summary", match_id=ids)
-    if lineup is None:
-        return {**backup.finish(out), "durum": "FBref kadro sayfaları alınamadı"}
-    by_player = (
-        {(s.get("game"), s.get("team"), s.get("player")): s for s in _flat(stats)}
-        if stats is not None
-        else {}
-    )
-    games: dict = {}
-    for row in _flat(lineup):
-        games.setdefault(row["game"], {}).setdefault(row["team"], []).append(row)
-    for game, sides in games.items():
-        if game not in pending:
-            continue
-        match, home, away = pending[game]
-        for team_name, rows in sides.items():
-            team_id = _resolve_team(conn, team_name, [home, away], source="fbref")
-            if team_id is None:
-                out["eslesmeyen_takim"].append(team_name)
-                continue
-            players = []
-            for row in rows:
-                s = by_player.get((game, team_name, row["player"]), {})
-                cards = (_int(s.get("performance_crdy")) or 0) + (_int(s.get("performance_crdr")) or 0)
-                players.append(
-                    {
-                        "name": row["player"],
-                        "starter": bool(row.get("is_starter")),
-                        "position": _fb_position(row.get("position")),
-                        "number": _int(row.get("jersey_number")),
-                        "minutes": _int(row.get("minutes_played")) or 0,
-                        "goals": _int(s.get("performance_gls")),
-                        "assists": _int(s.get("performance_ast")),
-                        "shots": _int(s.get("performance_sh")),
-                        "shots_on_target": _int(s.get("performance_sot")),
-                        "xg": _num(s.get("expected_xg")),
-                        "cards": cards if s else None,
-                    }
+    out = _report()
+    for _info, init, df, games in _each_league(conn, "FBref", "fbref", out):
+        for r, match, _h, _a in games:  # mac xG'si fiksturde: bos olani doldur
+            xg = (_num(r.get("home_xg")), _num(r.get("away_xg")))
+            if None not in xg:
+                cur = conn.execute(
+                    "UPDATE matches SET home_xg = ?, away_xg = ? WHERE id = ? AND home_xg IS NULL",
+                    (*xg, match),
                 )
-            backup.store_team(conn, match, team_id, "fbref", players, None, out)
-        conn.commit()
-    return backup.finish(out)
+                out["bosluk"] += cur.rowcount
+        pending = {
+            r["game"]: (m, h, a)
+            for r, m, h, a in games
+            if str(r.get("game_id") or "nan") != "nan" and backup.wanted(conn, m, (h, a), "fbref")
+        }
+        ids = list({str(r["game_id"]) for r in df.reset_index().to_dict("records") if r["game"] in pending})
+        if not ids:
+            continue
+        lineup, err = _call("FBref", "read_lineup", init, match_id=ids)
+        stats, err2 = _call("FBref", "read_player_match_stats", init, stat_type="summary", match_id=ids)
+        for e in (err, err2):
+            if e:
+                out["hatalar"].append(f"FBref {init['leagues']} maç sayfaları: {e}")
+        if lineup is None:
+            continue
+        by_player = (
+            {(s.get("game"), s.get("team"), s.get("player")): s for s in _flat(stats)}
+            if stats is not None
+            else {}
+        )
+        games_by: dict = {}
+        for row in _flat(lineup):
+            games_by.setdefault(row["game"], {}).setdefault(row["team"], []).append(row)
+        for game, sides in games_by.items():
+            if game not in pending:
+                continue
+            match, home, away = pending[game]
+            for team_name, rows in sides.items():
+                team_id = _resolve_team(conn, team_name, [home, away], source="fbref")
+                if team_id is None:
+                    out["eslesmeyen_takim"].append(team_name)
+                    continue
+                players = []
+                for row in rows:
+                    s = by_player.get((game, team_name, row["player"]), {})
+                    cards = (_int(s.get("performance_crdy")) or 0) + (_int(s.get("performance_crdr")) or 0)
+                    players.append(
+                        {
+                            "name": row["player"],
+                            "starter": bool(row.get("is_starter")),
+                            "position": _fb_position(row.get("position")),
+                            "number": _int(row.get("jersey_number")),
+                            "minutes": _int(row.get("minutes_played")) or 0,
+                            "goals": _int(s.get("performance_gls")),
+                            "assists": _int(s.get("performance_ast")),
+                            "shots": _int(s.get("performance_sh")),
+                            "shots_on_target": _int(s.get("performance_sot")),
+                            "xg": _num(s.get("expected_xg")),
+                            "cards": cards if s else None,
+                        }
+                    )
+                backup.store_team(conn, match, team_id, "fbref", players, None, out)
+            conn.commit()
+    return _done(out)
 
 
 def load_sofascore(conn: sqlite3.Connection) -> dict:
-    """Sofascore: var olan maclardan sonucu eksik kalanlarin skoru (soccerdata'da Sofascore yalniz fikstur
-    ve skor veriyor). Mac eklenmez."""
+    """Sofascore: eksik mac skorlari; baska kaynagi olmayan ligde (create) bitmis maclari acar.
+
+    soccerdata'da Sofascore yalniz fikstur ve skor veriyor; kutuphane yalniz bitmis maca skor yazar.
+    """
     if not (on("sofascore") and installed()):
         return {}
-    df = read("Sofascore", "read_schedule", {"leagues": list(leagues()), "seasons": _season(season_start())})
-    if df is None:
-        return {"durum": "Sofascore yanıt vermedi; diğer kaynaklarla devam edildi"}
-    out = {"sonuc": 0, "eslesmeyen_takim": []}
-    for r, match, _, _ in _games(conn, df, "sofascore", out, finished=False):
-        hg, ag = _int(r.get("home_score")), _int(r.get("away_score"))
-        if hg is None or ag is None:  # kutuphane yalniz bitmis maca (durum 100) skor yazar; canli skor yok
-            continue
-        cur = conn.execute(
-            "UPDATE matches SET home_goals = ?, away_goals = ?, status = 'FT'"
-            " WHERE id = ? AND home_goals IS NULL",
-            (hg, ag, match),
-        )
-        out["sonuc"] += cur.rowcount
+    out = {"sonuc": 0, "yeni_mac": 0, "eslesmeyen_takim": [], "hatalar": [], "notlar": []}
+    for _info, _init, _df, games in _each_league(conn, "Sofascore", "sofascore", out, finished=False):
+        for r, match, _, _ in games:
+            hg, ag = _score(r)
+            if hg is None or ag is None:
+                continue
+            cur = conn.execute(
+                "UPDATE matches SET home_goals = ?, away_goals = ?, status = 'FT'"
+                " WHERE id = ? AND home_goals IS NULL",
+                (hg, ag, match),
+            )
+            out["sonuc"] += cur.rowcount
     conn.commit()
     out["eslesmeyen_takim"] = sorted(set(out["eslesmeyen_takim"]))
     return out

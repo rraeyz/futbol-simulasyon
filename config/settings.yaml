@@ -65,29 +65,66 @@ free_sources:
 
 # soccerdata kaynaklari; programla kurulur. Her biri Ayarlar'dan acilip kapatilir.
 #   enabled: Understat (buyuk 5 lig mac xG'si) · whoscored: 11 + oyuncu puani · fbref: 11 + istatistik + xG
-#   sofascore: eksik mac skoru
+#   sofascore: eksik mac skoru · browser_path: bos = Chrome, yoksa Brave kendiliginden bulunur
 soccerdata:
   enabled: true
   whoscored: false
   fbref: false
   sofascore: false
-  # soccerdata lig adi -> API-Football lig kimligi (WhoScored, FBref, Sofascore bu ligleri ceker)
+  browser_path: ""
+  show_browser: false        # acik: tarayici gorunur calisir, robot dogrulamasini kutuphane tiklayabilir
+  # soccerdata lig adi -> API-Football lig kimligi. create: programda baska kaynagi olmayan lig; bitmis
+  # maclari ve takimlari bu kaynaklar acar. single_year: takvim yili sezonu (2026).
   leagues:
-    "TUR-Süper Lig": 203
-    "ENG-Premier League": 39
-    "ESP-La Liga": 140
-    "ITA-Serie A": 135
-    "GER-Bundesliga": 78
-    "FRA-Ligue 1": 61
-  # kutuphanede olmayan ligler: sitelerdeki lig adlari (canli dogrulanmadi; site adi farkliysa buradan duzeltilir)
+    "TUR-Süper Lig": {id: 203, country: Turkey}
+    "TUR-1. Lig": {id: 204, country: Turkey, name: "TFF 1. Lig", create: true}
+    "ENG-Premier League": {id: 39, country: England}
+    "ENG-Championship": {id: 40, country: England}
+    "ESP-La Liga": {id: 140, country: Spain}
+    "ESP-La Liga 2": {id: 141, country: Spain}
+    "ITA-Serie A": {id: 135, country: Italy}
+    "ITA-Serie B": {id: 136, country: Italy}
+    "GER-Bundesliga": {id: 78, country: Germany}
+    "GER-2. Bundesliga": {id: 79, country: Germany}
+    "FRA-Ligue 1": {id: 61, country: France}
+    "FRA-Ligue 2": {id: 62, country: France}
+    "NED-Eredivisie": {id: 88, country: Netherlands}
+    "POR-Primeira Liga": {id: 94, country: Portugal}
+    "BEL-Pro League": {id: 144, country: Belgium}
+    "SCO-Premiership": {id: 179, country: Scotland}
+    "GRE-Super League": {id: 197, country: Greece}
+    "BRA-Serie A": {id: 71, country: Brazil, single_year: true}
+    "USA-Major League Soccer": {id: 253, country: USA, single_year: true}
+    "ARG-Liga Profesional": {id: 128, country: Argentina, single_year: true}
+    "INT-Champions League": {id: 2}
+    "INT-Europa League": {id: 3}
+    "INT-Conference League": {id: 848}
+    "INT-World Cup": {id: 1, single_year: true}
+    "INT-Nations League": {id: 5}
+  # Sitelerdeki lig adlari (kutuphanede olmayanlar). Canli dogrulanmadi: program her calismada sitenin kendi
+  # listesine bakar; ad farkliysa tek ve yakin adi kendisi kullanir, bulamazsa Veri durumu'nda hata gosterir.
   custom_leagues:
-    "TUR-Süper Lig":
-      WhoScored: "Turkey - Super Lig"
-      FBref: "Süper Lig"
-      Sofascore: "Trendyol Süper Lig"
-      ESPN: "tur.1"
-      season_start: Aug
-      season_end: May
+    "TUR-Süper Lig": {WhoScored: "Turkey - Super Lig", FBref: "Süper Lig", Sofascore: "Trendyol Süper Lig"}
+    "TUR-1. Lig": {WhoScored: "Turkey - 1. Lig", FBref: "1. Lig", Sofascore: "Trendyol 1. Lig"}
+    "ENG-Championship": {WhoScored: "England - Championship", FBref: "EFL Championship", Sofascore: "Championship"}
+    "ESP-La Liga 2": {WhoScored: "Spain - LaLiga2", FBref: "Segunda División", Sofascore: "LaLiga 2"}
+    "ITA-Serie B": {WhoScored: "Italy - Serie B", FBref: "Serie B", Sofascore: "Serie B"}
+    "GER-2. Bundesliga": {WhoScored: "Germany - 2. Bundesliga", FBref: "2. Bundesliga", Sofascore: "2. Bundesliga"}
+    "FRA-Ligue 2": {WhoScored: "France - Ligue 2", FBref: "Ligue 2", Sofascore: "Ligue 2"}
+    "NED-Eredivisie": {WhoScored: "Netherlands - Eredivisie", FBref: "Eredivisie", Sofascore: "Eredivisie"}
+    "POR-Primeira Liga": {WhoScored: "Portugal - Liga Portugal", FBref: "Primeira Liga", Sofascore: "Liga Portugal Betclic"}
+    "BEL-Pro League": {WhoScored: "Belgium - Jupiler Pro League", FBref: "Belgian Pro League", Sofascore: "Pro League"}
+    "SCO-Premiership": {WhoScored: "Scotland - Premiership", FBref: "Scottish Premiership", Sofascore: "Premiership"}
+    "GRE-Super League": {WhoScored: "Greece - Super League", FBref: "Super League Greece", Sofascore: "Stoiximan Super League"}
+    "BRA-Serie A": {WhoScored: "Brazil - Brasileirão", FBref: "Campeonato Brasileiro Série A", Sofascore: "Brasileirão Série A", season_code: single-year}
+    "USA-Major League Soccer": {WhoScored: "USA - Major League Soccer", FBref: "Major League Soccer", Sofascore: "MLS", season_code: single-year}
+    "ARG-Liga Profesional": {WhoScored: "Argentina - Liga Profesional", FBref: "Liga Profesional de Fútbol Argentina", Sofascore: "Liga Profesional de Fútbol", season_code: single-year}
+    "INT-Champions League": {WhoScored: "Europe - Champions League", FBref: "UEFA Champions League", Sofascore: "UEFA Champions League"}
+    "INT-Europa League": {WhoScored: "Europe - Europa League", FBref: "UEFA Europa League", Sofascore: "UEFA Europa League"}
+    "INT-Conference League": {WhoScored: "Europe - Conference League", FBref: "UEFA Conference League", Sofascore: "UEFA Conference League"}
+    "INT-World Cup": {Sofascore: "World Cup"}
+    "INT-Nations League": {WhoScored: "International - UEFA Nations League", FBref: "UEFA Nations League", Sofascore: "UEFA Nations League"}
+
 # ESPN kaynagi: Super Lig ilk 11'i ve oyuncu istatistigi (anahtarsiz); yalniz bosluklari doldurur.
 espn: {enabled: true}
 

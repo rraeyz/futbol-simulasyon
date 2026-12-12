@@ -134,18 +134,37 @@ def _fbref_frames():
     return lineup, stats
 
 
+# sitelerin lig listesi (kutuphane read_leagues ile indirir); WhoScored'da ad ayardakinden farkli yazilmis
+SITE_LISTS = {
+    "WhoScored": ("tiers.json", json.dumps([{"name": "Turkey", "tournaments": [{"name": "Süper Lig"}]}])),
+    "FBref": ("leagues.html", '<table><tr><th data-stat="league_name"><a>Süper Lig</a></th></tr></table>'),
+    "Sofascore": ("leagues.json", json.dumps({"uniqueTournaments": [{"name": "Trendyol Süper Lig"}]})),
+}
+LEAGUE_DICT = {
+    LG: {"WhoScored": "Turkey - Super Lig", "FBref": "Süper Lig", "Sofascore": "Trendyol Süper Lig"}
+}
+
+
+class _Reader:
+    def __init__(self, data_dir, leagues=None, seasons=None, **kw):
+        self.data_dir, self.leagues, self._driver = data_dir, leagues, object()
+
+    def read_leagues(self):
+        name, text = SITE_LISTS[type(self).__name__]
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        (self.data_dir / name).write_text(text, encoding="utf-8")
+
+
 @pytest.fixture
 def db(conn, monkeypatch, tmp_path):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     monkeypatch.setenv("SOCCERDATA_DIR", str(tmp_path / "data" / "soccerdata"))
     switches = {"whoscored": True, "fbref": True, "sofascore": True}
-    monkeypatch.setattr(config, "settings", lambda: {"soccerdata": {**switches, "leagues": {LG: 203}}})
+    leagues = {LG: {"id": 203, "country": "Turkey"}}
+    monkeypatch.setattr(config, "settings", lambda: {"soccerdata": {**switches, "leagues": leagues}})
     monkeypatch.setattr(sda, "installed", lambda: True)
 
-    class WhoScored:
-        def __init__(self, data_dir, **kw):
-            self.data_dir = data_dir
-
+    class WhoScored(_Reader):
         def read_schedule(self):
             return _schedule()
 
@@ -154,12 +173,9 @@ def db(conn, monkeypatch, tmp_path):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(MATCH_CENTRE), encoding="utf-8")
 
-    class FBref:
-        def __init__(self, data_dir, **kw):
-            pass
-
+    class FBref(_Reader):
         def read_schedule(self):
-            return _schedule({"game_id": "abc123"})
+            return _schedule({"game_id": "abc123", "score": "6–2", "home_xg": 2.4, "away_xg": 0.9})
 
         def read_lineup(self, match_id):
             return _fbref_frames()[0]
@@ -167,18 +183,18 @@ def db(conn, monkeypatch, tmp_path):
         def read_player_match_stats(self, stat_type, match_id):
             return _fbref_frames()[1]
 
-    class Sofascore:
-        def __init__(self, data_dir, **kw):
-            pass
-
+    class Sofascore(_Reader):
         def read_schedule(self):
             return _schedule({"home_score": 6, "away_score": 2})
 
-    monkeypatch.setitem(
-        sys.modules,
-        "soccerdata",
-        types.SimpleNamespace(WhoScored=WhoScored, FBref=FBref, Sofascore=Sofascore),
+    table = {k: dict(v) for k, v in LEAGUE_DICT.items()}
+    fake = types.SimpleNamespace(
+        WhoScored=WhoScored,
+        FBref=FBref,
+        Sofascore=Sofascore,
+        _config=types.SimpleNamespace(LEAGUE_DICT=table),
     )
+    monkeypatch.setitem(sys.modules, "soccerdata", fake)
     ids = {}
     for name, players in (("Beşiktaş", BJK), ("Samsunspor", SAM)):
         ids[name] = conn.execute("INSERT INTO teams (name, country) VALUES (?, 'Turkey')", (name,)).lastrowid
@@ -199,7 +215,7 @@ def db(conn, monkeypatch, tmp_path):
         "football_data_uk",
     )
     conn.commit()
-    return conn, mid, ids, switches
+    return conn, mid, ids, switches, leagues, table
 
 
 def _rows(conn, mid, table="lineups"):
@@ -210,7 +226,7 @@ def _rows(conn, mid, table="lineups"):
 
 
 def test_whoscored_writes_lineups_and_ratings_replacing_espn(db):
-    conn, mid, ids, _ = db
+    conn, mid, ids, *_ = db
     espn_players = [{"name": n, "starter": i < 11, "minutes": 90 if i < 11 else 0} for i, n in enumerate(BJK)]
     assert backup.store_team(conn, mid, ids["Beşiktaş"], "espn", espn_players, None, backup.new_report())
     rep = sda.load_whoscored(conn)
@@ -233,7 +249,7 @@ def test_whoscored_writes_lineups_and_ratings_replacing_espn(db):
 
 
 def test_fbref_writes_xg_and_yields_to_whoscored(db):
-    conn, mid, ids, _ = db
+    conn, mid, ids, *_ = db
     rep = sda.load_fbref(conn)
     assert rep["kadro"] == 2
     xg = conn.execute(
@@ -248,7 +264,7 @@ def test_fbref_writes_xg_and_yields_to_whoscored(db):
 
 
 def test_main_source_is_never_touched(db):
-    conn, mid, ids, _ = db
+    conn, mid, ids, *_ = db
     pid = conn.execute("SELECT id FROM players WHERE team_id = ? LIMIT 1", (ids["Beşiktaş"],)).fetchone()[0]
     conn.execute(
         "INSERT INTO lineups (match_id, team_id, player_id, is_starter, source, fetched_at_utc)"
@@ -262,7 +278,7 @@ def test_main_source_is_never_touched(db):
 
 
 def test_sofascore_fills_only_missing_score(db):
-    conn, mid, _, _ = db
+    conn, mid, *_ = db
     assert sda.load_sofascore(conn)["sonuc"] == 0  # skor zaten var
     conn.execute("UPDATE matches SET home_goals = NULL, away_goals = NULL WHERE id = ?", (mid,))
     assert sda.load_sofascore(conn)["sonuc"] == 1
@@ -272,16 +288,107 @@ def test_sofascore_fills_only_missing_score(db):
 
 
 def test_switched_off_source_does_nothing(db):
-    conn, mid, _, switches = db
+    conn, mid, _, switches, *_ = db
     switches["whoscored"] = False
     assert sda.load_whoscored(conn) == {}
     assert _rows(conn, mid) == set()
 
 
-def test_custom_league_dict_written_for_library(db, tmp_path, monkeypatch):
+def test_site_league_name_corrected_or_reported(db):
+    conn, mid, _, switches, _, table = db
+    rep = sda.load_whoscored(conn)
+    assert table[LG]["WhoScored"] == "Turkey - Süper Lig"  # sitedeki yazilisa duzeltildi
+    assert any("kullanıldı" in n for n in rep["notlar"]) and rep["hatalar"] == []
+    table[LG]["FBref"] = "Bambaşka Lig"
+    switches["whoscored"] = False
+    rep = sda.load_fbref(conn)
+    assert rep["kadro"] == 0 and any("sitede bulunamadı" in h for h in rep["hatalar"])
+
+
+def test_errors_are_reported_not_silent(db, monkeypatch):
+    conn, *_ = db
+
+    def boom(self):
+        raise TimeoutError("Just a moment... robot doğrulaması")
+
+    monkeypatch.setattr(sys.modules["soccerdata"].WhoScored, "read_schedule", boom)
+    rep = sda.load_whoscored(conn)
+    assert rep["hatalar"] and "TimeoutError" in rep["hatalar"][0]
+
+
+def test_league_without_other_source_gets_matches_teams_and_players(db, monkeypatch):
+    conn, mid, ids, switches, leagues, table = db
+    leagues.clear()
+    leagues["TUR-1. Lig"] = {"id": 204, "country": "Turkey", "name": "TFF 1. Lig", "create": True}
+    table["TUR-1. Lig"] = {"FBref": "Süper Lig"}  # ad sitenin listesinde olsun diye
+    game = "2026-12-06 Bandirmaspor-Erokspor"
+    home, away = [f"Bandırma {i}" for i in range(12)], [f"Erok {i}" for i in range(12)]
+    fb = sys.modules["soccerdata"].FBref
     monkeypatch.setattr(
-        config, "settings", lambda: {"soccerdata": {"custom_leagues": {LG: {"FBref": "Süper Lig"}}}}
+        fb,
+        "read_schedule",
+        lambda self: _schedule(
+            {
+                "game": game,
+                "game_id": "x1",
+                "home_team": "Bandirmaspor",
+                "away_team": "Erokspor",
+                "score": "1–0",
+            }
+        ),
     )
-    sda._import()
-    path = tmp_path / "data" / "soccerdata" / "config" / "league_dict.json"
-    assert json.loads(path.read_text(encoding="utf-8")) == {LG: {"FBref": "Süper Lig"}}
+    lineup = pd.DataFrame(
+        [
+            {
+                "league": "TUR-1. Lig",
+                "season": "2627",
+                "game": game,
+                "team": team,
+                "player": n,
+                "jersey_number": i + 1,
+                "is_starter": i < 11,
+                "position": "GK" if i == 0 else "CM",
+                "minutes_played": 90 if i < 11 else 0,
+            }
+            for team, names in (("Bandirmaspor", home), ("Erokspor", away))
+            for i, n in enumerate(names)
+        ]
+    ).set_index(["league", "season", "game"])
+    monkeypatch.setattr(fb, "read_lineup", lambda self, match_id: lineup)
+    monkeypatch.setattr(fb, "read_player_match_stats", lambda self, stat_type, match_id: None)
+    rep = sda.load_fbref(conn)
+    assert rep["yeni_mac"] == 1 and rep["kadro"] == 2 and rep["yeni_oyuncu"] == 24
+    new = conn.execute("SELECT id, home_goals, away_goals FROM matches WHERE competition = 204").fetchone()
+    assert (new["home_goals"], new["away_goals"]) == (1, 0)
+    assert conn.execute("SELECT name FROM leagues WHERE id = 204").fetchone()[0] == "TFF 1. Lig"
+    assert sda.load_fbref(conn)["kadro"] == 0  # ikinci calisma tekrar yazmaz
+
+
+def test_fills_gaps_in_api_football_rows(db):
+    conn, mid, ids, *_ = db
+    pid = conn.execute("SELECT id FROM players WHERE name = 'Tammy Abraham'").fetchone()[0]
+    conn.execute(
+        "INSERT INTO lineups (match_id, team_id, player_id, is_starter, source, fetched_at_utc)"
+        " VALUES (?, ?, ?, 1, 'api_football', 'x')",
+        (mid, ids["Beşiktaş"], pid),
+    )
+    conn.execute(
+        "INSERT INTO player_match_stats (match_id, player_id, minutes, goals, rating, xg, team_id, source)"
+        " VALUES (?, ?, 90, 1, 7.4, NULL, ?, 'api_football')",
+        (mid, pid, ids["Beşiktaş"]),
+    )
+    rep = sda.load_fbref(conn)
+    row = conn.execute(
+        "SELECT rating, xg, goals, source FROM player_match_stats WHERE player_id = ?", (pid,)
+    ).fetchone()
+    assert tuple(row) == (7.4, 0.83, 1, "api_football")  # bos xG doldu, dolu puan ve gol ezilmedi
+    assert rep["bosluk"] >= 1
+
+
+def test_api_football_adopts_player_opened_by_backup(conn):
+    from matchsim.ingest import fixtures as store
+
+    team = conn.execute("INSERT INTO teams (name, country) VALUES ('Bandırmaspor', 'Turkey')").lastrowid
+    loose = conn.execute("INSERT INTO players (team_id, name) VALUES (?, 'Orkun Kökçü')", (team,)).lastrowid
+    pid = store._player(conn, {"id": 999, "name": "O. Kökçü"}, team, "M")
+    assert pid == loose and conn.execute("SELECT count(*) FROM players").fetchone()[0] == 1
