@@ -405,3 +405,22 @@ def test_started_match_stays_and_is_reviewed(conn):
     assert rv["p_outcome"] == pytest.approx(res["markets"]["1x2"]["1"])
     assert rv["exact"]["p"] == pytest.approx(res["matrix"][2][1]) and rv["exact"]["rank"] >= 1
     assert rv["over25"]["actual"] and rv["lines"]
+
+
+def test_preview_analysis_uses_dossier_and_passes_number_check(conn):
+    """Mac onu yazisi analiz dosyasina dayanir (form, sira, eksikler); her sayisi dosyayla dogrulanir."""
+    from matchsim import dossier, preview
+
+    ids = _league(conn)
+    res = service.run(conn, ids[0], ids[1], "league", "2025-01-01T18:00:00+00:00")
+    d = dossier.build(conn, res)
+    h = d["ev_sahibi"]
+    assert h["takim"] == "Takım 0" and len(h["form"]["son_maclar"]) == 6
+    assert h["lig_sirasi"]["takim_sayisi"] == 6 and h["form"]["son_10_mac"]["galibiyet"] >= 0
+    res["dossier"] = d
+    text = preview.template(res)
+    assert "**Durum**" in text and preview.check(text, res) == [], preview.check(text, res)
+    assert "dossier" not in service.write_preview(conn, res)  # yazi kaydinda dosya tutulmaz
+    tarih = h["form"]["son_maclar"][0]["tarih"]
+    assert preview.check(f"{tarih} tarihli maç. {preview.DISCLAIMER}", res | {"dossier": d}) == []
+    assert preview.check(f"11.11.2011 tarihli maç. {preview.DISCLAIMER}", res | {"dossier": d})

@@ -61,7 +61,7 @@ def test_write_falls_back_to_template_and_tracks_spend(conn, monkeypatch):
     bad = lambda model, key, res: calls.append(1) or ("Ev sahibi %99 kazanır.", 1000, 500)  # noqa: E731
     monkeypatch.setitem(preview.CALLERS, "anthropic", (bad, "ANTHROPIC_API_KEY"))
     out = preview.write(conn, r)
-    assert out["source"] == "Şablon" and "reddedildi" in out["note"] and len(calls) == 1 + preview.ATTEMPTS
+    assert out["source"] == "Şablon" and "kullanılmadı" in out["note"] and len(calls) == 1 + preview.ATTEMPTS
     spent = conn.execute("SELECT sum(usd) FROM llm_usage").fetchone()[0]
     assert abs(spent - 3 * (1000 * 4 + 500 * 20) / 1e6) < 1e-12
     cfg["monthly_limit_usd"] = spent

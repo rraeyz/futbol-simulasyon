@@ -311,9 +311,11 @@ def monte_carlo(conn, res: dict, progress=None) -> dict:
 
 def write_preview(conn, res: dict) -> dict:
     """Mac onu yazisi (sablon ya da dil modeli, sayilar denetlenmis); sonucu gecmise yazar."""
-    from matchsim import preview
+    from matchsim import dossier, preview
 
+    res["dossier"] = dossier.build(conn, res)  # yazinin dayandigi olgular (form, eksikler, kilit oyuncular)
     res["preview"] = preview.write(conn, res)
+    res.pop("dossier")
     if res.get("id"):
         conn.execute("UPDATE simulations SET result_json = ? WHERE id = ?", (json.dumps(res), res["id"]))
         conn.commit()

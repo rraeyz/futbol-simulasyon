@@ -12,7 +12,7 @@ import sqlite3
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from matchsim import config
+from matchsim import config, dossier
 
 log = logging.getLogger(__name__)
 DISCLAIMER = "Bu bir bahis tavsiyesi değildir."
@@ -55,10 +55,13 @@ def template(res: dict) -> str:
     parts = [
         f"{h} – {a}, {when:%d.%m.%Y %H:%M}.",
         f"{lead}: {h} kazanır {_pct(x['1'])}, beraberlik {_pct(x['X'])}, {a} kazanır {_pct(x['2'])}.",
-        f"Beklenen gol {_num(eh)} – {_num(ea)}; en olası skorlar {top}.",
-        f"2,5 üst olasılığı {_pct(k['over_under']['2.5']['ust'])}, karşılıklı gol olasılığı "
-        f"{_pct(k['btts']['var'])}.",
     ]
+    if not res.get("dossier"):  # analiz dosyasi varsa pazarlar tekrar edilmez (ekranda zaten var)
+        parts += [
+            f"Beklenen gol {_num(eh)} – {_num(ea)}; en olası skorlar {top}.",
+            f"2,5 üst olasılığı {_pct(k['over_under']['2.5']['ust'])}, karşılıklı gol olasılığı "
+            f"{_pct(k['btts']['var'])}.",
+        ]
     contrib = [
         (side, n, v)
         for side in ("home", "away")
@@ -73,10 +76,113 @@ def template(res: dict) -> str:
         )
     if res.get("notes"):
         parts.append("Veri notu: " + " ".join(res["notes"]))
-    parts.append(
-        "Futbolda en olası sonuç bile sık sık gerçekleşmez; olasılıklar buna göre okunmalı. " + DISCLAIMER
+    body = " ".join(parts)
+    if res.get("dossier"):
+        body += "\n\n" + _analysis(res)
+    return (
+        body
+        + "\n\nFutbolda en olası sonuç bile sık sık gerçekleşmez; olasılıklar buna göre okunmalı. "
+        + DISCLAIMER
     )
-    return " ".join(parts)
+
+
+def _team_lines(t: dict, home: bool) -> list[str]:
+    """Analiz dosyasindan tek takimin durumu (sablon; yalnizca dosyadaki sayilar)."""
+    name, f, out = t["takim"], t["form"], []
+    last = f.get("son_maclar") or []
+    if not last:
+        return [f"{name} için veritabanında bitmiş maç yok; yorum yalnızca modele dayanıyor."]
+    seq = "-".join(g["sonuc"] for g in last)
+    key = next((k for k in f if k.startswith("son_") and k != "son_maclar"), None)
+    line = f"{name} son maçlarında {seq} serisinde"
+    if key:
+        x = f[key]
+        line += (
+            f"; son {key.split('_')[1]} maçta {x['galibiyet']} galibiyet, {x['beraberlik']} beraberlik, "
+            f"{x['maglubiyet']} mağlubiyet, maç başına {_num(x['attigi_gol_ort'])} gol atıp "
+            f"{_num(x['yedigi_gol_ort'])} gol yedi"
+        )
+    out.append(line + ".")
+    xg = f.get("xg")
+    if xg:
+        d, c = xg["gol_eksi_xg"], xg["yenilen_eksi_rakip_xg"]
+        if abs(d) >= 2:
+            out.append(
+                f"Attığı gol xG'sinin {_num(abs(d), 1)} {'üstünde' if d > 0 else 'altında'}: "
+                + ("bitiricilik ya da şans; bu fark genelde sürmez." if d > 0 else "üretiyor ama atamıyor.")
+            )
+        if abs(c) >= 2:
+            out.append(
+                f"Yediği gol rakip xG'sinin {_num(abs(c), 1)} {'üstünde' if c > 0 else 'altında'}: "
+                + ("savunma beklenenden kötü sonuç almış." if c > 0 else "kaleci ya da şans yardım etmiş.")
+            )
+    pos = t.get("lig_sirasi")
+    if pos:
+        out.append(
+            f"{pos['lig']} sıralamasında {pos['takim_sayisi']} takım içinde {pos['sira']}. sırada "
+            f"({pos['oynanan']} maçta {pos['puan']} puan)."
+        )
+    venue = t.get("ev_deplasman_kaydi")
+    if venue:
+        where = "iç saha" if home else "deplasman"
+        out.append(
+            f"Son {venue['mac']} {where} maçında {venue['galibiyet']} galibiyet, {venue['beraberlik']} "
+            f"beraberlik, {venue['maglubiyet']} mağlubiyet."
+        )
+    return out
+
+
+def _analysis(res: dict) -> str:
+    d = res["dossier"]
+    h, a = d["ev_sahibi"], d["deplasman"]
+    secs = ["**Durum**\n\n" + " ".join(_team_lines(h, True) + _team_lines(a, False))]
+    squad = []
+    for t in (h, a):
+        regular = [m for m in t["eksikler"] if m["son_1_yil_ilk11"] >= 5 or m["gol"] + m["asist"] >= 3]
+        if regular:
+            squad.append(
+                f"{t['takim']} için önemli eksikler: "
+                + ", ".join(
+                    f"{m['ad']} ({m['neden'] or 'eksik'}; {m['son_1_yil_ilk11']} maç ilk 11, {m['gol']} gol)"
+                    for m in regular
+                )
+                + "."
+            )
+        elif t["eksikler"]:
+            squad.append(f"{t['takim']} tarafında eksikler var ama düzenli ilk 11 oyuncusu değiller.")
+        stars = [k["ad"] for k in t["kilit_oyuncular"] if k["bugunku_11de"]]
+        if stars:
+            squad.append(f"{t['takim']} için kilit isimlerden sahada: {', '.join(stars)}.")
+        if t["kadro_kaynagi"] == "Tahmini 11":
+            squad.append(f"{t['takim']} kadrosu tahmini; resmi 11 açıklanınca yeniden simüle etmek iyi olur.")
+        elif not t["ilk_11"]:
+            squad.append(f"{t['takim']} için kadro verisi yok; kadro etkisi hesaba girmedi.")
+    if squad:
+        secs.append("**Kadro**\n\n" + " ".join(squad))
+    watch = []
+    rest = [t["form"].get("dinlenme_gun") for t in (h, a)]
+    if None not in rest and abs(rest[0] - rest[1]) >= 2 and max(rest) <= 30:  # eski veride anlamsiz
+        fresh = h if rest[0] > rest[1] else a
+        watch.append(
+            f"Dinlenme farkı: {h['takim']} {rest[0]} gün, {a['takim']} {rest[1]} gün; "
+            f"{fresh['takim']} daha dinç."
+        )
+    if d.get("piyasa"):
+        m, k = d["piyasa"]["piyasa_1x2"], d["piyasa"]["model_1x2"]
+        gap = max(range(3), key=lambda i: abs(m[i] - k[i]))
+        if abs(m[gap] - k[gap]) >= 0.05:
+            label = ("ev sahibi galibiyeti", "beraberlik", "deplasman galibiyeti")[gap]
+            watch.append(
+                f"Piyasa ({d['piyasa']['kaynak']}) {label} için {_pct(m[gap])} görüyor, model "
+                f"{_pct(k[gap])}; piyasa genelde daha iyi kalibre olduğundan bu fark modelin bilmediği bir "
+                "bilgiye işaret edebilir."
+            )
+    weak = [t["takim"] for t in (h, a) if t["veri_kademesi"] in ("C", "M")]
+    if weak:
+        watch.append(f"{', '.join(weak)} için oyuncu verisi zayıf; tahmin takım gücüne dayanıyor.")
+    if watch:
+        secs.append("**İzlenecekler**\n\n" + " ".join(watch))
+    return "\n\n".join(secs)
 
 
 def _allowed(res: dict) -> tuple[list[float], list[float], set[float]]:
@@ -102,23 +208,32 @@ def _allowed(res: dict) -> tuple[list[float], list[float], set[float]]:
             for k in ("markets", "ht_ft", "knockout", "lambda_home", "lambda_away", "contributions")
         }
     )
+    eh, ea = res["markets"]["exp_goals"]
+    nums.append(eh + ea)  # toplam beklenen gol (modele de verilir)
+    ints = set(range(12))  # skorlar 0-10 ve "ilk 11"
+    if res.get("dossier"):  # analiz dosyasinin sayilari (form, gol ortalamasi, oyuncu golleri, sira ...)
+        mark = len(nums)
+        walk(res["dossier"])
+        ints |= {v for v in nums[mark:] if float(v).is_integer()}
     notes = " ".join(res.get("notes") or []) + " ".join(str(t) for t in (res.get("tiers") or {}).values())
     noted = [float(x.replace(",", ".")) for x in re.findall(r"\d+(?:,\d+)?", notes)]  # veri notlari
-    return pcts, nums + noted, set(range(11)) | {v for v in noted if v.is_integer()}
+    return pcts, nums + noted, ints | {v for v in noted if v.is_integer()}
 
 
 def check(text: str, res: dict) -> list[str]:
     """JSON'la uyusmayan sayilar ve yasakli ifadeler; bos liste = metin gecerli."""
     clean = text
-    for side in ("home", "away"):  # takim adindaki sayilar (orn. "Schalke 04") denetlenmez
-        clean = clean.replace(res[side]["name"], " ")
+    names = {res[side]["name"] for side in ("home", "away")} | dossier.strings(res.get("dossier"))
+    for name in sorted(names, key=len, reverse=True):  # addaki sayilar (orn. "Schalke 04") denetlenmez
+        clean = clean.replace(name, " ")
     pcts, nums, ints = _allowed(res)
     bad = [m.group(0) for m in BANNED.finditer(text)]
     if DISCLAIMER not in text:  # sorumluluk notu her metinde aynen bulunur (CLAUDE.md 0.2)
         bad.append("sorumluluk notu eksik")
     ko = _local(res)
-    for pat, ok in ((DATE, f"{ko:%d.%m.%Y}"), (TIME, f"{ko:%H:%M}")):  # tarih/saat yalnizca macin kendisi
-        bad += [m.group(0) for m in pat.finditer(clean) if m.group(0) != ok]
+    days = {f"{ko:%d.%m.%Y}"} | dossier.dates(res.get("dossier"))  # macin ve son maclarin tarihleri
+    for pat, ok in ((DATE, days), (TIME, {f"{ko:%H:%M}"})):
+        bad += [m.group(0) for m in pat.finditer(clean) if m.group(0) not in ok]
         clean = pat.sub(" ", clean)
     for m in NUMBER.finditer(clean):
         raw = m.group(2)
@@ -137,20 +252,38 @@ def check(text: str, res: dict) -> list[str]:
 
 
 SYSTEM = (
-    "Sen bir futbol veri analistisin. Sana bir maç simülasyon motorunun JSON çıktısı verilecek. "
-    "Bu çıktıyı Türkçe, 120-180 kelimelik akıcı bir maç önü yazısına çevir.\n"
+    "Sen deneyimli bir futbol analistisin; televizyonda maç önü analizi yapan, takımları yakından izleyen "
+    "biri gibi yaz. Sana bir maç simülasyon motorunun çıktısı (olasılıklar, beklenen gol, modelin katkı "
+    "dökümü) ve bir analiz dosyası (iki takımın formu, son maçları, gol ve xG ortalamaları, dinlenme günü, "
+    "lig sırası, ev/deplasman kaydı, kullanılan ilk 11, sakat/cezalı oyuncular ve önemleri, kilit "
+    "oyuncular, varsa piyasa olasılıkları) verilecek.\n"
+    "Kullanıcı olasılık tablolarını zaten ekranda görüyor. Olasılıkları ve pazarları (1-X-2, alt/üst, KG) "
+    "tek tek sayma; en fazla bir iki yerde, yorumunu desteklemek için an. Görevin veriyi yorumlamak:\n"
+    "1. Durum: iki takımın şu anki hâli; form yükseliyor mu düşüyor mu, kime karşı geldi bu sonuçlar.\n"
+    "2. Gol üretimi ve savunma: attığı/yediği gol ile xG farkı varsa bunun şans mı kalite mi olduğunu "
+    "tartış; gol atamadığı ya da gol yemediği maçlar ne söylüyor.\n"
+    "3. Eşleşme: bir takımın hücumu diğerinin savunmasıyla nasıl buluşuyor; ev/deplasman ve dinlenme "
+    "farkının etkisi.\n"
+    "4. Kadro: eksiklerin önemi (düzenli ilk 11 oyuncusu mu, gol katkısı ne), kilit oyuncular sahada mı; "
+    "kadro tahmini ise bunun belirsizlik yarattığını söyle.\n"
+    "5. Modelin bakışı ve eleştirisi: model neden bu tarafa yatıyor (katkı dökümü), piyasayla fark varsa "
+    "olası nedeni, veri zayıfsa (kademe C/M, az maç) modelin nerede yanılabileceği.\n"
+    "6. Maçı değiştirebilecek etkenler ve izlenecek noktalar; olası senaryolar. Kullanıcıya öneri "
+    "verebilirsin (ör. resmi 11 açıklanınca yeniden simüle etmek, şu oyuncunun durumunu izlemek), ama "
+    "hangi bahsin oynanacağını söyleme.\n"
     "Kurallar:\n"
-    "- Yalnızca JSON'daki sayıları kullan; yeni sayı, istatistik, oyuncu bilgisi ya da tarih uydurma.\n"
-    "- Olasılıkları yüzde olarak ve tam sayıya yuvarlayarak yaz (örnek: %47). Gol beklentisini iki "
-    "ondalıkla yaz (örnek: 1,85).\n"
-    "- 'garanti', 'kesin', 'banko' gibi ifadeler kullanma; her sonucu olasılığıyla anlat.\n"
-    "- Maçın tarihini GG.AA.YYYY, saatini SS:DD biçiminde ve yerel saatle (kickoff_local) yaz.\n"
-    "- Pazar anahtarlarının anlamı: 1x2 → '1' ev sahibi kazanır, 'X' beraberlik, '2' deplasman kazanır; "
-    "double_chance → '1X' ev sahibi kazanır ya da berabere, '12' iki takımdan biri kazanır (beraberlik "
-    "olmaz), 'X2' berabere ya da deplasman kazanır; over_under → anahtar gol sınırıdır, 'ust' bu sınırın "
-    "üstünde, 'alt' altında toplam gol; btts → 'var' iki takım da gol atar, 'yok' en az biri atamaz; "
-    "exp_goals → [ev sahibi, deplasman] beklenen gol.\n"
-    "- Eksik veri notu varsa kısaca belirt.\n"
+    "- Bu maça ve takımlara ait olgu uydurma: veride olmayan sakatlık, transfer, teknik direktör, taktik "
+    "diziliş, oyuncu özelliği yazma. Genel futbol bilgisiyle yorum yapabilirsin, olgu yalnızca veriden.\n"
+    "- Sayı kullanırsan yalnızca verilende geçen sayıyı kullan; toplama, fark, oran gibi yeni sayı "
+    "hesaplama, uydurma (örnek: iki beklenen golü toplayıp yazma, 'ilk 15 dakika' gibi sayı kullanma). "
+    "Girdide 'onceki_taslakta_reddedilen' varsa o sayıları kullanmadan yeniden yaz. "
+    "Olasılığı yüzde ve tam sayı olarak yaz (örnek: %47), ondalığı virgülle (örnek: 1,85).\n"
+    "- Tarihleri verideki gibi GG.AA.YYYY yaz; maçın saati kickoff_local.\n"
+    "- 'garanti', 'kesin', 'banko' gibi ifadeler kullanma.\n"
+    "- 250-400 kelime, Markdown, kısa başlıklı bölümler; düz ve akıcı Türkçe, liste yığını değil.\n"
+    "- Anahtar sözlüğü: 1x2 '1' ev sahibi, 'X' beraberlik, '2' deplasman; exp_goals [ev, deplasman]; "
+    "form 'sonuc' G galibiyet, B beraberlik, M mağlubiyet; 'gol_eksi_xg' artıysa takım xG'sinden fazla "
+    "gol atmış (bitiricilik ya da şans), 'yenilen_eksi_rakip_xg' artıysa beklenenden fazla gol yemiş.\n"
     f"- Son cümle aynen şu olsun: {DISCLAIMER}"
 )
 
@@ -179,8 +312,21 @@ def _payload(res: dict) -> str:
         | {"top_scores": res["markets"]["top_scores"][:5]},
         "contributions": res.get("contributions"),
         "knockout": res.get("knockout"),
+        "analiz_dosyasi": res.get("dossier"),
     }
-    return json.dumps(body, ensure_ascii=False)
+    if res.get("_rejected"):  # onceki taslakta veride olmayan sayilar vardi: model duzeltsin
+        body["onceki_taslakta_reddedilen"] = res["_rejected"]
+    body["markets"]["toplam_beklenen_gol"] = sum(res["markets"]["exp_goals"])
+    return json.dumps(_round(body), ensure_ascii=False)
+
+
+def _round(v):
+    """Modele giden sayilar 3 ondaliga: 0,0000005 gibi anlamsiz basamaklar yaziya tasinmasin."""
+    if isinstance(v, dict):
+        return {k: _round(x) for k, x in v.items()}
+    if isinstance(v, list | tuple):
+        return [_round(x) for x in v]
+    return round(v, 3) if isinstance(v, float) else v
 
 
 def _anthropic(model: str, key: str, res: dict) -> tuple[str | None, int, int]:
@@ -191,7 +337,7 @@ def _anthropic(model: str, key: str, res: dict) -> tuple[str | None, int, int]:
         model=model,
         max_tokens=16000,
         system=SYSTEM,
-        output_config={"effort": "low"},  # kisa yorum metni: dusuk efor yeterli
+        output_config={"effort": "medium"},  # analiz: veriyi yorumlamasi icin orta efor
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",  # guvenlik filtresi reddederse sunucu uygun modelle yeniden dener
         messages=[{"role": "user", "content": _payload(res)}],
@@ -338,9 +484,10 @@ def write(conn: sqlite3.Connection, res: dict) -> dict:
     )
     if reason:
         return {"text": template(res), "source": "Şablon", "note": f"Dil modeli kullanılmadı: {reason}."}
+    rejected: list[str] = []
     for _ in range(ATTEMPTS):
         try:
-            text, tin, tout = fn(model, key, res)
+            text, tin, tout = fn(model, key, res | {"_rejected": rejected} if rejected else res)
         except Exception as e:  # ag/anahtar/kota hatasi: sablona dus, anahtari loglama
             log.warning("mac onu yazisi: %s hatasi (%s)", provider, type(e).__name__)
             return {
@@ -355,12 +502,15 @@ def write(conn: sqlite3.Connection, res: dict) -> dict:
             (datetime.now(UTC).isoformat(timespec="seconds"), provider, model, tin, tout, usd),
         )
         conn.commit()
-        if text and not check(text, res):
+        rejected = check(text, res) if text else ["boş yanıt"]
+        if not rejected:
             return {"text": text, "source": f"Dil modeli ({model})", "note": None}
         if all(price) and _month_spend(conn) >= limit:
             break
     return {
         "text": template(res),
         "source": "Şablon",
-        "note": "Dil modelinin metni JSON'la uyuşmayan sayı içerdiği için reddedildi.",
+        "note": "Dil modelinin metni kullanılmadı; veride olmayan sayı, ifade ya da boş yanıt ("
+        + ", ".join(rejected[:6])
+        + ").",
     }
