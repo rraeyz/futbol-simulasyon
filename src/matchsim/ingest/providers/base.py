@@ -110,6 +110,7 @@ class Provider:
         if not self.has_key():
             raise MissingKeyError(f"{self.source}: {self.key_env} tanimli degil")
         self._check_quota(bulk)
+        self.conn.commit()  # yazma kilidi hiz siniri ve ag beklenirken tutulmasin
         self._throttle()
         resp = requests.get(url, params=params, headers=headers, timeout=self.timeout)
         repo.add_usage(self.conn, self.source)

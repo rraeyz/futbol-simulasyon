@@ -64,6 +64,7 @@ def _download(
         path.unlink()
     if path.exists() and (max_age_h is None or time.time() - path.stat().st_mtime < max_age_h * 3600):
         return path.read_bytes().decode("utf-8-sig", errors="replace")
+    conn.commit()  # yazma kilidi ag beklenirken tutulmasin (arayuz ayni veritabanini okuyor)
     try:
         resp = requests.get(url, headers=headers, timeout=60)
     except requests.exceptions.SSLError as e:

@@ -508,6 +508,7 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 | 2026-12-12 | Uygulama içinden güncelleme ev dizininden çalışır | Kurulum betiği çalıştığı uygulama dizinini silip `uv sync`'i bozuyordu; `futbolsim` komutu kayboluyordu |
 | 2026-12-12 | Takım adı eşlemesinde "içerme" kuralı en fazla bir kelime farkla; gevşek eşlemeler ve onlardan gelen UEFA maçları göçte silinir | "Lincoln Red Imps" İngiliz Lincoln City'ye bağlanmıştı |
 | 2026-12-12 | API-Football kimliği olmayan takımın arması football-data.org'dan (8 lig, haftada bir takım listesi) | Kullanıcı: büyük takımlarda arma yoktu |
+| 2026-12-12 | Veritabanı WAL kipinde, bekleme 30 sn; şema/göç süreç başına bir kez; toplayıcı ağ isteğinden önce commit eder | Arka planda toplayıcı yazarken sayfalar 'database is locked' veriyordu |
 | 2026-12-11 | Dinlenme günü bağlam terimi kapalı | Ablasyon: etki küçük ve anlamsız (−0,08 ± 0,05 gol), kupa maçları veride eksik |
 
 ---

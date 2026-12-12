@@ -73,3 +73,15 @@ def test_migrate_drops_loose_alias_and_its_uefa_matches(conn):
     repo.migrate(conn)
     assert aliases.lookup(conn, "odds_api", "Lincoln Red Imps FC") is None
     assert conn.execute("SELECT count(*) FROM matches WHERE competition = 848").fetchone()[0] == 0
+
+
+def test_page_opens_while_collector_holds_write_lock(tmp_path):
+    from matchsim.db import repo
+
+    db = tmp_path / "kilit.sqlite"
+    writer = repo.connect(db)
+    writer.execute("INSERT INTO teams (name, country) VALUES ('Yazan', 'Turkey')")  # commit edilmedi
+    reader = repo.connect(db)  # eskiden gocte UPDATE deneyip 'database is locked' veriyordu
+    assert reader.execute("SELECT count(*) FROM teams").fetchone()[0] == 0
+    writer.commit()
+    assert reader.execute("SELECT count(*) FROM teams").fetchone()[0] == 1
