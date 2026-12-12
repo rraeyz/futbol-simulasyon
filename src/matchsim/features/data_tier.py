@@ -16,13 +16,13 @@ def team_tier(conn: sqlite3.Connection, team_id: int, before_utc: str) -> tuple[
     stats = conn.execute(
         "SELECT count(DISTINCT s.match_id) n, count(s.xg) nxg FROM player_match_stats s"
         " JOIN players p ON p.id = s.player_id JOIN matches m ON m.id = s.match_id"
-        " WHERE p.team_id = ? AND m.kickoff_utc < ?",
+        " WHERE coalesce(s.team_id, p.team_id) = ? AND m.kickoff_utc < ?",  # o macta oynadigi takim
         (team_id, before_utc),
     ).fetchone()
     if stats["n"] >= MIN_STAT_MATCHES:
         return ("A" if stats["nxg"] else "B"), f"{stats['n']} maçta oyuncu istatistiği"
     if conn.execute("SELECT 1 FROM elo WHERE team_id = ? AND date < ?", (team_id, before_utc)).fetchone():
-        return "C", "Elo modu (ClubElo)"
+        return "C", "Elo modu (kulüp puanı)"
     n = conn.execute(
         "SELECT count(*) FROM matches WHERE (home_team_id = ? OR away_team_id = ?)"
         " AND home_goals IS NOT NULL AND kickoff_utc < ?",

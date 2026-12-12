@@ -44,8 +44,8 @@ PRIORITY = [203, 2, 3, 848, 39, 140, 135, 78, 61, 1, 4, 5, 960, 10]
 
 
 @st.cache_data(ttl=900, show_spinner="Yaklaşan maçlar hesaplanıyor…")
-def _coupon(days: int, picks: int, band: tuple[float, float], leagues: tuple[int, ...]) -> dict:
-    return service.suggest_coupon(conn, days, picks, band[0], band[1], leagues=list(leagues) or None)
+def _candidates(days: int, band: tuple[float, float], leagues: tuple[int, ...]) -> list[dict]:
+    return service.coupon_candidates(conn, days, band[0], band[1], leagues=list(leagues) or None)
 
 
 # risk -> secim basina olasilik araligi (adil oran = 1 / olasilik)
@@ -55,9 +55,9 @@ RISK = {"Düşük": (0.75, 0.95), "Orta": (0.55, 0.75), "Yüksek": (0.40, 0.55),
 def coupon_suggestion(order: list[int], league_names: dict):
     with st.expander("🎫 Otomatik kupon önerisi"):
         st.caption(
-            "Seçilen liglerin yaklaşan maçlarından, seçtiğin risk aralığında modelin olasılığını en yüksek "
-            "bulduğu seçenekler. Her maçtan en fazla bir seçenek alınır. Bu bir olasılık sıralamasıdır, "
-            "piyasa kıyası değildir."
+            "Seçilen liglerin yaklaşan maçlarından, seçtiğin olasılık aralığındaki seçenekler: ya modelin en "
+            "olası bulduğu ya da aralıktan rastgele (her basışta başka kupon). Her maçtan en fazla bir "
+            "seçenek alınır. Bu bir olasılık hesabıdır, piyasa kıyası değildir."
         )
         c1, c2 = st.columns(2)
         days = c1.slider("Kaç gün içindeki maçlar", 1, 7, 3)
@@ -82,8 +82,14 @@ def coupon_suggestion(order: list[int], league_names: dict):
             default=[lid for lid in order if lid in PRIORITY][:6],
             format_func=league_names.get,
         )
-        if st.button("Kupon oluştur", type="primary"):
-            st.session_state["coupon_suggestion"] = _coupon(days, picks, band, tuple(leagues))
+        mode = st.segmented_control("Seçim", ["Rastgele", "En olası"], default="Rastgele") or "Rastgele"
+        label = "Yeni kupon oluştur" if st.session_state.get("coupon_suggestion") else "Kupon oluştur"
+        if st.button(label, type="primary"):
+            seed = None
+            if mode == "Rastgele":
+                seed = st.session_state["coupon_seed"] = st.session_state.get("coupon_seed", 0) + 1
+            cands = _candidates(days, band, tuple(leagues))
+            st.session_state["coupon_suggestion"] = service.pick_coupon(cands, picks, seed)
         res = st.session_state.get("coupon_suggestion")
         if not res:
             return
@@ -150,14 +156,20 @@ def home_screen():
     order = [lid for lid in PRIORITY if lid in league_names] + sorted(
         (lid for lid in league_names if lid not in PRIORITY), key=lambda lid: league_names[lid]
     )
-    chosen = st.pills(
+    main = [lid for lid in order if lid in PRIORITY] or order[:8]  # oncelikli ligler one; gerisi listede
+    others = [lid for lid in order if lid not in main]
+    c1, c2 = st.columns([5, 1], vertical_alignment="center")
+    chosen = c1.pills(
         "Lig",
-        order,
+        main,
         format_func=league_names.get,
         selection_mode="multi",
-        default=[lid for lid in order if lid in PRIORITY][:3] or order[:3],
+        default=main[:3],
         label_visibility="collapsed",
     )
+    if others:
+        with c2.popover(f"Diğer ligler ({len(others)})", width="stretch"):
+            chosen = list(chosen) + st.multiselect("Diğer ligler", others, format_func=league_names.get)
     up = [m for m in all_up if not chosen or m["competition"] in chosen][:24]
     if not all_up:
         st.info(
@@ -217,7 +229,9 @@ def lineups(res: dict):
         tried = st.session_state.setdefault("lineup_tried", set())
         if lu["source"] is None and team["id"] not in tried:
             tried.add(team["id"])  # oturumda bir kez dene (1 istek, onbellekli)
-            if fetch_recent_lineup(conn, ApiFootball(conn), team["id"], before):
+            with st.spinner(f"{team['name']}: son maç kadrosu API-Football'dan çekiliyor…"):
+                got = fetch_recent_lineup(conn, ApiFootball(conn), team["id"], before)
+            if got:
                 lu = lineup_for(conn, team["id"], before, res.get("match_id"))
         xi[side] = lu
     c1, c2 = st.columns(2)

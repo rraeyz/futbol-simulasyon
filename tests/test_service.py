@@ -337,3 +337,47 @@ def test_prediction_log_health_and_odds_freshness(conn):
         )
     f = odds_freshness.measure(conn)
     assert f["n"] == 3 and f["age_median"] == 10 and f["interval_median"] == 30
+
+
+def test_failed_image_download_is_not_retried_every_render(tmp_path, monkeypatch):
+    import requests
+
+    from matchsim import media
+
+    monkeypatch.setattr(media.config, "DATA_DIR", tmp_path)
+    calls = []
+
+    def boom(*a, **k):
+        calls.append(1)
+        raise requests.ConnectionError("engelli")
+
+    monkeypatch.setattr(media.requests, "get", boom)
+    assert media.data_uri("players", 5) == media.SILHOUETTE
+    assert media.data_uri("players", 5) == media.SILHOUETTE
+    assert calls == [1]
+
+
+def test_pick_coupon_random_changes_with_seed_and_stays_in_band():
+    from matchsim import service
+
+    cands = [
+        {
+            "match_id": i,
+            "kickoff_utc": f"2026-12-1{i}T18:00:00+00:00",
+            "league": "L",
+            "home": "A",
+            "away": "B",
+            "options": [("1.5 Üst", 0.80 + i / 100), ("Çifte şans 1X", 0.78)],
+        }
+        for i in range(8)
+    ]
+    best = service.pick_coupon(cands, 3)
+    assert [c["match_id"] for c in best["picks"]] == [5, 6, 7]
+    draws = {
+        tuple((c["match_id"], c["pick"]) for c in service.pick_coupon(cands, 3, s)["picks"])
+        for s in range(1, 9)
+    }
+    assert len(draws) > 3  # her seed baska kupon
+    r = service.pick_coupon(cands, 3, 4)
+    assert len({c["match_id"] for c in r["picks"]}) == 3 and all(0.78 <= c["p"] <= 0.87 for c in r["picks"])
+    assert abs(r["p"] - np.prod([c["p"] for c in r["picks"]])) < 1e-12

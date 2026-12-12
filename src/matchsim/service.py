@@ -366,31 +366,22 @@ COUPON_MARKETS = [
 ]
 
 
-def suggest_coupon(
+def coupon_candidates(
     conn: sqlite3.Connection,
     days: int = 3,
-    picks: int = 3,
     min_prob: float = 0.65,
     max_prob: float = 0.95,
     leagues: list[int] | None = None,
-) -> dict:
-    """Yaklasan maclardan, modelin en olasi gordugu secenekleri toplar.
-
-    Her mactan en fazla bir secenek (ayni mactaki secenekler bagimsiz degildir); farkli maclar bagimsiz
-    kabul edilip carpilir. Olasilik siralamasidir, piyasa kiyasi (deger) degildir.
-    """
+) -> list[dict]:
+    """Yaklasan maclar ve her macin olasilik araligina giren secenekleri (pahali kisim: mac basina tahmin)."""
     cands = []
     for m in upcoming(conn, days=days, limit=500):
         if leagues and m["competition"] not in leagues:
             continue
         p, _ = predict_full(conn, m["home_team_id"], m["away_team_id"], m["kickoff_utc"], match_id=m["id"])
-        k = analytic.markets(analytic.score_matrix(p.lambda_home, p.lambda_away, p.rho))
-        best = max(
-            ((name, float(f(k))) for name, f in COUPON_MARKETS if min_prob <= f(k) <= max_prob),
-            key=lambda x: x[1],
-            default=None,
-        )
-        if best:
+        k = analytic.markets(calibration.apply(analytic.score_matrix(p.lambda_home, p.lambda_away, p.rho)))
+        options = [(name, float(f(k))) for name, f in COUPON_MARKETS if min_prob <= f(k) <= max_prob]
+        if options:
             cands.append(
                 {
                     "match_id": m["id"],
@@ -398,13 +389,45 @@ def suggest_coupon(
                     "league": m["league"],
                     "home": team_info(conn, m["home_team_id"])["name"],
                     "away": team_info(conn, m["away_team_id"])["name"],
-                    "pick": best[0],
-                    "p": best[1],
+                    "options": options,
                 }
             )
-    chosen = sorted(cands, key=lambda c: -c["p"])[:picks]
-    total = float(np.prod([c["p"] for c in chosen])) if chosen else 0.0
-    return {"picks": sorted(chosen, key=lambda c: c["kickoff_utc"]), "p": total, "candidates": len(cands)}
+    return cands
+
+
+def pick_coupon(cands: list[dict], picks: int = 3, seed: int | None = None) -> dict:
+    """Her mactan en fazla bir secenek; farkli maclar bagimsiz kabul edilip carpilir.
+
+    seed None: en olasi secenekler. seed verilirse aralik icinden rastgele maclar ve secenekler (her seed
+    baska kupon). Olasilik siralamasidir, piyasa kiyasi (deger) degildir.
+    """
+    if seed is None:
+        chosen = [{**c, "pick": max(c["options"], key=lambda o: o[1])} for c in cands]
+        chosen = sorted(chosen, key=lambda c: -c["pick"][1])[:picks]
+    else:
+        rng = np.random.default_rng(seed)
+        idx = rng.permutation(len(cands))[:picks]
+        chosen = [
+            {**cands[i], "pick": cands[i]["options"][rng.integers(len(cands[i]["options"]))]} for i in idx
+        ]
+    out = [
+        {k: v for k, v in c.items() if k != "options"} | {"pick": c["pick"][0], "p": c["pick"][1]}
+        for c in chosen
+    ]
+    total = float(np.prod([c["p"] for c in out])) if out else 0.0
+    return {"picks": sorted(out, key=lambda c: c["kickoff_utc"]), "p": total, "candidates": len(cands)}
+
+
+def suggest_coupon(
+    conn: sqlite3.Connection,
+    days: int = 3,
+    picks: int = 3,
+    min_prob: float = 0.65,
+    max_prob: float = 0.95,
+    leagues: list[int] | None = None,
+    seed: int | None = None,
+) -> dict:
+    return pick_coupon(coupon_candidates(conn, days, min_prob, max_prob, leagues), picks, seed)
 
 
 def standings(teams, played, base=None, base_played=None) -> dict:

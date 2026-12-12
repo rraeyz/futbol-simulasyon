@@ -12,7 +12,10 @@ class ApiFootball(Provider):
     source = "api_football"
     key_env = "API_FOOTBALL_KEY"
 
-    def call(self, endpoint: str, params: dict, cache: bool = True, bulk: bool = False) -> list:
+    def call(
+        self, endpoint: str, params: dict, cache: bool = True, bulk: bool = False, patient: bool = True
+    ) -> list:
+        """patient=False: ekranda beklenen istek; dakikalik sinirda 61 sn beklemeden hata verir."""
         for attempt in range(3):
             body, _ = self.get(
                 f"{BASE}/{endpoint}",
@@ -25,7 +28,7 @@ class ApiFootball(Provider):
             if not data.get("errors"):  # hata govdede, HTTP 200 ile gelir
                 return data["response"]
             self._cache_path(f"{BASE}/{endpoint}", params).unlink(missing_ok=True)  # hata onbellege girmez
-            if isinstance(data["errors"], dict) and "rateLimit" in data["errors"] and attempt < 2:
+            if isinstance(data["errors"], dict) and "rateLimit" in data["errors"] and attempt < 2 and patient:
                 time.sleep(61)  # dakikalik sinir: bekle, tekrar dene
                 continue
             raise ProviderError(f"api_football {endpoint}: {data['errors']}")
@@ -45,9 +48,11 @@ class ApiFootball(Provider):
         """Tum liglerde o gunun maclari (tek istek). Ucretsiz plan: sadece dun/bugun/yarin."""
         return self.call("fixtures", {"date": day}, cache=False)
 
-    def match(self, fixture_id: int, cache: bool = True, bulk: bool = False) -> dict | None:
+    def match(
+        self, fixture_id: int, cache: bool = True, bulk: bool = False, patient: bool = True
+    ) -> dict | None:
         """Tek istekte mac + ilk 11/yedekler + oyuncu istatistigi + olaylar (2026-12-12 yanitla)."""
-        res = self.call("fixtures", {"id": fixture_id}, cache=cache, bulk=bulk)
+        res = self.call("fixtures", {"id": fixture_id}, cache=cache, bulk=bulk, patient=patient)
         return res[0] if res else None
 
     def lineups(self, fixture_id: int, cache: bool = True) -> list:

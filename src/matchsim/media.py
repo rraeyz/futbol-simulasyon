@@ -4,6 +4,7 @@ Yerel onbellek: data/media/<tur>/<api_id>.png. Indirilemeyen gorsel icin notr si
 """
 
 import base64
+import time
 from pathlib import Path
 
 import requests
@@ -42,14 +43,19 @@ def data_uri(kind: str, api_id: int | None, download: bool = True) -> str:
     if api_id is None:
         return fallback
     path = _path(kind, api_id)
-    if not path.exists() and download:
+    missing = path.with_suffix(".yok")  # indirilemedi: bir gun boyunca her acilista yeniden denenmez
+    recent_miss = missing.exists() and time.time() - missing.stat().st_mtime < 24 * 3600
+    if not path.exists() and download and not recent_miss:
+        path.parent.mkdir(parents=True, exist_ok=True)
         try:
             url = CREST_URL if kind == "crests" else URL
             r = requests.get(url.format(kind=kind, api_id=api_id), timeout=10)
             if r.status_code == 200 and r.headers.get("content-type", "").startswith("image/"):
-                path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(r.content)
+            else:
+                missing.touch()
         except requests.RequestException:
+            missing.touch()
             return fallback
     if not path.exists():
         return fallback
@@ -60,7 +66,7 @@ def prefetch(kind: str, api_ids) -> None:
     """Ilk gorunumu hizlandirmak icin eksik gorselleri paralel indirir."""
     from concurrent.futures import ThreadPoolExecutor
 
-    missing = [i for i in api_ids if i is not None and not _path(kind, i).exists()]
-    if missing:
+    todo = [i for i in api_ids if i is not None and not _path(kind, i).exists()]
+    if todo:
         with ThreadPoolExecutor(8) as ex:
-            list(ex.map(lambda i: data_uri(kind, i), missing))
+            list(ex.map(lambda i: data_uri(kind, i), todo))
