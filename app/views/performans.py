@@ -68,8 +68,8 @@ label = {r["id"]: f"{r['name']} · {r['country']}" for r in leagues}
 if not leagues:
     st.info(
         "Henüz lig verisi yok. Program açılışta ücretsiz kaynaklardan sonuçları indirir (ilk açılışta birkaç "
-        "dakika sürer); hemen başlatmak için Ayarlar → Veri kaynakları → 'Ücretsiz kaynaklardan verileri şimdi "
-        "güncelle'."
+        "dakika sürer); hemen başlatmak için Ayarlar → Veri kaynakları → 'Ücretsiz kaynaklardan "
+        "verileri şimdi güncelle'."
     )
     st.stop()
 c1, c2 = st.columns([3, 2])
