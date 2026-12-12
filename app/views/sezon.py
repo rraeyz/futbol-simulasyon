@@ -18,6 +18,13 @@ leagues = conn.execute(
     " AND m.home_goals IS NOT NULL) ORDER BY l.id != 203, l.name"
 ).fetchall()
 label = {r["id"]: f"{r['name']} · {r['country']}" for r in leagues}
+if not leagues:
+    st.info(
+        "Henüz lig verisi yok. Program açılışta ücretsiz kaynaklardan sonuçları indirir (ilk açılışta birkaç "
+        "dakika sürer); hemen başlatmak için Ayarlar → Veri kaynakları → 'Ücretsiz kaynaklardan verileri şimdi "
+        "güncelle'."
+    )
+    st.stop()
 league = st.selectbox("Lig", list(label), format_func=label.get)
 LABELS = {
     "champion": "Şampiyon",

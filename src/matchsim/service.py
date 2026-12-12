@@ -309,9 +309,10 @@ def season_outlook(
     from matchsim.sim import season as season_sim
 
     cfg = config.settings()["simulation"]
-    year = season or conn.execute(
-        "SELECT max(season) FROM matches WHERE competition = ?", (competition,)
-    ).fetchone()[0]
+    year = (
+        season
+        or conn.execute("SELECT max(season) FROM matches WHERE competition = ?", (competition,)).fetchone()[0]
+    )
     now = as_of or datetime.now(UTC).isoformat(timespec="seconds")
     rows = conn.execute(
         "SELECT home_team_id, away_team_id, home_goals, away_goals, kickoff_utc FROM matches"
@@ -329,7 +330,7 @@ def season_outlook(
                 remaining.append((h, a, p.lambda_home, p.lambda_away))
     rules_path = Path(config.ROOT / "config" / "seasons" / f"super_lig_{year}.yaml")
     rules = yaml.safe_load(rules_path.read_text(encoding="utf-8")) if rules_path.exists() else {}
-    if rules.get("competition") != competition:  # kurallari yazilmamis lig: genel averaj, atilan gol
+    if not rules or rules.get("competition") != competition:  # kurali yazilmamis lig: averaj, atilan gol
         T = len(teams)
         rules = {
             "tiebreakers": ["goal_difference", "goals_for"],
@@ -474,9 +475,13 @@ def tournament_outlook(
     from matchsim.sim import tournament
 
     as_of = as_of or datetime.now(UTC).isoformat(timespec="seconds")
-    year = season or conn.execute(
-        "SELECT max(season) FROM matches WHERE competition = ? AND round LIKE 'League Stage%'", (competition,)
-    ).fetchone()[0]
+    year = (
+        season
+        or conn.execute(
+            "SELECT max(season) FROM matches WHERE competition = ? AND round LIKE 'League Stage%'",
+            (competition,),
+        ).fetchone()[0]
+    )
     if year is None:
         return None
     rows = conn.execute(

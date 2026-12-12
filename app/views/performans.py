@@ -65,6 +65,13 @@ leagues = conn.execute(
     " ORDER BY l.id != 203, l.name"
 ).fetchall()
 label = {r["id"]: f"{r['name']} · {r['country']}" for r in leagues}
+if not leagues:
+    st.info(
+        "Henüz lig verisi yok. Program açılışta ücretsiz kaynaklardan sonuçları indirir (ilk açılışta birkaç "
+        "dakika sürer); hemen başlatmak için Ayarlar → Veri kaynakları → 'Ücretsiz kaynaklardan verileri şimdi "
+        "güncelle'."
+    )
+    st.stop()
 c1, c2 = st.columns([3, 2])
 league = c1.selectbox("Lig", list(label), format_func=label.get)
 season = c2.selectbox("Test sezonu", [2025, 2024, 2023], format_func=lambda y: f"{y}-{y + 1}")
@@ -118,7 +125,7 @@ if st.button("Testi çalıştır", type="primary") or st.session_state.get("perf
             f"**Kapanış oranlarıyla kıyas** ({m['n']} maç): bu model RPS {m['hybrid']:.4f}, piyasa "
             f"{m['market']:.4f} (Shin; power yöntemiyle {m['market_power']:.4f}) → piyasa {abs(gap):.4f} "
             f"{'daha iyi' if gap > 0 else 'daha kötü'}. İsabet: model {ui.pct(m['hybrid_isabet'])}, piyasa "
-            f"{ui.pct(m['market_isabet'])}. Model piyasayı geçmediği sürece \"değerli seçenek\" "
+            f'{ui.pct(m["market_isabet"])}. Model piyasayı geçmediği sürece "değerli seçenek" '
             "işareti kapalı kalır."
         )
     sk = r.get("skor")

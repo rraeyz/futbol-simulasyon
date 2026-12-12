@@ -21,7 +21,8 @@ have = [
 ]
 if not have:
     st.info(
-        "Avrupa kupası fikstürü yok. Ayarlar → Veri kaynakları'ndan API-Football anahtarı girilince gelir."
+        "Avrupa kupası fikstürü henüz yok. Ücretsiz kaynaklardan gelir (football-data.org ve The Odds API "
+        "anahtarlarıyla); Ayarlar → Veri kaynakları → 'Ücretsiz kaynaklardan verileri şimdi güncelle'."
     )
     st.stop()
 c1, c2 = st.columns([3, 2])
