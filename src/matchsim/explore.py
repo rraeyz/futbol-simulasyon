@@ -6,6 +6,7 @@ mevki, en az dakika ve ad. Puan API-Football olceginde (WhoScored puani cevrilir
 
 import sqlite3
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 
 from matchsim.features import player_value
 
@@ -202,3 +203,70 @@ def leagues(conn: sqlite3.Connection, f: Filter) -> list[dict]:
         d["last"] = d["last"][:10]
         out.append(d)
     return out
+
+
+def fixtures(conn: sqlite3.Connection, f: Filter, when: str = "upcoming", limit: int = 500) -> list[dict]:
+    """Fikstur: yaklasan ('upcoming'), oynanmis ('played') ya da hepsi ('all'); takim ve ulke filtresi iki
+    taraftan birine uyar. Maca kilitli tahmin varsa olasiliklariyla."""
+    w, a = [], []
+    if when == "upcoming":  # sonucu olmayan ve en fazla 3 saat once baslamis (oynanan mac da gorunur)
+        w.append("m.home_goals IS NULL AND m.kickoff_utc >= ?")
+        a.append((datetime.now(UTC) - timedelta(hours=3)).isoformat(timespec="seconds"))
+    elif when == "played":
+        w.append("m.home_goals IS NOT NULL")
+    if f.since:
+        w.append("m.kickoff_utc >= ?")
+        a.append(f.since)
+    if f.until:
+        w.append("m.kickoff_utc < ?")
+        a.append(f.until)
+    if f.leagues:
+        w.append(f"m.competition IN ({_ids(f.leagues)})")
+    if f.teams:
+        w.append(f"(m.home_team_id IN ({_ids(f.teams)}) OR m.away_team_id IN ({_ids(f.teams)}))")
+    if f.countries:
+        q = ",".join("?" * len(f.countries))
+        w.append(f"(th.country IN ({q}) OR ta.country IN ({q}))")
+        a += list(f.countries) * 2
+    if f.kind != "all":
+        w.append(f"th.national = {1 if f.kind == 'national' else 0}")
+    rows = conn.execute(
+        "SELECT m.id, m.kickoff_utc, m.competition, l.name AS league, m.round, m.status, m.home_team_id,"
+        " m.away_team_id, th.name AS home, ta.name AS away, m.home_goals, m.away_goals, p.p_home, p.p_draw,"
+        " p.p_away FROM matches m JOIN teams th ON th.id = m.home_team_id JOIN teams ta ON ta.id ="
+        " m.away_team_id LEFT JOIN leagues l ON l.id = m.competition LEFT JOIN predictions p ON"
+        f" p.match_id = m.id WHERE {' AND '.join(w) or '1'} ORDER BY m.kickoff_utc"
+        f" {'DESC' if when == 'played' else ''} LIMIT ?",
+        (*a, limit),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def fixture_options(conn: sqlite3.Connection, since: str, until: str) -> dict:
+    """Bir tarih araligindaki (yaklasan dahil) maclarin ligleri ve takimlari: filtre secenekleri."""
+    leagues = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT m.competition AS id, coalesce(l.name, 'Lig ' || m.competition) AS name, l.country,"
+            " count(*) AS n"
+            " FROM matches m LEFT JOIN leagues l ON l.id = m.competition"
+            " WHERE m.kickoff_utc >= ? AND m.kickoff_utc < ? GROUP BY m.competition ORDER BY n DESC",
+            (since, until),
+        )
+    ]
+    teams = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT t.id, t.name, t.country, t.national, group_concat(DISTINCT m.competition) AS comps"
+            " FROM teams t JOIN matches m ON t.id IN (m.home_team_id, m.away_team_id)"
+            " WHERE m.kickoff_utc >= ? AND m.kickoff_utc < ? GROUP BY t.id ORDER BY t.name",
+            (since, until),
+        )
+    ]
+    for t in teams:
+        t["comps"] = {int(c) for c in (t["comps"] or "").split(",") if c}
+    return {
+        "countries": sorted({t["country"] for t in teams if t["country"]}),
+        "leagues": leagues,
+        "teams": teams,
+    }

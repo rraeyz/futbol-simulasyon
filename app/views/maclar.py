@@ -1,11 +1,13 @@
 import html
 import json
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pandas as pd
 import streamlit as st
 import ui
 
-from matchsim import config, service
+from matchsim import config, explore, service
 from matchsim.features import lineup_editor as le
 from matchsim.features.typical_xi import fetch_recent_lineup, lineup_for
 from matchsim.ingest.providers.api_football import ApiFootball
@@ -44,20 +46,21 @@ PRIORITY = [203, 2, 3, 848, 39, 140, 135, 78, 61, 1, 4, 5, 960, 10]
 
 
 @st.cache_data(ttl=900, show_spinner="Yaklaşan maçlar hesaplanıyor…")
-def _candidates(days: int, band: tuple[float, float], leagues: tuple[int, ...]) -> list[dict]:
-    return service.coupon_candidates(conn, days, band[0], band[1], leagues=list(leagues) or None)
+def _candidates(days: int, band: tuple[float, float], ids: tuple[int, ...]) -> list[dict]:
+    return service.coupon_candidates(conn, days, band[0], band[1], match_ids=set(ids))
 
 
 # risk -> secim basina olasilik araligi (adil oran = 1 / olasilik)
 RISK = {"Düşük": (0.75, 0.95), "Orta": (0.55, 0.75), "Yüksek": (0.40, 0.55), "Çok yüksek": (0.20, 0.40)}
 
 
-def coupon_suggestion(order: list[int], league_names: dict):
+def coupon_suggestion(fx):
     with st.expander("🎫 Otomatik kupon önerisi"):
         st.caption(
-            "Seçilen liglerin yaklaşan maçlarından, seçtiğin olasılık aralığındaki seçenekler: ya modelin en "
-            "olası bulduğu ya da aralıktan rastgele (her basışta başka kupon). Her maçtan en fazla bir "
-            "seçenek alınır. Bu bir olasılık hesabıdır, piyasa kıyası değildir."
+            "Yukarıdaki filtreye (ülke, kulüp/milli, lig, takım) uyan yaklaşan maçlardan, seçtiğin olasılık "
+            "aralığındaki seçenekler: ya modelin en olası bulduğu ya da aralıktan rastgele (her basışta "
+            "başka kupon). Her maçtan en fazla bir seçenek alınır. Bu bir olasılık hesabıdır, piyasa "
+            "kıyası değildir."
         )
         c1, c2 = st.columns(2)
         days = c1.slider("Kaç gün içindeki maçlar", 1, 7, 3)
@@ -76,19 +79,17 @@ def coupon_suggestion(order: list[int], league_names: dict):
             f"Seçim başına adil oran {ui.odds(band[1])} – {ui.odds(band[0])}. Risk arttıkça oran yükselir, "
             "tutma olasılığı düşer."
         )
-        leagues = st.multiselect(
-            "Ligler (boş = hepsi)",
-            order,
-            default=[lid for lid in order if lid in PRIORITY][:6],
-            format_func=league_names.get,
-        )
         mode = st.segmented_control("Seçim", ["Rastgele", "En olası"], default="Rastgele") or "Rastgele"
         label = "Yeni kupon oluştur" if st.session_state.get("coupon_suggestion") else "Kupon oluştur"
         if st.button(label, type="primary"):
             seed = None
             if mode == "Rastgele":
                 seed = st.session_state["coupon_seed"] = st.session_state.get("coupon_seed", 0) + 1
-            cands = _candidates(days, band, tuple(leagues))
+            until = (datetime.now(UTC) + timedelta(days=days)).isoformat(timespec="seconds")
+            ids = tuple(
+                sorted(m["id"] for m in explore.fixtures(conn, replace(fx, until=until), "upcoming", 500))
+            )
+            cands = _candidates(days, band, ids)
             st.session_state["coupon_suggestion"] = service.pick_coupon(cands, picks, seed)
         res = st.session_state.get("coupon_suggestion")
         if not res:
@@ -123,21 +124,23 @@ def review_tag(rv: dict) -> str:
     return f"Sonuç {hg}-{ag} · {mark} favori · RPS {rv['rps']:.3f}".replace(".", ",")
 
 
-def started_box():
-    """Baslamis ve bitmis maclar: listeden kaybolmaz; maca kilitli tahmin ve sonucla karsilastirma."""
-    games = service.recent(conn, hours=48)
+def started_box(sel: dict):
+    """Baslamis ve bitmis maclar: listeden kaybolmaz; maca kilitli tahmin ve sonucla karsilastirma.
+    Ustteki filtrenin lig ve takim secimi burada da uygulanir."""
+    games = [
+        g
+        for g in service.recent(conn, hours=48)
+        if (not sel["leagues"] or g["competition"] in sel["leagues"])
+        and (not sel["teams"] or {g["home_team_id"], g["away_team_id"]} & set(sel["teams"]))
+    ]
     if not games:
         return
     st.subheader("Başlayan ve biten maçlar")
     st.caption(
-        "Son 48 saat. Maç bitince tahmin gerçek sonuçla karşılaştırılır; bu karşılaştırmalar birikince "
+        "Son 48 saat (üstteki lig ve takım filtresiyle). Maç bitince tahmin gerçek sonuçla karşılaştırılır; "
+        "bu karşılaştırmalar birikince "
         "model kendini kalibre eder (Performans sayfası)."
     )
-    leagues = sorted({g["league"] or "Diğer" for g in games})
-    pick = st.pills(
-        "Lig", leagues, selection_mode="multi", key="started_leagues", label_visibility="collapsed"
-    )
-    games = [g for g in games if not pick or (g["league"] or "Diğer") in pick]
     only_pred = st.toggle("Yalnızca tahmini olanlar", value=True, key="started_pred")
     if only_pred:
         games = [g for g in games if g["pred"]]
@@ -200,34 +203,33 @@ def home_screen():
             st.rerun()
 
     st.subheader("Yaklaşan maçlar")
-    all_up = service.upcoming(conn, days=10, limit=500)
-    league_names = {m["competition"]: m["league"] or "?" for m in all_up}
-    order = [lid for lid in PRIORITY if lid in league_names] + sorted(
-        (lid for lid in league_names if lid not in PRIORITY), key=lambda lid: league_names[lid]
+    now = datetime.now(UTC)
+    opts = explore.fixture_options(conn, now.isoformat(), (now + timedelta(days=15)).isoformat())
+    present = {x["id"] for x in opts["leagues"]}
+    sel = ui.match_filter("up", opts, default_leagues=[lid for lid in PRIORITY if lid in present][:3])
+    days = st.slider("Kaç gün içindeki maçlar", 1, 14, 7, key="up_days")
+    fx = explore.Filter(
+        countries=sel["countries"],
+        kind=sel["kind"],
+        leagues=sel["leagues"],
+        teams=sel["teams"],
+        since=now.isoformat(timespec="seconds"),
+        until=(now + timedelta(days=days)).isoformat(timespec="seconds"),
     )
-    main = [lid for lid in order if lid in PRIORITY] or order[:8]  # oncelikli ligler one; gerisi listede
-    others = [lid for lid in order if lid not in main]
-    c1, c2 = st.columns([5, 1], vertical_alignment="center")
-    chosen = c1.pills(
-        "Lig",
-        main,
-        format_func=league_names.get,
-        selection_mode="multi",
-        default=main[:3],
-        label_visibility="collapsed",
-    )
-    if others:
-        with c2.popover(f"Diğer ligler ({len(others)})", width="stretch"):
-            chosen = list(chosen) + st.multiselect("Diğer ligler", others, format_func=league_names.get)
-    up = [m for m in all_up if not chosen or m["competition"] in chosen][:24]
-    if not all_up:
+    shown = st.session_state.get("up_n", 24)
+    up = explore.fixtures(conn, fx, "upcoming", limit=500)
+    if not opts["teams"]:
         st.info(
             "Kayıtlı yaklaşan maç yok. Program açıkken fikstür her gün kendiliğinden güncellenir "
             "(ilk açılışta birkaç dakika sürebilir)."
         )
-    coupon_suggestion(order, league_names)
+    elif not up:
+        st.info("Bu filtreyle yaklaşan maç yok; filtreyi genişlet ya da gün sayısını artır.")
+    else:
+        st.caption(f"{len(up)} maç. Kupon önerisi de bu filtredeki maçlardan yapılır.")
+    coupon_suggestion(fx)
     cols = st.columns(3)
-    for i, m in enumerate(up):
+    for i, m in enumerate(up[:shown]):
         h, a = service.team_info(conn, m["home_team_id"]), service.team_info(conn, m["away_team_id"])
         with cols[i % 3]:
             st.html(
@@ -236,17 +238,15 @@ def home_screen():
                 f"{ui.team_html(h)}{ui.team_html(a)}</div>"
             )
             if st.button("Simüle et", key=f"up_{m['id']}", width="stretch"):
-                mtype = (
-                    "cup" if m["competition"] in (2, 3) and "League" not in (m["round"] or "") else "league"
-                )
                 with st.spinner("Hesaplanıyor…"):
-                    res = service.run(
-                        conn, m["home_team_id"], m["away_team_id"], mtype, m["kickoff_utc"], m["id"]
-                    )
+                    res = service.run_fixture(conn, m)
                 open_sim(res["id"])
                 st.rerun()
+    if len(up) > shown and st.button(f"Daha fazla göster ({len(up) - shown} maç daha)"):
+        st.session_state["up_n"] = shown + 24
+        st.rerun()
 
-    started_box()
+    started_box(sel)
 
     st.subheader("Son simülasyonlar")
     hist = service.history(conn)

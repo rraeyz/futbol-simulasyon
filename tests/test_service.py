@@ -424,3 +424,44 @@ def test_preview_analysis_uses_dossier_and_passes_number_check(conn):
     tarih = h["form"]["son_maclar"][0]["tarih"]
     assert preview.check(f"{tarih} tarihli maç. {preview.DISCLAIMER}", res | {"dossier": d}) == []
     assert preview.check(f"11.11.2011 tarihli maç. {preview.DISCLAIMER}", res | {"dossier": d})
+
+
+def test_fixtures_filter_and_simulate_from_fixture(conn, monkeypatch):
+    """Fikstur lige/takima/ulkeye gore suzulur; maci tek tikla kendi saatiyle simule edilir; kupon yalniz
+    filtredeki maclardan."""
+    from datetime import UTC, datetime, timedelta
+
+    from matchsim import explore
+
+    ids = _league(conn)
+    conn.execute("UPDATE teams SET country = 'Turkey'")
+    now = datetime.now(UTC)
+    future = []
+    for k, (h, a) in enumerate([(ids[0], ids[1]), (ids[2], ids[3])]):
+        ko = (now + timedelta(days=1 + k)).isoformat(timespec="seconds")
+        future.append(
+            conn.execute(
+                "INSERT INTO matches (competition, season, kickoff_utc, home_team_id, away_team_id, status)"
+                " VALUES (39, 2026, ?, ?, ?, 'NS')",
+                (ko, h, a),
+            ).lastrowid
+        )
+    up = explore.fixtures(conn, explore.Filter(leagues=[39]), "upcoming")
+    assert [m["id"] for m in up] == future
+    assert [m["id"] for m in explore.fixtures(conn, explore.Filter(teams=[ids[3]]), "upcoming")] == [
+        future[1]
+    ]
+    assert explore.fixtures(conn, explore.Filter(countries=["Italy"]), "upcoming") == []
+    played = explore.fixtures(conn, explore.Filter(teams=[ids[0]]), "played", limit=3)
+    assert len(played) == 3 and all(m["home_goals"] is not None for m in played)
+    assert played[0]["kickoff_utc"] >= played[1]["kickoff_utc"]  # oynanmis: en yenisi once
+    res = service.run_fixture(conn, up[0])
+    assert res["match_id"] == future[0] and res["kickoff_utc"] == up[0]["kickoff_utc"]
+    old = service.run_fixture(conn, played[0])  # gecmis mac: yalniz o andan onceki veriyle
+    assert old["match_id"] == played[0]["id"] and service.match_review(conn, old) is not None
+    cands = service.coupon_candidates(conn, 5, 0.0, 1.0, match_ids={future[1]})
+    assert [c["match_id"] for c in cands] == [future[1]]
+    assert (
+        service.match_kind(2, "Round of 16") == "cup"
+        and service.match_kind(2, "League Stage - 3") == "league"
+    )

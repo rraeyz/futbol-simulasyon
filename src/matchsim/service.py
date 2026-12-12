@@ -428,6 +428,23 @@ def recent(conn, hours: int = 48, limit: int = 200) -> list[dict]:
     return out
 
 
+def match_kind(competition: int | None, round_: str | None) -> str:
+    """Fiksturden mac tipi: SL/AL eleme turu kupa (uzatma/penalti), digerleri lig maci."""
+    return "cup" if competition in (2, 3) and "League" not in (round_ or "") else "league"
+
+
+def run_fixture(conn, m) -> dict:
+    """Fiksturdeki maci (yaklasan ya da oynanmis) kendi saatiyle simule eder: yalniz o andan onceki veri."""
+    return run(
+        conn,
+        m["home_team_id"],
+        m["away_team_id"],
+        match_kind(m["competition"], m["round"]),
+        m["kickoff_utc"],
+        m["id"],
+    )
+
+
 def upcoming(conn, days: int = 7, limit: int = 30) -> list[sqlite3.Row]:
     now = datetime.now(UTC).isoformat(timespec="seconds")
     return conn.execute(
@@ -463,11 +480,16 @@ def coupon_candidates(
     min_prob: float = 0.65,
     max_prob: float = 0.95,
     leagues: list[int] | None = None,
+    match_ids: set[int] | None = None,
 ) -> list[dict]:
-    """Yaklasan maclar ve her macin olasilik araligina giren secenekleri (pahali kisim: mac basina tahmin)."""
+    """Yaklasan maclar ve her macin olasilik araligina giren secenekleri (pahali kisim: mac basina tahmin).
+
+    match_ids verilirse yalniz o maclar (ekrandaki filtre: ulke, takim, kulup/milli)."""
     cands = []
     for m in upcoming(conn, days=days, limit=500):
         if leagues and m["competition"] not in leagues:
+            continue
+        if match_ids is not None and m["id"] not in match_ids:
             continue
         p, _ = predict_full(conn, m["home_team_id"], m["away_team_id"], m["kickoff_utc"], match_id=m["id"])
         k = analytic.markets(calibration.apply(analytic.score_matrix(p.lambda_home, p.lambda_away, p.rho)))

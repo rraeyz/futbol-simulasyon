@@ -6,7 +6,7 @@ import pandas as pd
 import streamlit as st
 import ui
 
-from matchsim import explore
+from matchsim import explore, service
 from matchsim.db import repo
 
 conn = repo.connect()
@@ -14,50 +14,26 @@ POS = {"GK": "Kaleci", "DF": "Defans", "MF": "Orta saha", "FW": "Forvet"}
 
 st.title("🔎 Keşfet")
 st.caption(
-    "Oyuncuları, takımları ve ligleri filtreleyip incele. Veriler bitmiş maçlardan; "
-    "puan API-Football ölçeğinde."
+    "Lig, takım ve ülke seçip fikstürü gör, istediğin maçı simüle et; oyuncuları, takımları ve ligleri "
+    "incele. Oyuncu puanı API-Football ölçeğinde."
 )
 
-opts = explore.options(conn)
+today = datetime.now(UTC).date()
+opts = explore.fixture_options(
+    conn, (today - timedelta(days=730)).isoformat(), (today + timedelta(days=120)).isoformat()
+)
 if not opts["teams"]:
-    st.info("Henüz bitmiş maç yok. Program açıkken veriler her gün kendiliğinden güncellenir.")
+    st.info("Henüz maç yok. Program açıkken veriler her gün kendiliğinden güncellenir.")
     st.stop()
 
-with st.container(border=True):
-    c1, c2, c3 = st.columns([3, 2, 3])
-    kind = (
-        c2.segmented_control(
-            "Takım türü",
-            ["all", "club", "national"],
-            default="all",
-            format_func={"all": "Hepsi", "club": "Kulüp", "national": "Milli"}.get,
-        )
-        or "all"
-    )
-    countries = c1.multiselect("Ülke", opts["countries"], placeholder="Bütün ülkeler")
-    lg = [
-        x
-        for x in opts["leagues"]
-        if not countries or x["country"] in countries or x["country"] in (None, "World")
-    ]
-    lnames = {x["id"]: f"{x['name']} ({x['country'] or 'Uluslararası'})" for x in lg}
-    leagues = c3.multiselect(
-        "Lig / turnuva", list(lnames), format_func=lnames.get, placeholder="Bütün ligler"
-    )
-    c4, c5 = st.columns([5, 3])
-    tm = [
-        t
-        for t in opts["teams"]
-        if (not countries or t["country"] in countries)
-        and (kind == "all" or bool(t["national"]) == (kind == "national"))
-        and (not leagues or t["comps"] & set(leagues))
-    ]
-    tnames = {t["id"]: t["name"] for t in tm}
-    teams = c4.multiselect("Takım", list(tnames), format_func=tnames.get, placeholder="Bütün takımlar")
-    today = datetime.now(UTC).date()
-    span = c5.date_input(
-        "Tarih aralığı", (today - timedelta(days=365), today), max_value=today, format="DD.MM.YYYY"
-    )
+sel_f = ui.match_filter("kf", opts)
+countries, kind, leagues, teams = sel_f["countries"], sel_f["kind"], sel_f["leagues"], sel_f["teams"]
+span = st.date_input(
+    "Tarih aralığı (oyuncu, takım ve lig tabloları)",
+    (today - timedelta(days=365), today),
+    max_value=today,
+    format="DD.MM.YYYY",
+)
 
 start, end = span if isinstance(span, tuple) and len(span) == 2 else (span[0], today)
 f = explore.Filter(
@@ -69,7 +45,67 @@ f = explore.Filter(
     until=(end + timedelta(days=1)).isoformat(),
 )
 
-tab_p, tab_t, tab_l = st.tabs(["Oyuncular", "Takımlar", "Ligler"])
+tab_f, tab_p, tab_t, tab_l = st.tabs(["Fikstür", "Oyuncular", "Takımlar", "Ligler"])
+
+
+def simulate(m: dict) -> None:
+    with st.spinner("Hesaplanıyor…"):
+        res = service.run_fixture(conn, m)
+    st.session_state["sim"] = res["id"]
+    st.switch_page("views/maclar.py")
+
+
+def fixture_list(fx: explore.Filter, key: str) -> None:
+    """Fikstur: yaklasan ya da oynanmis maclar, tarihe gore; her mac tek tikla simule edilir."""
+    c1, c2 = st.columns([3, 2])
+    when = (
+        c1.segmented_control(
+            "Maçlar",
+            ["upcoming", "played", "all"],
+            default="upcoming",
+            format_func={"upcoming": "Yaklaşan", "played": "Oynanmış", "all": "Hepsi"}.get,
+            key=f"{key}_w",
+        )
+        or "upcoming"
+    )
+    shown = st.session_state.get(f"{key}_n", 40)
+    games = explore.fixtures(conn, fx, when, limit=shown + 1)
+    c2.caption(
+        "Oynanmış maç da simüle edilebilir: yalnızca o maçtan önceki veri kullanılır, "
+        "sonuçla karşılaştırılır."
+    )
+    if not games:
+        st.info(
+            "Bu filtreyle maç yok. Bir lig ya da takım seç; yaklaşan maçlar fikstür güncellendikçe gelir."
+        )
+        return
+    day = None
+    for m in games[:shown]:
+        local = ui.local_time(m["kickoff_utc"])
+        if local[:10] != day:
+            day = local[:10]
+            st.markdown(f"**{day}**")
+        with st.container(border=True):
+            a, b, c, d = st.columns([2, 6, 4, 2], vertical_alignment="center")
+            a.caption(f"{local[11:]}\n\n{m['league'] or ''}" + (f" · {m['round']}" if m["round"] else ""))
+            played = m["home_goals"] is not None
+            score = f"**{m['home_goals']} – {m['away_goals']}**" if played else "–"
+            live = not played and m["kickoff_utc"] < datetime.now(UTC).isoformat()
+            b.markdown(f"{m['home']}  {score}  {m['away']}" + (" · *Başladı*" if live else ""))
+            if m["p_home"] is not None:
+                c.html(ui.prob_bar(m["p_home"], m["p_draw"], m["p_away"]))
+            if d.button("Simüle et", key=f"{key}_s_{m['id']}", width="stretch"):
+                simulate(m)
+    if len(games) > shown and st.button("Daha fazla göster", key=f"{key}_more"):
+        st.session_state[f"{key}_n"] = shown + 40
+        st.rerun()
+
+
+with tab_f:
+    fixture_list(
+        explore.Filter(countries=countries, kind=kind, leagues=leagues, teams=teams),
+        "fx",
+    )
 
 with tab_p:
     c1, c2, c3, c4 = st.columns([3, 4, 2, 2])
@@ -217,8 +253,11 @@ with tab_l:
     if not rows:
         st.info("Bu filtreyle maç yok.")
     else:
-        st.caption("Ev / beraberlik / deplasman yüzdeleri ve veri kapsamı (xG ve ilk 11 bilinen maç payı).")
-        st.dataframe(
+        st.caption(
+            "Ev / beraberlik / deplasman yüzdeleri ve veri kapsamı (xG ve ilk 11 bilinen maç payı). "
+            "Bir lige tıklayınca fikstürü açılır."
+        )
+        lsel = st.dataframe(
             pd.DataFrame(rows)
             .drop(columns=["competition"])
             .rename(
@@ -238,4 +277,11 @@ with tab_l:
             ),
             hide_index=True,
             width="stretch",
+            on_select="rerun",
+            selection_mode="single-row",
+            key="leagues_table",
         )
+        if lsel and lsel.selection.rows:
+            lg = rows[lsel.selection.rows[0]]
+            st.subheader(f"{lg['name'] or 'Lig'} fikstürü")
+            fixture_list(explore.Filter(leagues=[lg["competition"]], teams=teams), "lfx")

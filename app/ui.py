@@ -207,3 +207,51 @@ def heatmap(matrix: list[list[float]], home: str, away: str):
         text="etiket:N", color=alt.condition("datum.p > 0.06", alt.value("white"), alt.value("#333"))
     )
     return (rect + text).properties(height=300)
+
+
+def match_filter(key: str, opts: dict, default_leagues=(), title: str | None = None) -> dict:
+    """Ortak filtre: ulke, kulup/milli, lig/turnuva, takim. opts: explore.options / fixture_options.
+
+    Secimler birbirini daraltir (ulke -> lig -> takim). {'countries', 'kind', 'leagues', 'teams'}.
+    """
+    with st.container(border=True):
+        if title:
+            st.markdown(f"**{title}**")
+        c1, c2, c3 = st.columns([3, 2, 3])
+        countries = c1.multiselect("Ülke", opts["countries"], placeholder="Bütün ülkeler", key=f"{key}_c")
+        kind = (
+            c2.segmented_control(
+                "Takım türü",
+                ["all", "club", "national"],
+                default="all",
+                format_func={"all": "Hepsi", "club": "Kulüp", "national": "Milli"}.get,
+                key=f"{key}_k",
+            )
+            or "all"
+        )
+        lg = [
+            x
+            for x in opts["leagues"]
+            if not countries or x["country"] in countries or x["country"] in (None, "World")
+        ]
+        names = {x["id"]: x["name"] + (f" ({x['country']})" if x.get("country") else "") for x in lg}
+        leagues = c3.multiselect(
+            "Lig / turnuva",
+            list(names),
+            default=[x for x in default_leagues if x in names],
+            format_func=names.get,
+            placeholder="Bütün ligler",
+            key=f"{key}_l",
+        )
+        tm = [
+            t
+            for t in opts["teams"]
+            if (not countries or t["country"] in countries)
+            and (kind == "all" or bool(t["national"]) == (kind == "national"))
+            and (not leagues or t["comps"] & set(leagues))
+        ]
+        tnames = {t["id"]: t["name"] for t in tm}
+        teams = st.multiselect(
+            "Takım", list(tnames), format_func=tnames.get, placeholder="Bütün takımlar", key=f"{key}_t"
+        )
+    return {"countries": countries, "kind": kind, "leagues": leagues, "teams": teams}
