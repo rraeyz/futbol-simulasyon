@@ -116,14 +116,20 @@ def run(
         summary[name] = {
             "rps": float(np.mean([metrics.rps(p, o) for p, o in preds])),
             "log_loss": float(np.mean([metrics.log_loss(p, o) for p, o in preds])),
+            "isabet": float(np.mean([int(np.argmax(p)) == o for p, o in preds])) if preds else 0.0,
             "n": len(preds),
         }
         if name in ou:
             summary[name]["brier_ou25"] = float(np.mean([metrics.brier(p, h) for p, h in ou[name]]))
     if vs_market["market"]:
-        summary["piyasa_kiyasi"] = {
-            k: float(np.mean([metrics.rps(p, o) for p, o in v])) for k, v in vs_market.items()
-        } | {"n": len(vs_market["market"])}
+        summary["piyasa_kiyasi"] = (
+            {k: float(np.mean([metrics.rps(p, o) for p, o in v])) for k, v in vs_market.items()}
+            | {
+                f"{k}_isabet": float(np.mean([int(np.argmax(p)) == o for p, o in v]))
+                for k, v in vs_market.items()
+            }
+            | {"n": len(vs_market["market"])}
+        )
     summary["calibration"] = metrics.calibration(calib["p"], calib["hit"])
     if scores["hit"]:  # en olasi skor: verilen olasilik ve gerceklesme orani (iyi kalibrasyonda esit)
         summary["skor"] = {

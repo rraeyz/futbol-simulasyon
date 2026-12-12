@@ -276,9 +276,16 @@ def suggest_coupon(
 
 
 def season_outlook(
-    conn: sqlite3.Connection, competition: int, n: int | None = None, pinned: dict | None = None
+    conn: sqlite3.Connection,
+    competition: int,
+    n: int | None = None,
+    pinned: dict | None = None,
+    season: int | None = None,
+    as_of: str | None = None,
 ) -> dict:
-    """Ligin guncel sezonunu sonuna kadar simule eder.
+    """Ligin sezonunu (varsayilan: guncel) as_of anindan (varsayilan: simdi) sonuna kadar simule eder.
+
+    Gecmis sezon testi icin season + as_of verilir: o andan sonraki sonuclar bilinmiyormus gibi davranilir.
 
     Cift devreli lig: oynanmamis her ev-deplasman cifti kalan mactir.
 
@@ -288,19 +295,21 @@ def season_outlook(
 
     import yaml
 
-    from matchsim.sim import season
+    from matchsim.sim import season as season_sim
 
     cfg = config.settings()["simulation"]
-    year = conn.execute("SELECT max(season) FROM matches WHERE competition = ?", (competition,)).fetchone()[0]
+    year = season or conn.execute(
+        "SELECT max(season) FROM matches WHERE competition = ?", (competition,)
+    ).fetchone()[0]
+    now = as_of or datetime.now(UTC).isoformat(timespec="seconds")
     rows = conn.execute(
-        "SELECT home_team_id, away_team_id, home_goals, away_goals FROM matches"
+        "SELECT home_team_id, away_team_id, home_goals, away_goals, kickoff_utc FROM matches"
         " WHERE competition = ? AND season = ?",
         (competition, year),
     ).fetchall()
     teams = sorted({r[0] for r in rows} | {r[1] for r in rows})
-    played = [tuple(r) for r in rows if r[2] is not None]
+    played = [tuple(r[:4]) for r in rows if r[2] is not None and r[4] < now]
     done = {(r[0], r[1]) for r in played}
-    now = datetime.now(UTC).isoformat(timespec="seconds")
     remaining = []
     for h in teams:
         for a in teams:
@@ -308,7 +317,7 @@ def season_outlook(
                 p = predict(conn, h, a, now)
                 remaining.append((h, a, p.lambda_home, p.lambda_away))
     rules_path = Path(config.ROOT / "config" / "seasons" / f"super_lig_{year}.yaml")
-    rules = yaml.safe_load(rules_path.read_text(encoding="utf-8")) if competition == 203 else {}
+    rules = yaml.safe_load(rules_path.read_text(encoding="utf-8")) if rules_path.exists() else {}
     if rules.get("competition") != competition:  # kurallari yazilmamis lig: genel averaj, atilan gol
         T = len(teams)
         rules = {
@@ -316,7 +325,7 @@ def season_outlook(
             "places": {"champion": [1], "top4": [1, 2, 3, 4], "relegation": [T - 2, T - 1, T]},
         }
     pins = {i: pinned[(h, a)] for i, (h, a, _, _) in enumerate(remaining) if pinned and (h, a) in pinned}
-    res = season.simulate(
+    res = season_sim.simulate(
         teams, played, remaining, n or cfg["n_season"], cfg["seed"], rules["tiebreakers"], pinned=pins
     )
     names = {t: team_info(conn, t)["name"] for t in teams}
@@ -324,8 +333,8 @@ def season_outlook(
         (r[0], r[1], r[2])
         for r in conn.execute(
             "SELECT home_team_id, away_team_id, kickoff_utc FROM matches WHERE competition = ? AND season = ?"
-            " AND home_goals IS NULL ORDER BY kickoff_utc",
-            (competition, year),
+            " AND (home_goals IS NULL OR kickoff_utc >= ?) ORDER BY kickoff_utc",
+            (competition, year, now),
         )
     ]
     table = []
@@ -439,7 +448,11 @@ UEFA_NAMES = {2: "Şampiyonlar Ligi", 3: "Avrupa Ligi", 848: "Konferans Ligi"}
 
 
 def tournament_outlook(
-    conn: sqlite3.Connection, competition: int, as_of: str | None = None, n: int | None = None
+    conn: sqlite3.Connection,
+    competition: int,
+    as_of: str | None = None,
+    n: int | None = None,
+    season: int | None = None,
 ) -> dict | None:
     """UEFA turnuvasinin son sezonu: lig asamasi + eleme. as_of: bu andan sonraki her sey simule edilir."""
     from pathlib import Path
@@ -450,7 +463,7 @@ def tournament_outlook(
     from matchsim.sim import tournament
 
     as_of = as_of or datetime.now(UTC).isoformat(timespec="seconds")
-    year = conn.execute(
+    year = season or conn.execute(
         "SELECT max(season) FROM matches WHERE competition = ? AND round LIKE 'League Stage%'", (competition,)
     ).fetchone()[0]
     if year is None:

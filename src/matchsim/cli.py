@@ -118,6 +118,21 @@ def cmd_calibrate_lineup(conn, a):
         print(f"{k}: {v}")
 
 
+def cmd_table_backtest(conn, a):
+    """Gecmis sezon tablo testleri: lig sezonu (ceyrek/yari/ucte iki) ve UEFA lig asamasi (hafta hafta)."""
+    from matchsim.eval import table_backtest
+
+    for comp in a.leagues:
+        for year in a.seasons:
+            rows = (
+                table_backtest.tournament(conn, comp, year, a.n)
+                if comp in (2, 3, 848)
+                else table_backtest.season(conn, comp, year, n=a.n)
+            )
+            for r in rows:
+                print(comp, {k: round(v, 4) if isinstance(v, float) else v for k, v in r.items()})
+
+
 def cmd_offsets(conn, a):
     """Avrupa kupasi maclarindan olculen lig gucu farklarini config/league_offsets.yaml'a yazar."""
     import yaml
@@ -172,6 +187,10 @@ def main(argv=None):
     s.add_argument("--league", type=int, default=203)
     s.add_argument("--tune", default="2023-08-01:2024-07-01", help="ayar donemi bas:son")
     s.add_argument("--test", default="2024-08-01:2025-07-01", help="test donemi bas:son")
+    s = sub.add_parser("table-backtest", help="gecmis sezon tablo testleri (lig ve UEFA)")
+    s.add_argument("--leagues", type=int, nargs="+", default=[203])
+    s.add_argument("--seasons", type=int, nargs="+", default=[2024])
+    s.add_argument("--n", type=int, default=4000)
     sub.add_parser("offsets", help="lig gucu farklarini olc ve config'e yaz")
     sub.add_parser("load-free", help="ucretsiz kaynaklardan tum lig ve milli mac sonuclari (kota yok)")
     s = sub.add_parser("collect", help="oran + kadro toplayici")
@@ -190,4 +209,5 @@ def main(argv=None):
         "predict": cmd_predict,
         "backtest": cmd_backtest,
         "calibrate-lineup": cmd_calibrate_lineup,
+        "table-backtest": cmd_table_backtest,
     }[a.cmd](conn, a)

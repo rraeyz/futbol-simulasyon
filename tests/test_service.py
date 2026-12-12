@@ -211,3 +211,28 @@ def test_save_standings_links_and_reports_new_teams(conn):
     assert (
         service.save_standings(conn, 3, 2026, "1 X 6 5 1 0 20:6 99", "t")["saved"] == 0
     )  # tutarsiz: kaydedilmez
+
+
+def test_table_backtest_uses_only_past_results(conn, monkeypatch):
+    from matchsim.eval import table_backtest
+    from matchsim.model.lambdas import Prediction
+
+    t = [
+        conn.execute("INSERT INTO teams (name, country) VALUES (?, 'X')", (f"t{i}",)).lastrowid
+        for i in range(4)
+    ]
+    k = 0
+    for h in t:
+        for a in t:
+            if h != a:
+                k += 1
+                hg = 3 if h == t[0] else 1  # t0 her ic saha macini kazanir
+                conn.execute(
+                    "INSERT INTO matches (competition, season, kickoff_utc, home_team_id, away_team_id,"
+                    " status, home_goals, away_goals) VALUES (500, 2024, ?, ?, ?, 'FT', ?, 0)",
+                    (f"2024-09-{k:02d}T15:00:00+00:00", h, a, hg),
+                )
+    monkeypatch.setattr(service, "predict", lambda *a, **kw: Prediction(1.4, 1.1, 0.0, "t", {}))
+    (r,) = table_backtest.season(conn, 500, 2024, fractions=(0.5,), n=2000)
+    assert r["as_of"] == "2024-09-07" and 0 <= r["sampiyona_verilen"] <= 1
+    assert r["puan_hatasi_model"] >= 0 and -1 <= r["sira_korelasyonu"] <= 1

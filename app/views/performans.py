@@ -88,7 +88,14 @@ if st.button("Testi çalıştır", type="primary") or st.session_state.get("perf
         "hybrid": "Bu model (karma)",
     }
     rows = [
-        {"Model": names[k], "RPS": r[k]["rps"], "Log-loss": r[k]["log_loss"], "Maç": r[k]["n"]} for k in names
+        {
+            "Model": names[k],
+            "RPS": r[k]["rps"],
+            "Log-loss": r[k]["log_loss"],
+            "İsabet": r[k]["isabet"],
+            "Maç": r[k]["n"],
+        }
+        for k in names
     ]
     st.dataframe(
         pd.DataFrame(rows),
@@ -97,7 +104,12 @@ if st.button("Testi çalıştır", type="primary") or st.session_state.get("perf
         column_config={
             "RPS": st.column_config.NumberColumn(format="%.4f"),
             "Log-loss": st.column_config.NumberColumn(format="%.4f"),
+            "İsabet": st.column_config.NumberColumn(format="percent"),
         },
+    )
+    st.caption(
+        "İsabet: en olası gösterilen sonucun (1, X ya da 2) gerçekten çıktığı maçların oranı. Futbolda en "
+        "iyi tahmin bile maçların ancak yarısı civarını tutturur; asıl ölçüt olasılıkların doğruluğu (RPS)."
     )
     m = r.get("piyasa_kiyasi")
     if m:
@@ -105,7 +117,8 @@ if st.button("Testi çalıştır", type="primary") or st.session_state.get("perf
         st.markdown(
             f"**Kapanış oranlarıyla kıyas** ({m['n']} maç): bu model RPS {m['hybrid']:.4f}, piyasa "
             f"{m['market']:.4f} (Shin; power yöntemiyle {m['market_power']:.4f}) → piyasa {abs(gap):.4f} "
-            f"{'daha iyi' if gap > 0 else 'daha kötü'}. Model piyasayı geçmediği sürece \"değerli seçenek\" "
+            f"{'daha iyi' if gap > 0 else 'daha kötü'}. İsabet: model {ui.pct(m['hybrid_isabet'])}, piyasa "
+            f"{ui.pct(m['market_isabet'])}. Model piyasayı geçmediği sürece \"değerli seçenek\" "
             "işareti kapalı kalır."
         )
     sk = r.get("skor")
