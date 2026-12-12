@@ -61,7 +61,9 @@ def load_player_stats(conn: sqlite3.Connection, api: ApiFootball, league: int, s
         load_season(conn, api, league, season)
     todo = conn.execute(
         "SELECT id, api_id FROM matches WHERE competition = ? AND season = ? AND api_id IS NOT NULL"
-        " AND home_goals IS NOT NULL AND id NOT IN (SELECT match_id FROM player_match_stats)"
+        # ESPN yedegi API-Football verisine yer acar
+        " AND home_goals IS NOT NULL AND id NOT IN"
+        " (SELECT match_id FROM player_match_stats WHERE coalesce(source, '') != 'espn')"
         " ORDER BY kickoff_utc",
         (league, season),
     ).fetchall()
@@ -87,7 +89,7 @@ def from_cache(conn: sqlite3.Connection, api: ApiFootball, leagues: set[int]) ->
         r[0]
         for r in conn.execute(
             "SELECT m.api_id FROM matches m WHERE m.api_id IS NOT NULL AND EXISTS"
-            " (SELECT 1 FROM lineups l WHERE l.match_id = m.id)"
+            " (SELECT 1 FROM lineups l WHERE l.match_id = m.id AND coalesce(l.source, '') != 'espn')"
         )
     }
     n = 0

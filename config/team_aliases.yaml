@@ -74,3 +74,7 @@ beyondelo:                 # beyondELO adlari (2026-12-12 gercek yanittan; diger
 football_data_org_name:    # football-data.org takim listesi adlari (arma icin) -> kanonik ad
   Nottingham Forest FC: Nott'm Forest
   Hull City AFC: Hull
+
+espn:                        # ESPN adi -> kanonik ad (kisa kok 'amed'/'rize' otomatik esleme sinirinin altinda)
+  Amed SFK: Amed
+  Caykur Rizespor: Rizespor

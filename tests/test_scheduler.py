@@ -157,4 +157,11 @@ def test_from_cache_recovers_lineups_and_stats_without_requests(conn, tmp_path):
     assert conn.execute("SELECT count(*) FROM lineups").fetchone()[0] > 0
     assert conn.execute("SELECT count(*) FROM player_match_stats").fetchone()[0] > 0
     assert backfill.from_cache(conn, api, {203}) == 0  # ikinci kez islenmez
+    # ayni mac yalniz ESPN yedegiyle kayitliysa API-Football verisi onun yerini alir
+    conn.execute("UPDATE lineups SET source = 'espn'")
+    conn.execute("UPDATE player_match_stats SET source = 'espn'")
+    assert backfill.from_cache(conn, api, {203}) == 1
+    for t in ("lineups", "player_match_stats"):
+        assert conn.execute(f"SELECT DISTINCT coalesce(source, 'api') FROM {t}").fetchall() != [("espn",)]
+        assert conn.execute(f"SELECT count(*) FROM {t} WHERE source = 'espn'").fetchone()[0] == 0
     assert api.calls == []
