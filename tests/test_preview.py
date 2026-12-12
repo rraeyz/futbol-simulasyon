@@ -29,12 +29,13 @@ def test_template_numbers_all_come_from_json():
 def test_check_rejects_invented_numbers_and_banned_words():
     r = _res()
     p1 = round(r["markets"]["1x2"]["1"] * 100)
-    assert preview.check(f"Ev sahibi %{p1} ile önde.", r) == []
+    assert preview.check(f"Ev sahibi %{p1} ile önde. {preview.DISCLAIMER}", r) == []
     pcts = preview._allowed(r)[0]
     fake = next(k for k in range(1, 100) if all(abs(k - v) > 0.5 for v in pcts))
     assert preview.check(f"Ev sahibi %{fake} ile önde.", r)  # JSON'da olmayan yuzde
     assert preview.check("Son 7 maçında 19 gol attı.", r)  # JSON'da olmayan istatistik
     assert preview.check("Bu maç banko.", r)
+    assert preview.check(preview.template(r).replace("değildir", "degildir"), r)  # bozuk not
     assert preview.check("Maç 13.12.2026 tarihinde.", r)  # yanlis tarih
 
 

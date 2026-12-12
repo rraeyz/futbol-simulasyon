@@ -114,6 +114,8 @@ def check(text: str, res: dict) -> list[str]:
         clean = clean.replace(res[side]["name"], " ")
     pcts, nums, ints = _allowed(res)
     bad = [m.group(0) for m in BANNED.finditer(text)]
+    if DISCLAIMER not in text:  # sorumluluk notu her metinde aynen bulunur (CLAUDE.md 0.2)
+        bad.append("sorumluluk notu eksik")
     ko = _local(res)
     for pat, ok in ((DATE, f"{ko:%d.%m.%Y}"), (TIME, f"{ko:%H:%M}")):  # tarih/saat yalnizca macin kendisi
         bad += [m.group(0) for m in pat.finditer(clean) if m.group(0) != ok]
@@ -143,6 +145,11 @@ SYSTEM = (
     "ondalıkla yaz (örnek: 1,85).\n"
     "- 'garanti', 'kesin', 'banko' gibi ifadeler kullanma; her sonucu olasılığıyla anlat.\n"
     "- Maçın tarihini GG.AA.YYYY, saatini SS:DD biçiminde ve yerel saatle (kickoff_local) yaz.\n"
+    "- Pazar anahtarlarının anlamı: 1x2 → '1' ev sahibi kazanır, 'X' beraberlik, '2' deplasman kazanır; "
+    "double_chance → '1X' ev sahibi kazanır ya da berabere, '12' iki takımdan biri kazanır (beraberlik "
+    "olmaz), 'X2' berabere ya da deplasman kazanır; over_under → anahtar gol sınırıdır, 'ust' bu sınırın "
+    "üstünde, 'alt' altında toplam gol; btts → 'var' iki takım da gol atar, 'yok' en az biri atamaz; "
+    "exp_goals → [ev sahibi, deplasman] beklenen gol.\n"
     "- Eksik veri notu varsa kısaca belirt.\n"
     f"- Son cümle aynen şu olsun: {DISCLAIMER}"
 )
