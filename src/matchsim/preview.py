@@ -195,12 +195,12 @@ def _anthropic(model: str, key: str, res: dict) -> tuple[str | None, int, int]:
     return "".join(b.text for b in msg.content if b.type == "text").strip(), u.input_tokens, u.output_tokens
 
 
-def _openai(model: str, key: str, res: dict) -> tuple[str | None, int, int]:
+def _chat(url: str, model: str, key: str, res: dict) -> tuple[str | None, int, int]:
+    """OpenAI uyumlu sohbet ucu (OpenAI ve OpenRouter)."""
     import requests
 
-    # shortcut: OpenAI anahtariyla canli denenmedi (anahtar yok); ilk kullanimda dogrulanmali.
     r = requests.post(
-        "https://api.openai.com/v1/chat/completions",
+        url,
         headers={"Authorization": f"Bearer {key}"},
         json={
             "model": model,
@@ -210,12 +210,21 @@ def _openai(model: str, key: str, res: dict) -> tuple[str | None, int, int]:
     )
     r.raise_for_status()
     d = r.json()
-    u = d.get("usage", {})
-    return (
-        d["choices"][0]["message"]["content"].strip(),
-        u.get("prompt_tokens", 0),
-        u.get("completion_tokens", 0),
-    )
+    u = d.get("usage") or {}
+    tin, tout = u.get("prompt_tokens", 0), u.get("completion_tokens", 0)
+    choice = (d.get("choices") or [{}])[0]
+    if choice.get("finish_reason") != "stop":  # icerik filtresi, token siniri, hata: metin kullanilmaz
+        return None, tin, tout
+    return (choice.get("message", {}).get("content") or "").strip(), tin, tout
+
+
+def _openai(model: str, key: str, res: dict) -> tuple[str | None, int, int]:
+    # shortcut: OpenAI anahtariyla canli denenmedi (anahtar yok); ilk kullanimda dogrulanmali.
+    return _chat("https://api.openai.com/v1/chat/completions", model, key, res)
+
+
+def _openrouter(model: str, key: str, res: dict) -> tuple[str | None, int, int]:
+    return _chat("https://openrouter.ai/api/v1/chat/completions", model, key, res)
 
 
 def _gemini(model: str, key: str, res: dict) -> tuple[str | None, int, int]:
@@ -247,9 +256,56 @@ CALLERS = {
     "anthropic": (_anthropic, "ANTHROPIC_API_KEY"),
     "openai": (_openai, "OPENAI_API_KEY"),
     "gemini": (_gemini, "GEMINI_API_KEY"),
+    "openrouter": (_openrouter, "OPENROUTER_API_KEY"),
 }
-# Ucretsiz katmani olan saglayici: fiyat 0 girilebilir (faturalandirma acik degilse ucret yok).
-FREE_TIER = {"gemini"}
+
+
+def free(provider: str, model: str) -> bool:
+    """Fiyat 0 kabul edilen durumlar: Gemini ucretsiz katmani, OpenRouter ':free' modelleri."""
+    if provider == "gemini":  # faturalandirma acik degilse ucret yok
+        return True
+    return provider == "openrouter" and (model.endswith(":free") or model == "openrouter/free")
+
+
+def models(provider: str, key: str | None) -> list[tuple[str, list[float] | None]]:
+    """Saglayicinin metin modelleri: [(model, [girdi, cikti] $/1M token ya da None)]."""
+    import requests
+
+    if provider == "openrouter":  # liste herkese acik, fiyatlar token basina dolar
+        data = requests.get("https://openrouter.ai/api/v1/models", timeout=30).json()["data"]
+        out = []
+        for m in data:
+            if "text" not in (m.get("architecture") or {}).get("output_modalities", ["text"]):
+                continue
+            price = [float(m["pricing"]["prompt"]) * 1e6, float(m["pricing"]["completion"]) * 1e6]
+            out.append((m["id"], price if min(price) >= 0 else None))  # -1: degisken fiyat, elle girilir
+        return sorted(out)
+    if not key:
+        return []
+    if provider == "anthropic":
+        import anthropic
+
+        return sorted((m.id, None) for m in anthropic.Anthropic(api_key=key).models.list(limit=1000))
+    if provider == "openai":
+        r = requests.get(
+            "https://api.openai.com/v1/models", headers={"Authorization": f"Bearer {key}"}, timeout=30
+        )
+        r.raise_for_status()
+        return sorted((m["id"], None) for m in r.json()["data"])
+    if provider == "gemini":
+        r = requests.get(
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            headers={"x-goog-api-key": key},
+            params={"pageSize": 1000},
+            timeout=30,
+        )
+        r.raise_for_status()
+        return sorted(
+            (m["name"].removeprefix("models/"), None)
+            for m in r.json().get("models", [])
+            if "generateContent" in m.get("supportedGenerationMethods", [])
+        )
+    return []
 
 
 def write(conn: sqlite3.Connection, res: dict) -> dict:
@@ -268,7 +324,7 @@ def write(conn: sqlite3.Connection, res: dict) -> dict:
         else "model adı girilmedi"
         if not model
         else "fiyat girilmedi, harcama sınırlanamıyor"
-        if not all(price) and provider not in FREE_TIER
+        if not all(price) and not free(provider, model)
         else f"aylık harcama sınırı ({limit:.2f} $) doldu"
         if all(price) and _month_spend(conn) >= limit
         else None

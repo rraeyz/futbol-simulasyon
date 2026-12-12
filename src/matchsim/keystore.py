@@ -16,6 +16,7 @@ KEYS = {
     "ANTHROPIC_API_KEY": "Anthropic (Faz 5)",
     "OPENAI_API_KEY": "OpenAI (Faz 5)",
     "GEMINI_API_KEY": "Google Gemini (Faz 5)",
+    "OPENROUTER_API_KEY": "OpenRouter (Faz 5)",
 }
 
 

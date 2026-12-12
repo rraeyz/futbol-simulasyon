@@ -2,7 +2,7 @@ from zoneinfo import available_timezones
 
 import streamlit as st
 
-from matchsim import config, keystore
+from matchsim import config, keystore, preview
 from matchsim.db import repo
 from matchsim.ingest import connection, router, scheduler
 
@@ -13,6 +13,14 @@ st.title("Ayarlar")
 tab_src, tab_sim, tab_collect, tab_text, tab_view = st.tabs(
     ["Veri kaynakları", "Simülasyon", "Veri toplama", "Analiz yazısı", "Görünüm"]
 )
+
+
+@st.cache_data(ttl=3600, show_spinner="Model listesi alınıyor…")
+def model_list(provider: str) -> list:
+    try:
+        return preview.models(provider, config.env(preview.CALLERS[provider][1]))
+    except Exception:  # ag/anahtar hatasi: elle yazilir
+        return []
 
 
 def saved(path: str, value) -> None:
@@ -155,52 +163,75 @@ with tab_text:
         "anthropic": "Anthropic (Claude)",
         "openai": "OpenAI",
         "gemini": "Google Gemini",
+        "openrouter": "OpenRouter",
     }
-    envs = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY"}
     month = conn.execute(
         "SELECT coalesce(sum(usd), 0) FROM llm_usage WHERE created_utc LIKE strftime('%Y-%m', 'now') || '%'"
     ).fetchone()[0]
     st.metric("Bu ayki harcama", f"{month:.2f} $ / {float(pv['monthly_limit_usd']):.2f} $".replace(".", ","))
-    with st.form("preview"):
-        prov = st.selectbox(
-            "Sağlayıcı", list(names), list(names).index(pv["provider"]), format_func=names.get
-        )
-        c1, c2 = st.columns(2)
-        limit = c1.number_input("Aylık üst sınır ($)", 0.0, 100.0, float(pv["monthly_limit_usd"]), 0.5)
-        model = c2.text_input(
-            "Model", pv["model"].get(prov, "") if prov in envs else "", disabled=prov not in envs
-        )
-        c1, c2 = st.columns(2)
-        price = pv["price_per_mtok"].get(prov, [0.0, 0.0]) if prov in envs else [0.0, 0.0]
-        p_in = c1.number_input(
-            "Girdi fiyatı ($ / 1M token)", 0.0, 200.0, float(price[0]), disabled=prov not in envs
-        )
-        p_out = c2.number_input(
-            "Çıktı fiyatı ($ / 1M token)", 0.0, 500.0, float(price[1]), disabled=prov not in envs
-        )
-        key = st.text_input(
-            "Anahtar",
-            type="password",
-            placeholder=keystore.mask(config.env(envs[prov])) if prov in envs else "gerekmez",
-            disabled=prov not in envs,
-        )
-        if st.form_submit_button("Kaydet", type="primary"):
-            if prov in envs:
-                if key.strip():
-                    keystore.save(envs[prov], key)
-                config.save_local(f"preview.model.{prov}", model.strip())
-                config.save_local(f"preview.price_per_mtok.{prov}", [p_in, p_out])
-            config.save_local("preview.monthly_limit_usd", limit)
-            saved("preview.provider", prov)
-    if pv["provider"] == "openai":
-        st.caption(
-            "OpenAI için model adını ve güncel fiyatı sağlayıcının sayfasından girin; fiyat 0 ise kullanılmaz"
-        )
-    if pv["provider"] == "gemini":
+    prov = st.selectbox("Sağlayıcı", list(names), list(names).index(pv["provider"]), format_func=names.get)
+    limit = st.number_input("Aylık üst sınır ($)", 0.0, 100.0, float(pv["monthly_limit_usd"]), 0.5)
+    if prov in preview.CALLERS:
+        env = preview.CALLERS[prov][1]
+        key = st.text_input("Anahtar", type="password", placeholder=keystore.mask(config.env(env)))
+        listed = model_list(prov)
+        current = pv["model"].get(prov, "")
+        if listed:
+            ids = [m for m, _ in listed]
+            if prov == "openrouter":
+                only_free = st.checkbox(
+                    "Yalnızca ücretsiz modeller", preview.free(prov, current) or not current
+                )
+                ids = [m for m in ids if preview.free(prov, m)] if only_free else ids
+            model = st.selectbox(
+                f"Model ({len(ids)} model listelendi)",
+                ids,
+                ids.index(current) if current in ids else 0,
+                accept_new_options=True,
+            )
+        else:
+            model = st.text_input("Model", current)
+            st.caption(
+                "Model listesi alınamadı (anahtar girilmemiş ya da bağlantı hatası); model adını elle yazın."
+            )
+        model = (model or "").strip()
+        known = dict(listed).get(model)
+        if known is not None:  # OpenRouter: fiyat listeden gelir
+            p_in, p_out = known
+            st.caption(
+                f"Fiyat (OpenRouter listesinden): girdi {p_in:.2f} $, çıktı {p_out:.2f} $ / 1M token".replace(
+                    ".", ","
+                )
+            )
+        else:
+            price = pv["price_per_mtok"].get(prov, [0.0, 0.0])
+            c1, c2 = st.columns(2)
+            p_in = c1.number_input("Girdi fiyatı ($ / 1M token)", 0.0, 200.0, float(price[0]))
+            p_out = c2.number_input("Çıktı fiyatı ($ / 1M token)", 0.0, 500.0, float(price[1]))
+        if model and not (p_in and p_out) and not preview.free(prov, model):
+            st.warning(
+                "Bu model için fiyat girilmedi; harcama sınırlanamayacağı için dil modeli kullanılmaz."
+            )
+    if st.button("Kaydet", type="primary", key="preview_save"):
+        if prov in preview.CALLERS:
+            if key.strip():
+                keystore.save(env, key)
+                model_list.clear()
+            config.save_local(f"preview.model.{prov}", model)
+            config.save_local(f"preview.price_per_mtok.{prov}", [p_in, p_out])
+        config.save_local("preview.monthly_limit_usd", limit)
+        saved("preview.provider", prov)
+    if prov == "gemini":
         st.caption(
             "Gemini anahtarı Google AI Studio'dan ücretsiz alınır (aistudio.google.com). Ücretsiz katmanda "
             "fiyat 0 bırakılabilir; Google bu katmanda gönderilen içeriği ürünlerini geliştirmek için "
             "kullanabilir (gönderilen yalnızca tahmin özeti). Projede faturalandırma açıksa fiyatı girin."
+        )
+    if prov == "openrouter":
+        st.caption(
+            "OpenRouter anahtarı openrouter.ai'den alınır; adı ':free' ile biten modeller ücretsizdir "
+            "(kredi satın alınmamış hesapta günde 50 istek). Modeli çalıştıran firmanın veri kuralları "
+            "modelden modele değişir; gönderilen yalnızca tahmin özetidir."
         )
 
 # --- Gorunum ------------------------------------------------------------------------------------

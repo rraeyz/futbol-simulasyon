@@ -105,3 +105,60 @@ def test_gemini_free_tier_and_response_parsing(conn, monkeypatch):
     assert tuple(row) == (800, 400, 0.0)
     sent["reply"] = {"candidates": [{"finishReason": "SAFETY"}], "usageMetadata": usage}
     assert preview.write(conn, r)["source"] == "Şablon"
+
+
+def test_openrouter_free_models_and_model_list(conn, monkeypatch):
+    import requests
+
+    r = _res()
+    good = preview.template(r)
+    sent = {}
+
+    class Resp:
+        def __init__(self, body):
+            self.body = body
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.body
+
+    def post(url, headers, json, timeout):
+        sent.update(url=url, headers=headers, json=json)
+        return Resp(sent["reply"])
+
+    monkeypatch.setattr(requests, "post", post)
+    sent["reply"] = {
+        "choices": [{"finish_reason": "stop", "message": {"content": good}}],
+        "usage": {"prompt_tokens": 900, "completion_tokens": 200},
+    }
+    cfg = {"provider": "openrouter", "monthly_limit_usd": 0.0, "model": {"openrouter": "x/y:free"}}
+    monkeypatch.setattr(preview.config, "settings", lambda: {"preview": cfg, "timezone": "Europe/Istanbul"})
+    monkeypatch.setattr(preview.config, "env", lambda name: "k")
+    assert preview.write(conn, r)["source"] == "Dil modeli (x/y:free)"
+    assert sent["url"] == "https://openrouter.ai/api/v1/chat/completions"
+    assert sent["headers"] == {"Authorization": "Bearer k"} and sent["json"]["model"] == "x/y:free"
+    sent["reply"]["choices"][0]["finish_reason"] = "content_filter"
+    assert preview.write(conn, r)["source"] == "Şablon"
+    cfg["model"] = {"openrouter": "x/paid"}  # ucretli model fiyatsiz kullanilmaz
+    assert "fiyat" in preview.write(conn, r)["note"]
+    assert preview.free("gemini", "a") and preview.free("openrouter", "openrouter/free")
+    assert not preview.free("openai", "a:free") and not preview.free("anthropic", "m")
+
+    listing = {
+        "data": [
+            {"id": "b/text", "pricing": {"prompt": "0.000002", "completion": "0.00001"}},
+            {"id": "a/var", "pricing": {"prompt": "-1", "completion": "-1"}},
+            {
+                "id": "c/img",
+                "pricing": {"prompt": "0", "completion": "0"},
+                "architecture": {"output_modalities": ["image"]},
+            },
+        ]
+    }
+    monkeypatch.setattr(requests, "get", lambda url, timeout: Resp(listing))
+    got = preview.models("openrouter", None)
+    assert got[0] == ("a/var", None) and got[1][0] == "b/text" and len(got) == 2
+    assert [round(x, 6) for x in got[1][1]] == [2.0, 10.0]
+    assert preview.models("gemini", None) == []  # anahtarsiz liste alinmaz

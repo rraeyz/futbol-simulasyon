@@ -72,6 +72,7 @@ Varsayılan olarak her şey **ücretsiz ve anahtarsız** çalışır:
 | [API-Football](https://www.api-football.com) (isteğe bağlı, ücretsiz plan 100 istek/gün) | Resmi 11, sakat/cezalı listesi, oyuncu istatistiği (kadro katmanı), maç öncesi oranlar, logolar |
 | [Anthropic](https://console.anthropic.com) / OpenAI (isteğe bağlı, ücretli) | Yalnızca maç önü yazısı; olasılık hesabına karışmaz |
 | [Google Gemini](https://aistudio.google.com) (isteğe bağlı, ücretsiz katmanı var) | Yalnızca maç önü yazısı; ücretsiz katmanda gönderilen tahmin özeti Google tarafından ürün geliştirmede kullanılabilir |
+| [OpenRouter](https://openrouter.ai) (isteğe bağlı, `:free` modelleri ücretsiz) | Yalnızca maç önü yazısı; yüzlerce model tek anahtarla, model listesi ve fiyatlar Ayarlar'da otomatik gelir |
 
 - Program açıkken veriler günde bir kez **kendiliğinden** güncellenir. Simülasyon yerel veriyle anında yapılır.
 - Bütün veri birkaç on MB yer kaplar: Windows'ta `%LOCALAPPDATA%\FutbolSim`, Linux'ta `~/.local/share/futbolsim`.
