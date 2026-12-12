@@ -48,7 +48,9 @@ if year < (today.year if today.month >= 7 else today.year - 1):
 
 @st.cache_data(ttl=3600, show_spinner="Turnuva 10.000 kez oynatılıyor…")
 def outlook(comp_id: int, as_of: str) -> dict:
-    return service.tournament_outlook(conn, comp_id, as_of)
+    return service.precomputed(conn, "tournament", comp_id, as_of) or service.tournament_outlook(
+        conn, comp_id, as_of
+    )
 
 
 r = None

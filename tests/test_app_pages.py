@@ -73,3 +73,33 @@ def test_tournament_with_too_few_teams_warns_instead_of_crashing(tmp_path, monke
     conn.commit()
     r = service.tournament_outlook(conn, 3, "2026-12-12T00:00:00+00:00")
     assert r == {"too_few_teams": 4, "needed": 36}
+
+
+def test_performance_page_with_locked_predictions(tmp_path, monkeypatch):
+    from matchsim.db import repo
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "p.sqlite")
+    monkeypatch.syspath_prepend(str(config.ROOT / "app"))
+    conn = repo.connect()
+    conn.execute(
+        "INSERT INTO leagues (id, name, country) VALUES (203, 'Süper Lig', 'Turkey'), (3, 'AL', 'World')"
+    )
+    for t in (1, 2, 3):
+        conn.execute("INSERT INTO teams (id, name) VALUES (?, ?)", (t, f"T{t}"))
+    rows = [(203, 2, 1, 2, 1, "B"), (203, 1, 3, 0, 0, "B"), (3, 3, 2, 1, 3, "C")]
+    for i, (comp, h, a, hg, ag, tier) in enumerate(rows, start=1):
+        conn.execute(
+            "INSERT INTO matches (id, competition, round, kickoff_utc, home_team_id, away_team_id,"
+            " home_goals, away_goals) VALUES (?, ?, 'League Stage - 1', ?, ?, ?, ?, ?)",
+            (i, comp, f"2026-12-0{i}T18:00:00+00:00", h, a, hg, ag),
+        )
+        conn.execute(
+            "INSERT INTO predictions (match_id, model_version, created_at_utc, seed, p_home, p_draw, p_away,"
+            " p_over25, data_tier, locked) VALUES (?, 'x', '2026-12-01', 1, 0.5, 0.3, 0.2, 0.5, ?, 1)",
+            (i, tier),
+        )
+    conn.commit()
+    at = AppTest.from_file("../app/views/performans.py", default_timeout=60).run()
+    assert not at.exception, at.exception
+    texts = " ".join(m.value for m in at.markdown)
+    assert "Kümülatif RPS" in texts and "Veri kademesine göre" in texts and "Maç tipine göre" in texts

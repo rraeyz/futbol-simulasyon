@@ -1,4 +1,5 @@
 import streamlit as st
+import ui
 
 from matchsim import __version__, updater
 
@@ -59,4 +60,27 @@ with st.sidebar:
         updater.shutdown()
     st.caption("🌗 Gece/gündüz: sağ üst ⋮ → Settings → tema")
     st.caption("Bu bir bahis tavsiyesi değildir.")
+    coupon_slot = st.empty()
 nav.run()
+
+
+def coupon_summary() -> None:
+    """Birden fazla maclik kupon: maclar arasinda gezerken de gorunur (sayfa calistiktan sonra cizilir)."""
+    coupon = st.session_state.get("coupon")
+    if not coupon:
+        return
+    total = 1.0
+    for v in coupon.values():
+        total *= v["p"]
+    weakest = min(coupon.values(), key=lambda v: v["p"])
+    with coupon_slot.container(border=True):
+        st.markdown(f"**🎫 Kupon** · {len(coupon)} maç")
+        for v in coupon.values():
+            st.caption(f"{v['label']}: {', '.join(v['picks'])} · {ui.pct(v['p'])}")
+        st.markdown(f"Hepsi birlikte: **{ui.pct(total)}** · adil oran {ui.odds(total)}")
+        if len(coupon) > 1:
+            st.caption(f"En zayıf halka: {weakest['label']} ({ui.pct(weakest['p'])})")
+        st.caption("Maç eklemek için maçı açıp 'Kupon olasılığı hesapla'dan seçin.")
+
+
+coupon_summary()

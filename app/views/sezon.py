@@ -50,7 +50,8 @@ LABELS = {
 
 @st.cache_data(ttl=3600, show_spinner="10.000 sezon oynatılıyor…")
 def outlook(league_id: int, pins: tuple = ()) -> dict:
-    return service.season_outlook(conn, league_id, pinned={(h, a): (x, y) for h, a, x, y in pins})
+    ready = None if pins else service.precomputed(conn, "season", league_id)
+    return ready or service.season_outlook(conn, league_id, pinned={(h, a): (x, y) for h, a, x, y in pins})
 
 
 def pin_editor(r: dict) -> None:

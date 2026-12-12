@@ -246,3 +246,28 @@ def test_standings_table_from_results_and_manual_base():
     base = {4: (10, 8, 3, 3)}  # elle girilen: 10 puan, 3 galibiyet -> 1 beraberlik
     st = service.standings([1, 4], [(1, 4, 0, 0)], base, {4: 5})
     assert st[4] == {"played": 6, "w": 3, "d": 2, "l": 1, "gf": 8, "ga": 3, "rank": 1, "gd": 5}
+
+
+def test_precompute_roundtrip_and_invalidation(conn, monkeypatch, tmp_path):
+    monkeypatch.setattr(service.config, "DATA_DIR", tmp_path)
+    t = [
+        conn.execute("INSERT INTO teams (name, country) VALUES (?, 'X')", (f"t{i}",)).lastrowid
+        for i in range(2)
+    ]
+    for gh, day in ((1, "2026-12-01"), (None, "2026-12-20")):
+        conn.execute(
+            "INSERT INTO matches (competition, kickoff_utc, home_team_id, away_team_id, home_goals,"
+            " away_goals) VALUES (500, ?, ?, ?, ?, ?)",
+            (f"{day}T15:00:00+00:00", t[0], t[1], gh, gh),
+        )
+    monkeypatch.setattr(service, "PRECOMPUTE_LEAGUES", [500, 501])  # 501'in yaklasan maci yok
+    monkeypatch.setattr(service, "PRECOMPUTE_CUPS", [])
+    monkeypatch.setattr(
+        service, "season_outlook", lambda c, comp: {"teams": {t[0]: "t0"}, "x": np.float64(1)}
+    )
+    assert service.precompute(conn, today="2026-12-12") == {"season_500": "tamam"}
+    r = service.precomputed(conn, "season", 500)
+    assert r == {"teams": {t[0]: "t0"}, "x": 1.0}  # takim anahtarlari yeniden int
+    assert service.precomputed(conn, "season", 501) is None
+    conn.execute("UPDATE matches SET home_goals = 2, away_goals = 0 WHERE home_goals IS NULL")
+    assert service.precomputed(conn, "season", 500) is None  # yeni sonuc geldi, eski hesap kullanilmaz

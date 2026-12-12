@@ -12,6 +12,7 @@ from matchsim.db import aliases
 from matchsim.features import player_value
 from matchsim.features.typical_xi import lineup_for
 from matchsim.model import lineup_adjust
+from matchsim.model.dixon_coles import tau
 from matchsim.model.lambdas import Prediction, predict
 from matchsim.sim import analytic, montecarlo
 
@@ -106,6 +107,116 @@ def analyse(p: Prediction, match_type: str) -> dict:
     return out
 
 
+def prob_ranges(res: dict, n: int = 300) -> dict[str, tuple[float, float]]:
+    """%80 olasilik araliklari: beklenen gol kademe belirsizligiyle (log-normal) yeniden cekilir."""
+    sd = config.settings()["simulation"]["lambda_sd"]
+    s = sd[max(res["tiers"]["home"][0], res["tiers"]["away"][0])]  # A < B < C < M
+    rng = np.random.default_rng(res["seed"])
+    lh = res["lambda_home"] * rng.lognormal(-s * s / 2, s, n)
+    la = res["lambda_away"] * rng.lognormal(-s * s / 2, s, n)
+    x, y = np.meshgrid(analytic.GOALS, analytic.GOALS, indexing="ij")
+    vals = {"1": [], "X": [], "2": [], "ust25": [], "kg": []}
+    for a, b in zip(lh, la, strict=True):
+        m = analytic.score_matrix(a, b, res["rho"])
+        m = m / m.sum()
+        for k, mask in (
+            ("1", x > y),
+            ("X", x == y),
+            ("2", x < y),
+            ("ust25", x + y > 2),
+            ("kg", (x > 0) & (y > 0)),
+        ):
+            vals[k].append(m[mask].sum())
+    return {k: (float(np.percentile(v, 10)), float(np.percentile(v, 90))) for k, v in vals.items()}
+
+
+PRECOMPUTE_LEAGUES = [203, 39, 140, 135, 78, 61]  # Super Lig + buyuk 5 lig
+PRECOMPUTE_CUPS = [2, 3, 848]  # SL, AL, KL
+
+
+def _fingerprint(conn: sqlite3.Connection) -> str:
+    n = conn.execute("SELECT count(*), max(kickoff_utc) FROM matches WHERE home_goals IS NOT NULL").fetchone()
+    return f"{n[0]}|{n[1]}"
+
+
+def _precomputed_path(kind: str, comp: int):
+    return config.DATA_DIR / "onhesap" / f"{kind}_{comp}.json"
+
+
+def precomputed(conn: sqlite3.Connection, kind: str, comp: int, as_of: str | None = None) -> dict | None:
+    """Gece hesaplanmis sonuc; o zamandan beri yeni sonuc geldiyse (veri degistiyse) None."""
+    try:
+        d = json.loads(_precomputed_path(kind, comp).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if d.get("key") != _fingerprint(conn) or d.get("as_of") != as_of:
+        return None
+    r = d["result"]
+    if isinstance(r.get("teams"), dict):
+        r["teams"] = {int(k): v for k, v in r["teams"].items()}
+    return r
+
+
+def precompute(conn: sqlite3.Connection, today: str | None = None) -> dict:
+    """Gece: yaklasan maci olan oncelikli liglerin ve UEFA turnuvalarinin simulasyonu diske yazilir."""
+    from datetime import date
+
+    today = today or date.today().isoformat()
+    upcoming = {
+        r[0]
+        for r in conn.execute(
+            "SELECT DISTINCT competition FROM matches WHERE home_goals IS NULL AND kickoff_utc >= ?", (today,)
+        )
+    }
+    key, done = _fingerprint(conn), {}
+    jobs = [("season", c, None) for c in PRECOMPUTE_LEAGUES if c in upcoming]
+    jobs += [("tournament", c, f"{today}T00:00:00+00:00") for c in PRECOMPUTE_CUPS]
+    for kind, comp, as_of in jobs:
+        try:
+            if kind == "season":
+                r = season_outlook(conn, comp)
+            else:
+                r = tournament_outlook(conn, comp, as_of)
+                if not r or r.get("too_few_teams") is not None:
+                    continue
+        except Exception as e:  # bir lig bozuksa digerleri yine hesaplansin
+            done[f"{kind}_{comp}"] = f"HATA: {type(e).__name__}"
+            continue
+        path = _precomputed_path(kind, comp)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"key": key, "as_of": as_of, "result": _jsonable(r)}), encoding="utf-8")
+        done[f"{kind}_{comp}"] = "tamam"
+    return done
+
+
+def team_form(conn: sqlite3.Connection, team_id: int, before: str, n: int = 5) -> list[dict]:
+    """Takimin bu andan onceki son n maci (en yenisi once): rakip, skor, sonuc G/B/M, lig adi."""
+    rows = conn.execute(
+        "SELECT m.kickoff_utc, m.home_team_id, m.away_team_id, m.home_goals, m.away_goals, l.name"
+        " FROM matches m LEFT JOIN leagues l ON l.id = m.competition WHERE ? IN (m.home_team_id,"
+        " m.away_team_id) AND m.home_goals IS NOT NULL AND m.kickoff_utc < ? ORDER BY m.kickoff_utc DESC"
+        " LIMIT ?",
+        (team_id, before, n),
+    ).fetchall()
+    out = []
+    for r in rows:
+        home = r[1] == team_id
+        gf, ga = (r[3], r[4]) if home else (r[4], r[3])
+        opp = team_info(conn, r[2] if home else r[1])["name"]
+        out.append(
+            {
+                "date": r[0][:10],
+                "opponent": opp,
+                "home": home,
+                "gf": gf,
+                "ga": ga,
+                "league": r[5],
+                "result": "G" if gf > ga else "B" if gf == ga else "M",
+            }
+        )
+    return out
+
+
 def scenario(res: dict, att_h: float, def_h: float, att_a: float, def_a: float) -> dict:
     """Kullanici senaryosu: hucum/savunma gucu yuzde degisimi (orn. eksik golcu, yorgunluk). Kaydedilmez.
 
@@ -181,7 +292,12 @@ def monte_carlo(conn, res: dict, progress=None) -> dict:
         if progress:
             progress(i / n)
     hg, ag = np.concatenate(hs), np.concatenate(as_)
-    k = analytic.markets(montecarlo.to_matrix(hg, ag))
+    m = montecarlo.to_matrix(hg, ag)
+    # Dixon-Coles dusuk skor duzeltmesi (rho) dakika simulasyonunda yok: skorlar tau ile agirliklandirilir;
+    # etkiler kapaliyken sonuc analitik matrisle birebir ortusur.
+    x, y = np.indices(m.shape)
+    m *= tau(x, y, np.full(m.shape, res["lambda_home"]), np.full(m.shape, res["lambda_away"]), res["rho"])
+    k = analytic.markets(m / m.sum())
     res["mc"] = _jsonable({"n": len(hg), "markets": k, "effects": eff.__dict__})
     if res.get("id"):
         conn.execute("UPDATE simulations SET result_json = ? WHERE id = ?", (json.dumps(res), res["id"]))
@@ -457,7 +573,9 @@ def prediction_log(conn: sqlite3.Connection) -> list[dict]:
     """Kilitli tahminler + gercek sonuc + varsa kapanis orani (Pinnacle, Shin)."""
     rows = conn.execute(
         "SELECT p.match_id, m.kickoff_utc, l.name AS league, m.home_team_id, m.away_team_id, m.home_goals,"
-        " m.away_goals, p.p_home, p.p_draw, p.p_away, p.p_over25, p.model_version FROM predictions p"
+        " m.away_goals, p.p_home, p.p_draw, p.p_away, p.p_over25, p.model_version, p.data_tier,"
+        " m.competition, m.round, (SELECT national FROM teams WHERE id = m.home_team_id) AS national"
+        " FROM predictions p"
         " JOIN matches m ON m.id = p.match_id LEFT JOIN leagues l ON l.id = m.competition"
         " WHERE p.locked = 1 ORDER BY m.kickoff_utc"
     ).fetchall()
@@ -466,6 +584,15 @@ def prediction_log(conn: sqlite3.Connection) -> list[dict]:
     out = []
     for r in rows:
         d = dict(r)
+        d["kind"] = (
+            "Milli maç"
+            if r["national"]
+            else "Lig içi"
+            if r["competition"] not in UEFA_NAMES
+            else "Ligler arası (lig aşaması)"
+            if (r["round"] or "").startswith("League Stage")
+            else "Eleme"
+        )
         d["home"], d["away"] = (
             team_info(conn, r["home_team_id"])["name"],
             team_info(conn, r["away_team_id"])["name"],

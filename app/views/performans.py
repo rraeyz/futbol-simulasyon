@@ -8,6 +8,29 @@ from matchsim.db import repo
 from matchsim.eval import backtest
 
 conn = repo.connect()
+
+
+def calibration_chart(points):
+    """'%60 dediklerimizin %60'i oldu mu?' noktalari ve kosegen."""
+    cal = pd.DataFrame(points, columns=["Tahmin", "Gerçekleşen", "Sayı"])
+    diag = alt.Chart(pd.DataFrame({"x": [0, 1], "y": [0, 1]})).mark_line(strokeDash=[4, 4], color="gray")
+    pts = (
+        alt.Chart(cal)
+        .mark_circle(color="#15803d")
+        .encode(
+            x=alt.X("Tahmin:Q", scale=alt.Scale(domain=[0, 1]), axis=alt.Axis(format="%")),
+            y=alt.Y("Gerçekleşen:Q", scale=alt.Scale(domain=[0, 1]), axis=alt.Axis(format="%")),
+            size=alt.Size("Sayı:Q", legend=None),
+            tooltip=[
+                alt.Tooltip("Tahmin:Q", format=".1%"),
+                alt.Tooltip("Gerçekleşen:Q", format=".1%"),
+                "Sayı",
+            ],
+        )
+    )
+    st.altair_chart((diag.encode(x="x", y="y") + pts).properties(height=380), width="stretch")
+
+
 st.title("📈 Model ne kadar doğru?")
 st.caption(
     "Kayan pencere testi: her maç yalnızca o tarihten önceki veriyle tahmin edilir; sonra gerçek sonuçla "
@@ -54,6 +77,62 @@ if done:
         width="stretch",
         column_config={"1": pcol, "X": pcol, "2": pcol, "RPS": st.column_config.NumberColumn(format="%.3f")},
     )
+    import numpy as np
+
+    from matchsim.eval import metrics
+
+    st.markdown("**Kümülatif RPS** (maç maç ortalama; düşük daha iyi)")
+    cum = pd.DataFrame({"Maç": range(1, len(done) + 1), "Model": np.cumsum([r["rps"] for r in done])})
+    cum["Model"] /= cum["Maç"]
+    if both:
+        mk = [r.get("market_rps") for r in done]
+        run, k, vals = 0.0, 0, []
+        for v in mk:
+            if v is not None:
+                run, k = run + v, k + 1
+            vals.append(run / k if k else None)
+        cum["Piyasa (kapanış)"] = vals
+    st.line_chart(cum.set_index("Maç"))
+    c1, c2 = st.columns(2)
+    for col, key, title in ((c1, "data_tier", "Veri kademesine göre"), (c2, "kind", "Maç tipine göre")):
+        groups = {}
+        for r in done:
+            groups.setdefault(r.get(key) or "?", []).append(r)
+        col.markdown(f"**{title}**")
+        col.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Grup": g,
+                        "Maç": len(v),
+                        "RPS": sum(x["rps"] for x in v) / len(v),
+                        "Piyasa RPS": (
+                            sum(x["market_rps"] for x in v if "market_rps" in x)
+                            / max(1, sum("market_rps" in x for x in v))
+                            if any("market_rps" in x for x in v)
+                            else None
+                        ),
+                    }
+                    for g, v in sorted(groups.items())
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+            column_config={
+                "RPS": st.column_config.NumberColumn(format="%.4f"),
+                "Piyasa RPS": st.column_config.NumberColumn(format="%.4f"),
+            },
+        )
+    st.markdown("**Kalibrasyon (kilitli tahminler)**")
+    probs, hits = [], []
+    for r in done:
+        o = 0 if r["home_goals"] > r["away_goals"] else 1 if r["home_goals"] == r["away_goals"] else 2
+        for i, pk in enumerate(("p_home", "p_draw", "p_away")):
+            probs.append(r[pk])
+            hits.append(i == o)
+    calibration_chart(metrics.calibration(probs, hits))
+    if len(done) < 100:
+        st.caption(f"{len(done)} maç az: noktalar 100+ maçta anlamlı olur.")
 elif log:
     st.info("Kilitlenen maçların sonuçları geldikçe başarı burada görünecek.")
 else:
@@ -100,6 +179,7 @@ if st.button("Testi çalıştır", type="primary") or st.session_state.get("perf
             "RPS": r[k]["rps"],
             "Log-loss": r[k]["log_loss"],
             "İsabet": r[k]["isabet"],
+            "Brier Ü/A 2.5": r[k].get("brier_ou25"),
             "Maç": r[k]["n"],
         }
         for k in names
@@ -112,11 +192,13 @@ if st.button("Testi çalıştır", type="primary") or st.session_state.get("perf
             "RPS": st.column_config.NumberColumn(format="%.4f"),
             "Log-loss": st.column_config.NumberColumn(format="%.4f"),
             "İsabet": st.column_config.NumberColumn(format="percent"),
+            "Brier Ü/A 2.5": st.column_config.NumberColumn(format="%.4f"),
         },
     )
     st.caption(
         "İsabet: en olası gösterilen sonucun (1, X ya da 2) gerçekten çıktığı maçların oranı. Futbolda en "
-        "iyi tahmin bile maçların ancak yarısı civarını tutturur; asıl ölçüt olasılıkların doğruluğu (RPS)."
+        "iyi tahmin bile maçların ancak yarısı civarını tutturur; asıl ölçüt olasılıkların doğruluğu (RPS). "
+        "Brier Ü/A 2.5: 2.5 Alt/Üst olasılıklarının hatası (düşük daha iyi; ev sahibi ortalamasında yok)."
     )
     m = r.get("piyasa_kiyasi")
     if m:
@@ -137,20 +219,4 @@ if st.button("Testi çalıştır", type="primary") or st.session_state.get("perf
         )
     st.subheader("Kalibrasyon")
     st.caption("'%60 dediklerimizin %60'ı oldu mu?' Noktalar köşegene ne kadar yakınsa o kadar iyi.")
-    cal = pd.DataFrame(r["calibration"], columns=["Tahmin", "Gerçekleşen", "Sayı"])
-    diag = alt.Chart(pd.DataFrame({"x": [0, 1], "y": [0, 1]})).mark_line(strokeDash=[4, 4], color="gray")
-    pts = (
-        alt.Chart(cal)
-        .mark_circle(color="#15803d")
-        .encode(
-            x=alt.X("Tahmin:Q", scale=alt.Scale(domain=[0, 1]), axis=alt.Axis(format="%")),
-            y=alt.Y("Gerçekleşen:Q", scale=alt.Scale(domain=[0, 1]), axis=alt.Axis(format="%")),
-            size=alt.Size("Sayı:Q", legend=None),
-            tooltip=[
-                alt.Tooltip("Tahmin:Q", format=".1%"),
-                alt.Tooltip("Gerçekleşen:Q", format=".1%"),
-                "Sayı",
-            ],
-        )
-    )
-    st.altair_chart((diag.encode(x="x", y="y") + pts).properties(height=380), width="stretch")
+    calibration_chart(r["calibration"])

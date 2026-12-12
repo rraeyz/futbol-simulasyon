@@ -1,4 +1,5 @@
 import html
+import json
 
 import pandas as pd
 import streamlit as st
@@ -383,6 +384,11 @@ def _unavailable(match_id, team_id) -> dict[int, str]:
     return {r[0]: r[1] for r in rows}
 
 
+@st.cache_data(max_entries=200)
+def ranges(key: str) -> dict:
+    return service.prob_ranges(json.loads(key))
+
+
 def summary_tab(res: dict):
     k = res["markets"]
     x = k["1x2"]
@@ -404,6 +410,13 @@ def summary_tab(res: dict):
     )
     eh, ea = k["exp_goals"]
     c[2].metric("Beklenen skor", f"{eh:.2f} – {ea:.2f}".replace(".", ","))
+    rg = ranges(json.dumps({k: res[k] for k in ("lambda_home", "lambda_away", "rho", "seed", "tiers")}))
+    labels = (("1", "1"), ("X", "X"), ("2", "2"), ("ust25", "2.5 Üst"), ("kg", "KG Var"))
+    st.caption(
+        "**Belirsizlik (%80 aralık):** "
+        + " · ".join(f"{lab} {ui.pct(rg[key][0], 0)}–{ui.pct(rg[key][1], 0)[1:]}" for key, lab in labels)
+        + ". Veri ne kadar azsa aralık o kadar geniş; tek sayı modelin en iyi tahminidir."
+    )
     if res.get("knockout"):
         ko = res["knockout"]
         st.info(
@@ -559,8 +572,18 @@ def dynamic_tab(res: dict):
                 },
             ]
         )
+        n_mc = res["mc"]["n"]
+        probs = [mc[g][key] for _, g, key in rows] + [mc["over_under"]["2.5"]["ust"], mc["btts"]["var"]]
+        df["Hata payı (%95)"] = [
+            f"±{1.96 * (p * (1 - p) / n_mc) ** 0.5 * 100:.1f} puan".replace(".", ",") for p in probs
+        ]
         st.dataframe(df, hide_index=True, width="stretch")
-        st.caption(f"{res['mc']['n']:,} simülasyon. ".replace(",", ".") + ui.DISCLAIMER)
+        st.caption(
+            f"{n_mc:,} simülasyon. ".replace(",", ".")
+            + "Hata payı yalnızca simülasyon sayısından gelen gürültüdür; modelin kendi belirsizliği "
+            "Özet'teki aralıktadır. Analitik ile dinamik arasındaki fark skor durumu, kırmızı kart ve "
+            "belirsizlik etkilerinden gelir. " + ui.DISCLAIMER
+        )
 
 
 COUPON_GROUPS = {
@@ -688,6 +711,29 @@ def scenario_box(res: dict) -> dict:
     return new
 
 
+FORM_COLOR = {"G": "#15803d", "B": "#6b7280", "M": "#b91c1c"}
+
+
+def form_row(res: dict):
+    """Iki takimin son 5 maci: model bunlari zaman agirligiyla zaten kullanir; burada gorunur kilinir."""
+    cols = st.columns(2)
+    for col, side in zip(cols, ("home", "away"), strict=True):
+        games = service.team_form(conn, res[side]["id"], res["kickoff_utc"])
+        if not games:
+            continue
+        chips = "".join(
+            f'<span title="{g["date"]} · {"ev" if g["home"] else "dep"} · {html.escape(g["opponent"])} '
+            f'{g["gf"]}-{g["ga"]} · {html.escape(g["league"] or "")}" style="display:inline-block;width:22px;'
+            f"height:22px;line-height:22px;margin:0 2px;border-radius:4px;color:#fff;text-align:center;"
+            f'font-size:0.75rem;font-weight:700;background:{FORM_COLOR[g["result"]]}">{g["result"]}</span>'
+            for g in reversed(games)
+        )
+        col.html(
+            f'<div style="text-align:center"><span class="ms-muted">Son {len(games)} maç (soldan sağa '
+            f"eskiden yeniye; üzerine gelince ayrıntı)</span><br>{chips}</div>"
+        )
+
+
 def match_screen(sim_id: int):
     res = service.load(conn, sim_id)
     if res is None:
@@ -712,6 +758,7 @@ def match_screen(sim_id: int):
         f'<div class="ms-big">{ui.logo(a)}<div>{html.escape(a["name"])}</div>'
         f"{ui.badge(*res['tiers']['away'])}</div>"
     )
+    form_row(res)
     if res["notes"]:
         st.warning("**Eksik veri:** " + " ".join(res["notes"]), icon="ℹ️")
     lineup_editor(res, lineups(res))
@@ -743,6 +790,13 @@ def preview_box(res: dict):
             return
         st.markdown(pv["text"])
         st.caption(f"Kaynak: {pv['source']}" + (f" · {pv['note']}" if pv.get("note") else ""))
+        st.download_button(
+            "Yazıyı indir (Markdown)",
+            pv["text"],
+            file_name=f"mac-onu-{res['home']['name']}-{res['away']['name']}.md",
+            mime="text/markdown",
+            key=f"pv_dl_{res.get('id')}",
+        )
 
 
 sim = st.session_state.get("sim") or (

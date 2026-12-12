@@ -124,6 +124,19 @@ def daily_job(conn: sqlite3.Connection, api: ApiFootball, scheduler=None) -> dic
     return report
 
 
+def precompute_job(conn: sqlite3.Connection) -> dict:
+    """Gece: sezon ve turnuva simulasyonlari onceden hesaplanir; ekran hazir sonucu aninda gosterir."""
+    from matchsim import service
+
+    try:
+        rep = service.precompute(conn)
+    except Exception as e:  # toplayiciyi durdurmasin
+        log.warning("on hesaplama yapilamadi: %s", e)
+        return {}
+    log.info("on hesaplama: %s", rep)
+    return rep
+
+
 def free_job(conn: sqlite3.Connection) -> dict:
     """Gunde bir: guncel sezon sonuclari, milli maclar, haftalik fikstur, Sampiyonlar Ligi."""
     report = {}
@@ -178,6 +191,14 @@ def run(conn: sqlite3.Connection) -> None:
     sched.add_job(catch_up, "cron", minute=20, args=[conn, api, sched, state], id="catch_up")
     sched.add_job(free_job, "cron", hour=(hour + 1) % 24, args=[conn], id="free", misfire_grace_time=3600)
     sched.add_job(predictions_job, "cron", minute=5, args=[conn], id="predictions", misfire_grace_time=1800)
+    sched.add_job(
+        precompute_job,
+        "cron",
+        hour=(hour + 2) % 24,
+        args=[conn],
+        id="precompute",
+        misfire_grace_time=6 * 3600,
+    )
     free_job(conn)
     predictions_job(conn)
     if config.env("API_FOOTBALL_KEY"):

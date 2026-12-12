@@ -66,3 +66,21 @@ def test_season_simulation_probabilities():
     assert r.prob([1])[0] > r.prob([1])[17]  # en guclu takim (0) en zayiftan (17) daha cok sampiyon
     pinned = season.simulate(teams[:2], [], [(0, 1, 1.0, 1.0)], n=100, seed=1, pinned={0: (3, 0)})
     assert pinned.position_probs[0, 0] == 1
+
+
+def test_dynamic_with_rho_matches_analytic(monkeypatch):
+    """rho != 0 iken de dinamik mod (etkiler kapali) analitik Dixon-Coles matrisiyle ortusur."""
+    from matchsim import service
+
+    monkeypatch.setattr(service.montecarlo, "Effects", lambda **k: montecarlo.OFF)
+    res = {
+        "lambda_home": 1.96,
+        "lambda_away": 1.31,
+        "rho": -0.2,
+        "seed": 3,
+        "tiers": {"home": "C", "away": "C"},
+    }
+    mc = service.monte_carlo(None, res)["mc"]["markets"]
+    an = analytic.markets(analytic.score_matrix(1.96, 1.31, -0.2))
+    for k in ("1", "X", "2"):
+        assert abs(mc["1x2"][k] - an["1x2"][k]) < 0.006
