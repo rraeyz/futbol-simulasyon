@@ -117,3 +117,25 @@ def test_targets_blend_xg_then_shots_then_goals():
     # ev: gol/sut orani (2+1)/(4+3); 1. mac xG, 2. mac sut*oran, 3. mac yalniz gol
     assert np.allclose(hg, [1.5, 0.5 * 1 + 0.5 * 3 * 3 / 7, 0.0])
     assert np.allclose(ag, [0.25, 0.5 * 1 + 0.5 * 5 * 1 / 7, 3.0])
+
+
+def test_external_rating_used_only_across_countries(conn):
+    from matchsim.model import lambdas
+
+    t = {
+        n: conn.execute("INSERT INTO teams (name, country) VALUES (?, ?)", (n, c)).lastrowid
+        for n, c in (("A", "Turkey"), ("B", "Serbia"), ("C", "Turkey"))
+    }
+    for name, rating in (("A", 1500), ("B", 1900), ("C", 1900)):
+        conn.execute(
+            "INSERT INTO elo (team_id, date, elo, source) VALUES (?, '2026-12-11', ?, 'beyondelo')",
+            (t[name], rating),
+        )
+    cross = lambdas.predict(conn, t["A"], t["B"], "2026-12-12T18:00:00+00:00")
+    assert "beyondELO" in cross.method  # bos veritabaninda gol seviyesi yok; yalnizca yol denetlenir
+    same = lambdas.predict(conn, t["A"], t["C"], "2026-12-12T18:00:00+00:00")  # ayni ulke: kendi Elo'muz
+    assert "beyondELO" not in same.method
+    old = lambdas.predict(
+        conn, t["A"], t["B"], "2027-03-01T18:00:00+00:00"
+    )  # 60 gunden eski puan kullanilmaz
+    assert "beyondELO" not in old.method

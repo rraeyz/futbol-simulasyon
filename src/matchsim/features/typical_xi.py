@@ -40,13 +40,18 @@ def lineup_for(conn: sqlite3.Connection, team_id: int, before_utc: str, match_id
         if swapped:
             note += "; eksikler çıkarıldı: " + ", ".join(f"{a} → {b}" for a, b in swapped)
         return _pack("Tahmini 11", rows, note + ".")
-    return {
-        "source": None,
-        "formation": None,
-        "starters": [],
-        "subs": [],
-        "note": "Bu takım için kadro verisi yok (son maçlarının kadrosu henüz çekilmedi).",
-    }
+    linked = conn.execute(
+        "SELECT 1 FROM matches WHERE ? IN (home_team_id, away_team_id) AND api_id IS NOT NULL LIMIT 1",
+        (team_id,),
+    ).fetchone()
+    note = (
+        "Bu takım için kadro verisi yok: son maçının kadrosu API-Football'dan çekilemedi"
+        " (günlük kota dolmuş ya da anahtar yok)."
+        if linked
+        else "Bu takım için kadro verisi yok: maçları ücretsiz sonuç kaynağından geliyor; ilk 11 yalnızca"
+        " API-Football'dan gelir ve ücretsiz kota (100/gün) Süper Lig ile Avrupa kupalarına ayrılmış."
+    )
+    return {"source": None, "formation": None, "starters": [], "subs": [], "note": note}
 
 
 def _unavailable(conn, match_id: int | None, team_id: int) -> dict[int, str]:

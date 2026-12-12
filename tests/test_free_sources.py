@@ -284,11 +284,17 @@ def test_ssl_error_explains_without_key(conn, monkeypatch, tmp_path):
     assert "www.example.com" in msg and "195.175.254.2" in msg and "DNS" in msg and "GIZLI" not in msg
 
 
-def test_beyondelo_pages_results_and_unmatched(conn, monkeypatch):
+def test_beyondelo_pages_results_ratings_and_unmatched(conn, monkeypatch):
     import json
 
     gs = aliases.find_or_create(conn, "football_data_uk", "Galatasaray", "Galatasaray", "Turkey")
     fb = aliases.find_or_create(conn, "football_data_uk", "Fenerbahce", "Fenerbahçe", "Turkey")
+    aliases.find_or_create(conn, "football_data_uk", "Kasimpasa", "Kasimpasa", "Turkey")
+    conn.execute(  # Turkiye'nin lig verisi var: benzer adli takim varken yeni takim acilmaz
+        "INSERT INTO matches (competition, season, kickoff_utc, home_team_id, away_team_id, home_goals,"
+        " away_goals) VALUES (203, 2026, '2026-09-01T17:00:00+00:00', ?, ?, 1, 1)",
+        (gs, fb),
+    )
     conn.execute(  # football-data.org'dan gelmis, sonucu henuz yok: guncellenir, ikinci kayit acilmaz
         "INSERT INTO matches (competition, season, round, kickoff_utc, home_team_id, away_team_id, status)"
         " VALUES (3, 2026, 'League Stage - 1', '2026-10-02T16:45:00+00:00', ?, ?, 'NS')",
@@ -304,6 +310,8 @@ def test_beyondelo_pages_results_and_unmatched(conn, monkeypatch):
             "away": away,
             "home_score": hs,
             "away_score": as_,
+            "home_elo_before": 1800,
+            "away_elo_before": 1700,
         }
 
     pages = {
@@ -312,27 +320,27 @@ def test_beyondelo_pages_results_and_unmatched(conn, monkeypatch):
             match("Fenerbahce", "Galatasaray", "2026-10-02", 0, 0),
         ],
         2: [
-            match("Uzak Kulup", "Galatasaray", "2026-12-11", 1, 1, md=6),
-            match("Galatasaray", "Fenerbahce", "2027-02-19", 3, 0, stage="Knockout Round Play-offs"),
+            match("Kizilyildiz", "Galatasaray", "2026-12-11", 1, 1, md=6),
+            match("Uzak Kulup", "Kasimpasa Istanbul", "2026-12-11", 2, 2, md=6),
         ],
     }
+    csv_text = (
+        "rank,country_rank,slug,name,country_code,elo,rd,hfa,is_ranked,last_match_date,as_of\n"
+        "1,1,gs,Galatasaray,TUR,1833,70,40,true,2026-12-08,2026-12-12\n"
+        "2,1,kz,Kizilyildiz,SRB,1650,70,40,true,2026-12-11,2026-12-12\n"
+        "3,2,ks,Kasimpasa Istanbul,TUR,1400,70,40,true,2026-12-11,2026-12-12\n"
+    )
     calls = []
 
     def fake(url, name, *a, **k):
         calls.append((url, a[-1]))
+        if "club-ratings" in url:
+            return csv_text
         page = int(url.split("page=")[1].split("&")[0])
         comp = url.split("competition=")[1].split("&")[0]
         rows = pages[page] if comp == "uel" else []
-        return json.dumps(
-            {
-                "data": rows,
-                "meta": {
-                    "total": 4 if comp == "uel" else 0,
-                    "page": page,
-                    "per_page": 2 if comp == "uel" else 100,
-                },
-            }
-        )
+        meta = {"total": 4 if comp == "uel" else 0, "page": page, "per_page": 2 if comp == "uel" else 100}
+        return json.dumps({"data": rows, "meta": meta})
 
     monkeypatch.setattr(fs, "_download", fake)
     monkeypatch.setattr(fs, "season_start", lambda *a: 2026)
@@ -340,13 +348,43 @@ def test_beyondelo_pages_results_and_unmatched(conn, monkeypatch):
     assert fs.load_beyondelo(conn) == {} and not calls  # anahtar yoksa istek yok
     monkeypatch.setenv("BEYONDELO_KEY", "x")
     out = fs.load_beyondelo(conn)
-    assert out == {"sonuc": 2, "eslesmeyen": ["Uzak Kulup"]}  # eslesmeyen sessizce atlanmaz, listelenir
-    assert all(h == {"X-API-Key": "x"} for _, h in calls) and len(calls) == 4  # uel 2 sayfa + ucl + uecl
+    # Sirbistan'da benzer takim yok: yeni takim acildi; Kasimpasa'ya benzeyen ad elle eslenir, listelenir
+    assert (out["sonuc"], out["yeni_takim"], out["eslesmeyen"]) == (
+        3,
+        1,
+        ["Kasimpasa Istanbul", "Uzak Kulup"],
+    )
+    assert all(h == {"X-API-Key": "x"} for _, h in calls) and len(calls) == 5  # puanlar + uel 2 + ucl + uecl
     rows = conn.execute(
         "SELECT round, kickoff_utc, home_team_id, home_goals, away_goals, source FROM matches"
-        " ORDER BY kickoff_utc"
+        " WHERE competition = 3 ORDER BY kickoff_utc"
     ).fetchall()
+    kz = conn.execute("SELECT id FROM teams WHERE name = 'Kizilyildiz'").fetchone()[0]
     assert [tuple(r) for r in rows] == [
         ("League Stage - 1", "2026-10-02T16:45:00+00:00", fb, 0, 0, None),
         ("League Stage - 4", "2026-11-06T23:00:00+00:00", gs, 2, 1, "beyondelo"),
+        ("League Stage - 6", "2026-12-11T23:00:00+00:00", kz, 1, 1, "beyondelo"),
     ]
+    elo = dict(conn.execute("SELECT date, elo FROM elo WHERE team_id = ? AND source = 'beyondelo'", (gs,)))
+    assert elo["2026-11-05"] == 1800 and elo["2026-12-12"] == 1833  # mac oncesi puan bir gun once tarihli
+
+
+def test_football_data_org_links_league_teams_for_crests(conn, monkeypatch):
+    import json
+
+    from matchsim import service
+
+    team = conn.execute("INSERT INTO teams (name, country) VALUES ('Man United', 'England')").lastrowid
+    other = conn.execute("INSERT INTO teams (name, country) VALUES ('Everton', 'England')").lastrowid
+    conn.execute(
+        "INSERT INTO matches (competition, season, kickoff_utc, home_team_id, away_team_id, status, source)"
+        " VALUES (39, ?, '2026-10-01T19:00:00+00:00', ?, ?, 'FT', 'football_data_uk')",
+        (fs.season_start(), team, other),
+    )
+    teams = {"teams": [{"id": 66, "name": "Manchester United FC", "shortName": "Man United"}]}
+    monkeypatch.setattr(fs, "_download", lambda url, *a, **k: json.dumps(teams) if "/PL/" in url else "{}")
+    monkeypatch.setattr(fs.time, "sleep", lambda s: None)
+    monkeypatch.setenv("FOOTBALL_DATA_ORG_KEY", "x")
+    assert fs.load_football_data_org(conn)["arma"] == 1
+    assert service.team_info(conn, team)["crest_id"] == 66
+    assert service.team_info(conn, other)["crest_id"] is None

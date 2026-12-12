@@ -58,6 +58,9 @@ def migrate(conn: sqlite3.Connection) -> None:
         for name, kind in cols.items():
             if name not in have:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+    from matchsim.db import aliases
+
+    aliases.drop_loose_aliases(conn)
     # eski surum canli maclarin anlik skorunu sonuc gibi kaydediyordu (API-Football 'goals' alani)
     conn.execute(
         "UPDATE matches SET home_goals = NULL, away_goals = NULL WHERE source = 'api_football'"

@@ -50,3 +50,26 @@ def test_unique_source_key(conn, teams):
     aliases.add(conn, teams["Galatasaray"], "odds", "GS")
     aliases.add(conn, teams["Fenerbahçe"], "odds", "GS")  # ayni anahtar ikinci takima baglanamaz
     assert aliases.lookup(conn, "odds", "GS") == teams["Galatasaray"]
+
+
+def test_contains_allows_one_extra_word_only():
+    from matchsim.db.aliases import _contains
+
+    assert _contains("karagumruk", "fatih karagumruk")
+    assert not _contains("lincoln", "lincoln red imps")  # Lincoln City != Lincoln Red Imps
+
+
+def test_migrate_drops_loose_alias_and_its_uefa_matches(conn):
+    from matchsim.db import aliases, repo
+
+    lincoln = aliases.find_or_create(conn, "football_data_uk", "Lincoln", "Lincoln", "England")
+    other = aliases.find_or_create(conn, "football_data_uk", "Celje", "Celje", "Slovenia")
+    aliases.add(conn, lincoln, "odds_api", "Lincoln Red Imps FC")  # eski surumun yanlis eslemesi
+    conn.execute(
+        "INSERT INTO matches (competition, season, kickoff_utc, home_team_id, away_team_id, source)"
+        " VALUES (848, 2026, '2026-12-17T17:45:00+00:00', ?, ?, 'odds_api')",
+        (lincoln, other),
+    )
+    repo.migrate(conn)
+    assert aliases.lookup(conn, "odds_api", "Lincoln Red Imps FC") is None
+    assert conn.execute("SELECT count(*) FROM matches WHERE competition = 848").fetchone()[0] == 0

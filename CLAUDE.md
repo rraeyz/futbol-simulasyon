@@ -343,7 +343,7 @@ Her faz sonunda kullanıcıya kapı ölçümünü raporla ve onay bekle.
 - [x] Sağlayıcı arayüzü (`ingest/providers/`); ilk uygulamalar ücretsiz kaynaklar (API-Football ücretsiz, ClubElo). Ücretli sağlayıcılar için sadece iskelet ve anahtar yoksa atlanan testler.
 - [x] API-Football: **güncel sezonun** kadro ve oyuncu istatistiği geliyor mu? (1 Süper Lig + 1 ŞL maçı)
 - [ ] API-Football oran güncelleme sıklığını ölç. (Engelli: hesap askıda; kapanış oranları football-data.co.uk'tan.)
-- [ ] (Engelli: buluttan erişilemiyor) ClubElo: Elo ve geçmişi çek; Süper Lig ve bu sezonki tüm ŞL/AL takımlarının varlığını, TFF 1. Lig kapsamını raporla.
+- [x] ~~ClubElo~~ erişilemiyor; yerine beyondELO kulüp puanları (1.470 kulüp, 55 UEFA ülkesi; ŞL/AL/KL takımlarının hepsi). TFF 1. Lig kapsamı yok.
 - [x] `team_aliases` eşlemesi; eşleşmeyen isim = hata listesi (`tests/test_aliases.py`).
 - [x] Avrupa dışı bir takımla (örneğin bir Brezilya takımı) Kademe C düşüş yolunu uçtan uca dene.
 - [x] Oran + kadro toplayıcı: günde 1 fikstür çekimi, her maç için başlamadan 45 dakika önce kayıt (APScheduler). Program açıkken başlatıcı içinde çalışır; API anahtarı gerekir.
@@ -499,6 +499,15 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 | 2026-12-12 | Olasılık katmanlarına "Yazı tura" (%45–55) eklendi; "Düşük olasılık" < %45 | %50'lik seçeneğin "düşük olasılık" görünmesi yanıltıcıydı; kullanıcı kararı bana bıraktı |
 | 2026-12-12 | Varsayılan: sekme kapanınca program arka planda veri toplamaya devam eder; tamamen kapatmak "Programı kapat" ile; eski davranış Ayarlar → Görünüm'den açılır | Maç önü oran/11 kaydı ve tahmin günlüğü (Faz 3 kapısı) program kapalıyken eksik kalıyordu; kullanıcı kararı bana bıraktı |
 | 2026-12-12 | Transfermarkt veri setleri ve ESPN'in belgelenmemiş API'si kullanılmaz | Transfermarkt Bölüm 0.2'de yasaklı, veri seti onun kazımasından türemiş; ESPN API'si herkese açık değil, koşulları otomatik kullanımı kapsamıyor; repo herkese açık ve program kullanıcılara dağıtılıyor |
+| 2026-12-12 | Ligler arası maçta (farklı ülke, iki takımın da son 60 günde puanı varsa) güç farkı beyondELO kulüp puanından; yoksa ülke ofsetli kendi Elo'muz | UEFA lig aşaması RPS: 2025-26 0,2071 → 0,1978 (ayar), 2026-27 0,2175 → 0,1892 (test); 2024-25'te kendi yöntemimiz iyiydi (0,1963 / 0,2067). ClubElo'nun yerini aldı |
+| 2026-12-12 | Canlı maçın anlık skoru sonuç sayılmaz (yalnız FT/AET/PEN); eski kayıtlar göçte temizlenir | Performans sayfası devre arası skorunu sonuç sanıyordu |
+| 2026-12-12 | Otomatik kuponda risk seçimi (Düşük/Orta/Yüksek/Çok yüksek) ve olasılık aralığı | Kullanıcı isteği: yalnız çok yüksek olasılıklı, düşük oranlı seçenekler geliyordu |
+| 2026-12-12 | Maç özetinde piyasa karşılaştırması (Pinnacle, yoksa ortalama; Shin) gösterilir; "değerli seçenek" etiketi kapalı kalır | Kullanıcı kararı: karşılaştırma görülebilir, değer etiketi Faz 4 kapısına bağlı |
+| 2026-12-12 | Bilgisayar açılınca arka planda başlatma isteğe bağlı (Ayarlar; varsayılan kapalı) | Kullanıcı isteği |
+| 2026-12-12 | Otomatik kalibrasyon: kilitli tahmin ≥ 300 olunca skor matrisine üs (0,70–1,30) uydurulur; yalnız son üçte birde RPS iyileşirse açılır; gece hesabında yenilenir | Kullanıcı isteği ("kendini eğitsin"); aşırı öğrenmeye karşı ayrık doğrulama |
+| 2026-12-12 | Uygulama içinden güncelleme ev dizininden çalışır | Kurulum betiği çalıştığı uygulama dizinini silip `uv sync`'i bozuyordu; `futbolsim` komutu kayboluyordu |
+| 2026-12-12 | Takım adı eşlemesinde "içerme" kuralı en fazla bir kelime farkla; gevşek eşlemeler ve onlardan gelen UEFA maçları göçte silinir | "Lincoln Red Imps" İngiliz Lincoln City'ye bağlanmıştı |
+| 2026-12-12 | API-Football kimliği olmayan takımın arması football-data.org'dan (8 lig, haftada bir takım listesi) | Kullanıcı: büyük takımlarda arma yoktu |
 | 2026-12-11 | Dinlenme günü bağlam terimi kapalı | Ablasyon: etki küçük ve anlamsız (−0,08 ± 0,05 gol), kupa maçları veride eksik |
 
 ---

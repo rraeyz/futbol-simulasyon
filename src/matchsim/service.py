@@ -22,8 +22,11 @@ MATCH_TYPES = {"league": "Lig maçı", "cup": "Kupa (tek maç, eleme)", "neutral
 
 def team_info(conn: sqlite3.Connection, team_id: int) -> dict:
     row = conn.execute(
-        "SELECT t.id, t.name, t.country, a.source_key AS api_id FROM teams t"
-        " LEFT JOIN team_aliases a ON a.team_id = t.id AND a.source = 'api_football' WHERE t.id = ?",
+        "SELECT t.id, t.name, t.country, a.source_key AS api_id,"
+        " (SELECT min(CAST(source_key AS INTEGER)) FROM team_aliases WHERE team_id = t.id"
+        "  AND source = 'football_data_org') AS crest_id"
+        " FROM teams t LEFT JOIN team_aliases a ON a.team_id = t.id AND a.source = 'api_football'"
+        " WHERE t.id = ?",
         (team_id,),
     ).fetchone()
     return {
@@ -31,6 +34,7 @@ def team_info(conn: sqlite3.Connection, team_id: int) -> dict:
         "name": row["name"],
         "country": row["country"],
         "api_id": int(row["api_id"]) if row["api_id"] else None,
+        "crest_id": row["crest_id"],  # API-Football kimligi yoksa arma football-data.org'dan
     }
 
 

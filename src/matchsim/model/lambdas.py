@@ -6,7 +6,7 @@ neyin eksik oldugunu ve nedenini kullaniciya soyler.
 
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import numpy as np
 import yaml
@@ -144,10 +144,12 @@ def _league_offsets(conn, rows, diffs, per_100: float) -> dict[str, float]:
 
 
 def clubelo_rating(conn, team_id: int, before: str) -> float | None:
+    """Dis kulup puani (beyondELO; ClubElo calisirsa o da): tahmin gununden once, en fazla 60 gunluk."""
+    since = (date.fromisoformat(before[:10]) - timedelta(days=60)).isoformat()
     row = conn.execute(
-        "SELECT elo FROM elo WHERE team_id = ? AND source = 'clubelo' AND date < ?"
-        " ORDER BY date DESC LIMIT 1",
-        (team_id, before[:10]),
+        "SELECT elo FROM elo WHERE team_id = ? AND source IN ('beyondelo', 'clubelo') AND date < ?"
+        " AND date >= ? ORDER BY date DESC LIMIT 1",
+        (team_id, before[:10], since),
     ).fetchone()
     return row[0] if row else None
 
@@ -186,18 +188,18 @@ def predict(
     goals_eu = goal_levels["national" if national else "club"]
     ce = (clubelo_rating(conn, home_id, kickoff_utc), clubelo_rating(conn, away_id, kickoff_utc))
     hfa = 0 if neutral else elo.HOME_ADV
-    if None not in ce:
-        diff, src = ce[0] - ce[1] + hfa, "ClubElo"
+    countries = [
+        conn.execute("SELECT country FROM teams WHERE id = ?", (t,)).fetchone()[0] for t in (home_id, away_id)
+    ]
+    # ligler arasi macta dis puan: UEFA lig asamasinda 2025-26 RPS 0,2071 -> 0,1978, 2026-27 0,2175 -> 0,1892
+    if None not in ce and not national and countries[0] != countries[1]:
+        diff, src = ce[0] - ce[1] + hfa, "beyondELO"
     elif national:
         diff = ratings.get(home_id, elo.START) - ratings.get(away_id, elo.START) + hfa
         src = "milli takım Elo'su"
     else:
         diff = ratings.get(home_id, elo.START) - ratings.get(away_id, elo.START) + hfa
         src = "kendi Elo hesabımız"
-        countries = [
-            conn.execute("SELECT country FROM teams WHERE id = ?", (t,)).fetchone()[0]
-            for t in (home_id, away_id)
-        ]
         if countries[0] != countries[1]:
             diff += offsets.get(countries[0], 0.0) - offsets.get(countries[1], 0.0)
             src += " + lig gücü farkı"
@@ -270,10 +272,12 @@ def pair_matrix(conn: sqlite3.Connection, teams: list[int], kickoff_utc: str) ->
     """
     day = kickoff_utc[:10]
     ratings, per_100, _, goal_levels, offsets = _cached(conn, "elo", day)
+    ext = [clubelo_rating(conn, t, kickoff_utc) for t in teams]
+    use_ext = None not in ext  # dis puan yalnizca butun takimlarda varsa (iki olcek karismasin)
     e, att, dfn = [], [], []
-    for t in teams:
+    for t, x in zip(teams, ext, strict=True):
         country = conn.execute("SELECT country FROM teams WHERE id = ?", (t,)).fetchone()[0]
-        e.append(ratings.get(t, elo.START) + offsets.get(country, 0.0))
+        e.append(x if use_ext else ratings.get(t, elo.START) + offsets.get(country, 0.0))
         lg = domestic_league(conn, t, kickoff_utc)
         lm = _cached(conn, "league", lg, day) if lg is not None else None
         i = lm.index(t) if lm else None

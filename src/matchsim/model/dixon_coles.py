@@ -96,9 +96,7 @@ def fit_rho(lh, la, hg, ag, w) -> float:
     return float(minimize_scalar(nll, bounds=(-0.25, 0.25), method="bounded").x)
 
 
-def fit(
-    home, away, hg, ag, days_ago, neutral=None, xi: float = XI, l2: float = L2, goals=None
-) -> DixonColes:
+def fit(home, away, hg, ag, days_ago, neutral=None, xi: float = XI, l2: float = L2, goals=None) -> DixonColes:
     """goals=(ev, deplasman) gercek skorlar: hedef gol+xG harmaniysa rho bunlardan ayrica tahmin edilir.
 
     Harman hedef kesirlidir; 0-0, 1-1 gibi tam skorlar neredeyse hic olusmaz ve rho sinira kacar.

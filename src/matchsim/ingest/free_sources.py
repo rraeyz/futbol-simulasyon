@@ -437,9 +437,58 @@ def load_football_data_org(conn: sqlite3.Connection) -> dict:
                 )
                 new += 1
         out[code] = new
+    if linked := _link_fdorg_teams(conn, headers):
+        out["arma"] = linked
     conn.commit()
     log.info("football-data.org: %s", out)
     return out
+
+
+# ucretsiz planin lig takim listeleri: takim armasi (crests.football-data.org) icin kimlik eslemesi
+FDORG_TEAM_LISTS = {"PL": 39, "PD": 140, "BL1": 78, "SA": 135, "FL1": 61, "DED": 88, "PPL": 94, "ELC": 40}
+
+
+def _link_fdorg_teams(conn: sqlite3.Connection, headers: dict) -> int:
+    """Lig takimlarini football-data.org kimligine baglar (haftada bir, lig basina 1 istek).
+
+    Yalnizca o ligde mac oynamis takimlar arasinda eslenir; yeni takim acilmaz.
+    """
+    linked, season = 0, season_start()
+    for code, league in FDORG_TEAM_LISTS.items():
+        known = [
+            r[0]
+            for r in conn.execute(
+                "SELECT home_team_id FROM matches WHERE competition = ? AND season >= ?"
+                " UNION SELECT away_team_id FROM matches WHERE competition = ? AND season >= ?",
+                (league, season - 1, league, season - 1),
+            )
+        ]
+        if not known:
+            continue
+        cached = config.RAW_DIR / "football_data_org" / f"{code}_teams.json"
+        if not cached.exists() or time.time() - cached.stat().st_mtime > 7 * 24 * 3600:
+            time.sleep(6.5)  # ucretsiz sinir dakikada 10 istek
+        teams = json.loads(
+            _download(
+                f"{FDORG_BASE}/competitions/{code}/teams",
+                f"{code}_teams.json",
+                7 * 24,
+                conn,
+                "football_data_org",
+                headers,
+            )
+            or "{}"
+        ).get("teams", [])
+        for t in teams:
+            team_id = _resolve_team(conn, t["name"], known, source="football_data_org_name") or (
+                _resolve_team(conn, t["shortName"], known, source="football_data_org_name")
+                if t.get("shortName")
+                else None
+            )
+            if team_id is not None:
+                aliases.add(conn, team_id, "football_data_org", str(t["id"]))
+                linked += 1
+    return linked
 
 
 ODDS_BASE = "https://api.the-odds-api.com/v4/sports"
@@ -454,9 +503,16 @@ UEFA_TITLES = {2: "UEFA Champions League", 3: "UEFA Europa League", 848: "UEFA E
 
 
 def _resolve_team(
-    conn: sqlite3.Connection, name: str, candidates: list[int] | None = None, source: str = "odds_api"
+    conn: sqlite3.Connection,
+    name: str,
+    candidates: list[int] | None = None,
+    source: str = "odds_api",
+    fuzzy: bool = True,
 ) -> int | None:
-    """Var olan takima bagla; emin olunamazsa None (yeni takim acilmaz, eslesmeyen listelenir)."""
+    """Var olan takima bagla; emin olunamazsa None (yeni takim acilmaz, eslesmeyen listelenir).
+
+    fuzzy=False: yalnizca kesin esleme (kaynak adi, baska kaynakta ayni ad, elle esleme, ayni yazilis).
+    """
     team_id = aliases.lookup(conn, source, name)
     if team_id is not None:
         return team_id
@@ -471,8 +527,8 @@ def _resolve_team(
     for r in rows:
         keys.setdefault(aliases._key(r["name"]), []).append(r["id"])
     target = aliases._key(name)
-    hit = keys.get(target, [])
-    if not hit:
+    hit = keys.get(target) or keys.get(aliases._key(source_name), [])  # elle esleme bu veritabaninda yoksa
+    if not hit and fuzzy:
         close = difflib.get_close_matches(target, list(keys), n=2, cutoff=0.88)
         if len(close) != 1:
             close = [k for k in keys if aliases._contains(target, k)]
@@ -652,21 +708,71 @@ def load_odds_api(conn: sqlite3.Connection) -> dict:
 BEYONDELO_BASE = "https://public-api.beyondelo.com/v1"
 BEYONDELO_COMPETITIONS = {"ucl": 2, "uel": 3, "uecl": 848}
 BEYONDELO_CREDIT = "beyondELO (https://beyondelo.com), CC BY 4.0"
+UEFA_COUNTRIES = {  # beyondELO ulke kodu -> veritabanindaki ulke adi
+    "ALB": "Albania", "AND": "Andorra", "ARM": "Armenia", "AUT": "Austria", "AZE": "Azerbaijan",
+    "BEL": "Belgium", "BIH": "Bosnia and Herzegovina", "BLR": "Belarus", "BUL": "Bulgaria", "CRO": "Croatia",
+    "CYP": "Cyprus", "CZE": "Czech Republic", "DEN": "Denmark", "ENG": "England", "ESP": "Spain",
+    "EST": "Estonia", "FIN": "Finland", "FRA": "France", "FRO": "Faroe Islands", "GEO": "Georgia",
+    "GER": "Germany", "GIB": "Gibraltar", "GRE": "Greece", "HUN": "Hungary", "IRL": "Ireland",
+    "ISL": "Iceland", "ISR": "Israel", "ITA": "Italy", "KAZ": "Kazakhstan", "KOS": "Kosovo",
+    "LIE": "Liechtenstein", "LTU": "Lithuania", "LUX": "Luxembourg", "LVA": "Latvia", "MDA": "Moldova",
+    "MKD": "North Macedonia", "MLT": "Malta", "MNE": "Montenegro", "NED": "Netherlands",
+    "NIR": "Northern Ireland", "NOR": "Norway", "POL": "Poland", "POR": "Portugal", "ROU": "Romania",
+    "RUS": "Russia", "SCO": "Scotland", "SMR": "San Marino", "SRB": "Serbia", "SUI": "Switzerland",
+    "SVK": "Slovakia", "SVN": "Slovenia", "SWE": "Sweden", "TUR": "Turkey", "UKR": "Ukraine", "WAL": "Wales",
+}  # fmt: skip
+
+
+def _beyondelo_team(conn: sqlite3.Connection, name: str, ratings: dict, candidates: list[int]) -> int | None:
+    """Var olan takima bagla; yoksa ve ulkesinde benzer adli takim da yoksa yeni takim ac (Sirbistan,
+    Hirvatistan ya da ikinci lig kulupleri gibi verisi olmayanlar). Benzer ad varsa elle eslenir.
+    """
+    # bulanik esleme yalnizca turnuvanin bilinen takimlari arasinda: tum kulupler arasinda yanlis kulube
+    # baglayabiliyordu ("U. Craiova" -> "U Craiova 1948")
+    team_id = (
+        _resolve_team(conn, name, candidates, source="beyondelo") if candidates else None
+    ) or _resolve_team(conn, name, source="beyondelo", fuzzy=False)
+    if team_id is not None or name not in ratings:
+        return team_id
+    country = UEFA_COUNTRIES.get(ratings[name][0])
+    if not country:
+        return None
+    # ayni ulkede benzer adli takim varsa yeni takim acilmaz (yinelenen takim olmasin; elle eslenir)
+    target = aliases._key(name)
+    for (other,) in conn.execute("SELECT name FROM teams WHERE country = ? AND national = 0", (country,)):
+        key = aliases._key(other)
+        if difflib.SequenceMatcher(None, target, key).ratio() >= 0.75 or aliases._contains(target, key):
+            return None
+    return aliases.find_or_create(conn, "beyondelo", name, name, country)
 
 
 def load_beyondelo(conn: sqlite3.Connection) -> dict:
-    """beyondELO (ucretsiz anahtar, CC BY 4.0): guncel sezon UEFA lig asamasi sonuclari.
+    """beyondELO (ucretsiz anahtar, CC BY 4.0): kulup puanlari ve guncel sezon UEFA lig asamasi sonuclari.
 
-    Gunde ~6 istek (turnuva basina 1-2 sayfa, 20 saat onbellek); sinir dakikada 10, gunde 100.
-    Yalnizca biten maclar gelir ve saat yok: yeni kayit gunun sonuna (23:00 UTC) yazilir, boylece ayni
-    gunun daha erken maclarinin tahminine sizmaz.
-    shortcut: eleme turlari alinmaz (uzatma golunun skora dahil olup olmadigi belgede yok); subatta bakilir.
+    Gunde ~8 istek (puan listesi 1 + turnuva basina 1-4 sayfa, 20 saat onbellek); sinir 10/dk, 100/gun.
+    Puanlar 'elo' tablosuna yazilir (kaynak beyondelo): liste tarihiyle, maclarin 'elo_before' alani macin
+    bir gun oncesiyle; model yalnizca tahmin gununden once tarihli puani kullanir (sizinti yok).
+    Maclarda saat yok: yeni kayit gunun sonuna (23:00 UTC) yazilir, ayni gunun erken maclarina sizmaz.
+    shortcut: eleme turu skorlari alinmaz (uzatma golunun dahil olup olmadigi belgede yok); subatta bakilir.
     """
     key = config.env("BEYONDELO_KEY")
     if not key:
         return {}
-    season = season_start()
-    out = {"sonuc": 0, "eslesmeyen": []}
+    headers = {"X-API-Key": key}
+    season, today = season_start(), date.today().isoformat()
+    out = {"sonuc": 0, "puan": 0, "yeni_takim": 0, "eslesmeyen": []}
+    teams_before = conn.execute("SELECT count(*) FROM teams").fetchone()[0]
+    text = _download(
+        f"{BEYONDELO_BASE}/datasets/club-ratings.csv",
+        f"club-ratings_{today}.csv",
+        20,
+        conn,
+        "beyondelo",
+        headers,
+    )
+    table = list(csv.DictReader(io.StringIO(text)))
+    ratings = {r["name"]: (r["country_code"], float(r["elo"]), r["as_of"]) for r in table}
+    elo_rows = []
     for code, league in BEYONDELO_COMPETITIONS.items():
         page, rows = 1, []
         while True:
@@ -678,7 +784,7 @@ def load_beyondelo(conn: sqlite3.Connection) -> dict:
                     20,
                     conn,
                     "beyondelo",
-                    {"X-API-Key": key},
+                    headers,
                 )
                 or "{}"
             )
@@ -687,10 +793,22 @@ def load_beyondelo(conn: sqlite3.Connection) -> dict:
             if page * meta.get("per_page", 100) >= meta.get("total", 0):
                 break
             page += 1
+        known = [  # turnuvanin baska kaynaklardan (fikstur, oranlar) bilinen takimlari
+            r[0]
+            for r in conn.execute(
+                "SELECT home_team_id FROM matches WHERE competition = ? AND season = ?"
+                " UNION SELECT away_team_id FROM matches WHERE competition = ? AND season = ?",
+                (league, season, league, season),
+            )
+        ]
         for m in rows:
+            home, away = (_beyondelo_team(conn, m[s], ratings, known) for s in ("home", "away"))
+            before = (date.fromisoformat(m["date"]) - timedelta(days=1)).isoformat()
+            for t, side in ((home, "home"), (away, "away")):
+                if t is not None and m.get(f"{side}_elo_before") is not None:
+                    elo_rows.append((t, before, float(m[f"{side}_elo_before"])))
             if m.get("stage") != "League Phase" or m.get("home_score") is None:
                 continue
-            home, away = (_resolve_team(conn, m[s], source="beyondelo") for s in ("home", "away"))
             if home is None or away is None:
                 out["eslesmeyen"] += [m[s] for s, t in (("home", home), ("away", away)) if t is None]
                 continue
@@ -720,8 +838,18 @@ def load_beyondelo(conn: sqlite3.Connection) -> dict:
                 (m["home_score"], m["away_score"], mid),
             ).rowcount:
                 out["sonuc"] += 1
+    for name, (_, rating, as_of) in ratings.items():
+        team_id = _resolve_team(conn, name, source="beyondelo", fuzzy=False)
+        if team_id is not None:
+            elo_rows.append((team_id, as_of, rating))
+    conn.executemany(
+        "INSERT OR REPLACE INTO elo (team_id, date, elo, source) VALUES (?, ?, ?, 'beyondelo')", elo_rows
+    )
+    out["puan"] = len(elo_rows)
+    out["yeni_takim"] = conn.execute("SELECT count(*) FROM teams").fetchone()[0] - teams_before
     conn.commit()
     if out["eslesmeyen"]:
         log.warning("beyondELO: eslesmeyen takimlar: %s", sorted(set(out["eslesmeyen"])))
+    out["eslesmeyen"] = sorted(set(out["eslesmeyen"]))
     log.info("beyondELO: %s", out)
     return out

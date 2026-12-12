@@ -40,6 +40,9 @@ odds_api:                    # The Odds API adi -> kanonik ad (otomatik eslesmey
   Hearts: Heart Of Midlothian
   KF Egnatia: Egnatia Rrogozhinë
   Red Star Belgrade: FK Crvena Zvezda
+  Hapoel Beer Sheva: H. Beer-Sheva
+  Torreense: SC União Torreense
+  Union Saint-Gilloise: St. Gilloise
 
 standings:                   # elle yapistirilan puan durumundaki kisa adlar -> kanonik ad
   Ferencváros: Ferencvarosi TC
@@ -62,3 +65,9 @@ beyondelo:                 # beyondELO adlari (2026-12-12 gercek yanittan; diger
   Sint-Truidense VV: St Truiden
   OFI: OFI Crete
   Hearts: Heart Of Midlothian
+  U. Craiova: Univ. Craiova
+  FC U Craiova 1948: U Craiova 1948
+  Caykur Rizespor: Rizespor
+  Nottingham Forest: Nott'm Forest
+  Mönchengladbach: M'gladbach
+  Braga: SC Braga

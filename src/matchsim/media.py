@@ -11,6 +11,7 @@ import requests
 from matchsim import config
 
 URL = "https://media.api-sports.io/football/{kind}/{api_id}.png"
+CREST_URL = "https://crests.football-data.org/{api_id}.png"  # API-Football kimligi olmayan takimlar
 
 SILHOUETTE = (
     "data:image/svg+xml;base64,"
@@ -43,7 +44,8 @@ def data_uri(kind: str, api_id: int | None, download: bool = True) -> str:
     path = _path(kind, api_id)
     if not path.exists() and download:
         try:
-            r = requests.get(URL.format(kind=kind, api_id=api_id), timeout=10)
+            url = CREST_URL if kind == "crests" else URL
+            r = requests.get(url.format(kind=kind, api_id=api_id), timeout=10)
             if r.status_code == 200 and r.headers.get("content-type", "").startswith("image/"):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(r.content)

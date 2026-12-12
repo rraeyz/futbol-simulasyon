@@ -82,6 +82,8 @@ def local_time(iso: str) -> str:
 
 
 def logo(team: dict, cls: str = "") -> str:
+    if team.get("api_id") is None and team.get("crest_id"):
+        return f'<img class="{cls}" src="{media.data_uri("crests", team["crest_id"])}" alt="">'
     return f'<img class="{cls}" src="{media.data_uri("teams", team.get("api_id"))}" alt="">'
 
 

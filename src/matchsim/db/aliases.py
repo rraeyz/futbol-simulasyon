@@ -68,10 +68,43 @@ def _key(name: str) -> str:
 
 
 def _contains(a: str, b: str) -> bool:
-    """Kisa adin tum kelimeleri uzun adda var mi ('karagumruk' ~ 'fatih karagumruk')."""
+    """Kisa adin tum kelimeleri uzun adda var mi ('karagumruk' ~ 'fatih karagumruk').
+
+    En fazla bir kelime fark: 'lincoln' ~ 'lincoln red imps' (Ingiliz Lincoln City ile Cebelitarik'in
+    Lincoln Red Imps'i) eslesmesin.
+    """
     sa, sb = set(a.split()), set(b.split())
-    short = sa if len(sa) <= len(sb) else sb
-    return len(min(a, b, key=len)) >= 5 and short <= (sa | sb) and (sa <= sb or sb <= sa)
+    return len(min(a, b, key=len)) >= 5 and (sa <= sb or sb <= sa) and abs(len(sa) - len(sb)) <= 1
+
+
+def drop_loose_aliases(conn: sqlite3.Connection) -> int:
+    """Eski surumun gevsek 'iceriyor' kuraliyla baglanmis oran/beyondELO adlarini ve bunlarla acilmis UEFA
+    maclarini siler; bir sonraki guncellemede dogru takimla yeniden gelir."""
+    bad = []
+    for team_id, source, key, name in conn.execute(
+        "SELECT a.team_id, a.source, a.source_key, t.name FROM team_aliases a"
+        " JOIN teams t ON t.id = a.team_id WHERE a.source IN ('odds_api', 'beyondelo')"
+    ).fetchall():
+        sa, sb = set(_key(key).split()), set(_key(name).split())
+        if (sa < sb or sb < sa) and abs(len(sa) - len(sb)) > 1 and not _manual_name(source, key):
+            bad.append((team_id, source, key))
+    for team_id, source, key in bad:
+        conn.execute("DELETE FROM team_aliases WHERE source = ? AND source_key = ?", (source, key))
+        ids = [
+            r[0]
+            for r in conn.execute(
+                "SELECT id FROM matches WHERE source = ? AND competition IN (2, 3, 848) AND ? IN"
+                " (home_team_id, away_team_id)"
+                " AND id NOT IN (SELECT match_id FROM predictions WHERE locked = 1)",
+                (source, team_id),
+            )
+        ]
+        for mid in ids:  # kilitli tahmini olan mac korunur (CLAUDE.md 0.3)
+            for table in ("lineups", "player_match_stats", "unavailable", "odds", "predictions"):
+                conn.execute(f"DELETE FROM {table} WHERE match_id = ?", (mid,))
+            conn.execute("UPDATE simulations SET match_id = NULL WHERE match_id = ?", (mid,))
+            conn.execute("DELETE FROM matches WHERE id = ?", (mid,))
+    return len(bad)
 
 
 def _manual_name(source: str, key: str) -> str | None:
