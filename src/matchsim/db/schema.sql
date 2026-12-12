@@ -52,6 +52,9 @@ CREATE TABLE IF NOT EXISTS matches (
 );
 CREATE INDEX IF NOT EXISTS idx_matches_pair ON matches (home_team_id, away_team_id);
 CREATE INDEX IF NOT EXISTS idx_matches_kickoff ON matches (kickoff_utc);
+-- takim bazli sayimlar (kademe, son maclar) tum tabloyu taramasin
+CREATE INDEX IF NOT EXISTS idx_matches_home ON matches (home_team_id, kickoff_utc);
+CREATE INDEX IF NOT EXISTS idx_matches_away ON matches (away_team_id, kickoff_utc);
 CREATE TABLE IF NOT EXISTS lineups (
     match_id INTEGER NOT NULL REFERENCES matches(id),
     team_id INTEGER NOT NULL REFERENCES teams(id),

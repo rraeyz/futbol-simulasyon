@@ -139,3 +139,24 @@ def test_external_rating_used_only_across_countries(conn):
         conn, t["A"], t["B"], "2027-03-01T18:00:00+00:00"
     )  # 60 gunden eski puan kullanilmaz
     assert "beyondELO" not in old.method
+
+
+def test_results_stamp_recounts_only_after_a_write(tmp_path):
+    from matchsim.db import repo
+    from matchsim.model import lambdas
+
+    path = tmp_path / "m.sqlite"
+    a, b = repo.connect(path), repo.connect(path)
+    a.execute("INSERT INTO leagues (id, name) VALUES (1, 'L')")
+    a.executemany("INSERT INTO teams (id, name, league_id) VALUES (?, ?, 1)", [(1, "A"), (2, "B")])
+    a.commit()
+    add = "INSERT INTO matches (competition, kickoff_utc, home_team_id, away_team_id, home_goals, away_goals)"
+    a.execute(add + " VALUES (1, '2026-01-01T18:00:00+00:00', 1, 2, 1, 0)")
+    a.commit()
+    assert lambdas._results_stamp(a)[0] == 1
+    a.execute(add + " VALUES (1, '2026-01-08T18:00:00+00:00', 2, 1, 2, 2)")  # ayni baglantidan yazma
+    assert lambdas._results_stamp(a)[0] == 2
+    a.commit()
+    b.execute(add + " VALUES (1, '2026-01-15T18:00:00+00:00', 1, 2, 0, 0)")  # baska baglantidan
+    b.commit()
+    assert lambdas._results_stamp(a) == (3, "2026-01-15T18:00:00+00:00")
