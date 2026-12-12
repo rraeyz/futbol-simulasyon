@@ -13,3 +13,4 @@ __pycache__/
 .claude/settings.local.json
 build/
 dist/
+downloaded_files/
