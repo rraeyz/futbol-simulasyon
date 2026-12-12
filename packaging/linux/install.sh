@@ -5,6 +5,7 @@
 # Kurulu surum en yeniyse bir sey indirmez; yeniden kurmak icin:  ... | sh -s -- --force
 # --start: kurulumdan sonra programi baslatir (uygulama icinden guncellemede kullanilir).
 set -eu
+cd "$HOME"  # program klasorunden calistirilirsa (uygulama icinden guncelleme) o klasor silinir; getcwd hatasi
 
 REPO="rraeyz/futbol-simulasyon"
 APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/futbolsim/app"
@@ -14,7 +15,8 @@ TARBALL_URL="${FUTBOLSIM_TARBALL:-https://github.com/$REPO/releases/latest/downl
 DESKTOP_DIR=$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")
 
 if [ "${1:-}" = "--uninstall" ]; then
-    rm -rf "$APP_DIR" "$BIN_DIR/futbolsim" "$DESKTOP_FILE" "$DESKTOP_DIR/futbolsim.desktop"
+    rm -rf "$APP_DIR" "$BIN_DIR/futbolsim" "$DESKTOP_FILE" "$DESKTOP_DIR/futbolsim.desktop" \
+        "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/futbolsim.desktop"
     echo "Kaldırıldı. Verileriniz: ${XDG_DATA_HOME:-$HOME/.local/share}/futbolsim/data"
     exit 0
 fi

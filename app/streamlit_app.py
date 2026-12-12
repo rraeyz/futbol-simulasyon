@@ -38,7 +38,8 @@ def update_box() -> None:
         elif st.button(f"v{remote} sürümüne güncelle", type="primary", width="stretch"):
             st.warning(
                 "Güncelleniyor: program kapanıp yeni sürümle kendiliğinden yeniden açılacak (1–2 dakika). "
-                "Bu sekmeyi kapatabilirsiniz; yeni sekme açılır."
+                "Bu sekmede 'Connection error' penceresi çıkması normaldir; sekmeyi kapatın, yeni sekme "
+                "kendiliğinden açılır."
             )
             updater.start_update()
 

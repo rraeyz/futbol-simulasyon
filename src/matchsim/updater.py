@@ -45,6 +45,35 @@ def installed() -> bool:
     return "MATCHSIM_DATA_DIR" in os.environ
 
 
+def _autostart_file() -> Path:
+    if sys.platform == "win32":
+        return Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Startup/FutbolSim.vbs"
+    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "autostart/futbolsim.desktop"
+
+
+def autostart_enabled() -> bool:
+    return _autostart_file().exists()
+
+
+def set_autostart(on: bool) -> None:
+    """Bilgisayar acilinca program tarayici acmadan (--background) baslar ve veri toplar."""
+    path = _autostart_file()
+    if not on:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    bindir = Path(sys.executable).parent  # programin sanal ortami (.venv/bin ya da .venv\Scripts)
+    if sys.platform == "win32":
+        exe = bindir / "futbolsim-gui.exe"
+        path.write_text(f'CreateObject("WScript.Shell").Run """{exe}"" --background", 0, False\n', "utf-8")
+    else:
+        path.write_text(
+            "[Desktop Entry]\nType=Application\nName=Futbol Maç Simülasyonu (arka plan)\n"
+            f"Exec={bindir / 'futbolsim'} --background\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+            "utf-8",
+        )
+
+
 def shutdown(delay: float = 1.5) -> None:
     """Arayuz sunucusunu kapatir; baslatici da onunla biter (toplayici dahil)."""
     threading.Timer(delay, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
@@ -64,10 +93,11 @@ def start_update() -> None:
         # program kapansin diye ~3 sn bekle, sonra sessiz kur; /START kurulumdan sonra programi acar
         cmd = f'ping -n 4 127.0.0.1 >nul & "{exe}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /START=1'
         flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
-        subprocess.Popen(["cmd", "/c", cmd], creationflags=flags, stdout=out, stderr=out)
+        subprocess.Popen(["cmd", "/c", cmd], creationflags=flags, stdout=out, stderr=out, cwd=Path.home())
     else:
         cmd = f"sleep 3; curl -fsSL {DOWNLOAD}/install.sh | sh -s -- --start"
-        subprocess.Popen(["sh", "-c", cmd], start_new_session=True, stdout=out, stderr=out)
+        # cwd: kurulum program klasorunu silip yeniden kurar; o klasorde baslayan surec yarida kalirdi
+        subprocess.Popen(["sh", "-c", cmd], start_new_session=True, stdout=out, stderr=out, cwd=Path.home())
     shutdown()
 
 
