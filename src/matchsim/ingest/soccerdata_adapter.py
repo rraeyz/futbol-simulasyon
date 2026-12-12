@@ -1,15 +1,13 @@
-"""Istege bagli soccerdata kaynagi (https://github.com/probberechts/soccerdata).
+"""soccerdata kaynagi (https://github.com/probberechts/soccerdata); programla birlikte kurulur.
 
-Kutuphane projenin bagimliligi degildir (seleniumbase gibi agir paketler getirir); kullanici isterse
-`uv pip install soccerdata` ile kurar ve Ayarlar'dan acar (varsayilan kapali).
-Yalnizca bot korumasi olmayan kaynaklarin okuyuculari cagrilir. FBref, Sofascore, WhoScored ve SoFIFA
-okuyuculari tarayici otomasyonu / koruma asma ile calistigi icin kullanilmaz (karar gunlugu 2026-12-12).
-Kutuphane yoksa, kapaliysa ya da uzak sunucu hata verirse hicbir sey cokmez: None/bos rapor doner ve
-program football-data.co.uk ve API-Football ile devam eder.
+Ayarlar'dan acilip kapatilir (varsayilan acik). Kutuphane yuklenemezse ya da uzak sunucu hata verirse
+hicbir sey cokmez: None/bos rapor doner ve program football-data.co.uk ve API-Football ile devam eder.
+Kutuphanenin onbellek ve ayar dosyalari data/soccerdata altinda tutulur.
 """
 
 import importlib.util
 import logging
+import os
 import sqlite3
 
 from matchsim import config
@@ -44,6 +42,7 @@ def read(reader: str, method: str, init: dict | None = None, **kw):
     if not (enabled() and installed()):
         return None
     try:
+        os.environ.setdefault("SOCCERDATA_DIR", str(config.DATA_DIR / "soccerdata"))  # ev dizinine yazmasin
         import soccerdata as sd
 
         obj = getattr(sd, reader)(data_dir=config.DATA_DIR / "soccerdata" / reader, **(init or {}))

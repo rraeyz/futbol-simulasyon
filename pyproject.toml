@@ -13,6 +13,7 @@ dependencies = [
     "numpy>=2.0",
     "scipy>=1.13",
     "anthropic>=2.20.0",
+    "soccerdata>=2026.43",
 ]
 
 [project.scripts]
