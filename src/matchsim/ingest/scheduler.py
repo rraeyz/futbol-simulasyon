@@ -6,6 +6,7 @@
 Bilgisayar kapaliyken kacan mac 'odds' tablosunda missing=1 olarak isaretlenir.
 """
 
+import json
 import logging
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -19,6 +20,7 @@ from matchsim.ingest import fixtures as store
 from matchsim.ingest.providers.api_football import ApiFootball
 from matchsim.ingest.providers.base import ProviderError, QuotaExceededError
 
+LAST_FREE_JOB = config.DATA_DIR / "son_ucretsiz_guncelleme.json"
 log = logging.getLogger("matchsim.collector")
 FINISHED = {"FT", "AET", "PEN"}
 
@@ -137,6 +139,13 @@ def free_job(conn: sqlite3.Connection) -> dict:
             report[name] = fn(conn)
         except Exception as e:  # ag hatasi toplayiciyi durdurmasin; bir sonraki gun yeniden denenir
             log.warning("%s sonuclari alinamadi: %s", name, e)
+            # requests hatalari adresi (bazi kaynaklarda anahtar) icerir: ekrana yalnizca turu yazilir
+            report[name] = "HATA: " + (str(e) if isinstance(e, RuntimeError) else type(e).__name__)
+    LAST_FREE_JOB.parent.mkdir(parents=True, exist_ok=True)
+    LAST_FREE_JOB.write_text(
+        json.dumps({"utc": datetime.now(UTC).isoformat(timespec="seconds"), "report": report}, default=str),
+        encoding="utf-8",
+    )
     return report
 
 

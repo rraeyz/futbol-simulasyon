@@ -1,3 +1,4 @@
+import json
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -5,6 +6,7 @@ import streamlit as st
 
 from matchsim import config
 from matchsim.db import repo
+from matchsim.ingest import scheduler
 
 conn = repo.connect()
 tz = ZoneInfo(config.settings()["timezone"])
@@ -24,6 +26,38 @@ cols = st.columns(len(counts))
 for col, (t, n) in zip(cols, counts.items(), strict=True):
     col.metric(t, n)
 
+SOURCES = {
+    "football_data_uk": "Kulüp ligleri (football-data.co.uk)",
+    "intl": "Milli maçlar (martj42 arşivi)",
+    "football_data_org": "Avrupa kupaları (football-data.org)",
+    "odds_api": "Fikstür ve oranlar (The Odds API)",
+    "api_football": "API-Football",
+}
+st.subheader("Kaynak başına maç")
+by_source = dict(conn.execute("SELECT coalesce(source, '?'), count(*) FROM matches GROUP BY 1").fetchall())
+st.dataframe(
+    pd.DataFrame(
+        [{"Kaynak": label, "Maç": by_source.get(key, 0)} for key, label in SOURCES.items()]
+    ).set_index("Kaynak"),
+    width="content",
+)
+if not by_source.get("football_data_uk"):
+    st.warning(
+        "Kulüp ligi sonuçları yok: takım güçleri ve sezon simülasyonu bu veriyle çalışır. Bilgisayarınızdan "
+        "football-data.co.uk sitesine ulaşılamıyor olabilir; aşağıdaki son güncelleme raporuna bakın."
+    )
+last = scheduler.LAST_FREE_JOB
+if last.exists():
+    info = json.loads(last.read_text(encoding="utf-8"))
+    when = pd.Timestamp(info["utc"]).tz_convert(tz).strftime("%d.%m.%Y %H:%M")
+    st.subheader(f"Son ücretsiz veri güncellemesi · {when}")
+    for step, result in info["report"].items():
+        if isinstance(result, str) and result.startswith("HATA"):
+            st.error(f"{step}: {result}")
+        else:
+            n = sum(v for v in result.values() if isinstance(v, int)) if isinstance(result, dict) else result
+            st.caption(f"✅ {step}: {n} yeni kayıt")
+
 st.subheader("Toplanan maçlar")
 df = pd.read_sql_query(
     """SELECT m.kickoff_utc, l.name AS lig, h.name AS ev, a.name AS deplasman, m.status AS durum,
@@ -39,7 +73,10 @@ df = pd.read_sql_query(
     conn,
 )
 if df.empty:
-    st.info("Henüz maç yok. Toplayıcıyı başlatın: `uv run python -m matchsim collect`")
+    st.info(
+        "Henüz maç yok. Program açıkken veriler kendiliğinden indirilir; hemen başlatmak için "
+        "Ayarlar → Veri kaynakları → 'Ücretsiz kaynaklardan verileri şimdi güncelle'."
+    )
 else:
     df["saat (İstanbul)"] = pd.to_datetime(df.pop("kickoff_utc")).dt.tz_convert(tz).dt.strftime("%d.%m %H:%M")
     st.dataframe(df.set_index("saat (İstanbul)"), width="stretch")

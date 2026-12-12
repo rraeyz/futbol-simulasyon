@@ -1,3 +1,8 @@
-"""Futbol maç simülasyon motoru."""
+"""Futbol mac simulasyon motoru."""
 
-__version__ = "0.1.0"
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    __version__ = version("matchsim")  # pyproject.toml'daki surum; kurulumda uv sync yazar
+except PackageNotFoundError:
+    __version__ = "0.0.0"

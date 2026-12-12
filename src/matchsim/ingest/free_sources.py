@@ -58,6 +58,8 @@ def _download(
 ) -> str:
     """max_age_h=None: bir kez indir, hep onbellekten oku."""
     path = config.RAW_DIR / source / name
+    if path.exists() and _is_html(path.read_bytes()):  # eski surumun onbellege aldigi engel sayfasi
+        path.unlink()
     if path.exists() and (max_age_h is None or time.time() - path.stat().st_mtime < max_age_h * 3600):
         return path.read_bytes().decode("utf-8-sig", errors="replace")
     resp = requests.get(url, headers=headers, timeout=60)
@@ -66,9 +68,15 @@ def _download(
         return ""
     if not resp.ok:  # adresi hata metnine koyma: bazi kaynaklarda anahtar adreste (loga dusmesin)
         raise RuntimeError(f"{source}: HTTP {resp.status_code}")
+    if name.endswith((".csv", ".json")) and _is_html(resp.content):  # erisim engeli / yonlendirme sayfasi
+        raise RuntimeError(f"{source}: veri yerine web sayfası geldi (site bu ağdan engelli olabilir)")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(resp.content)
     return resp.content.decode("utf-8-sig", errors="replace")
+
+
+def _is_html(content: bytes) -> bool:
+    return content.lstrip()[:15].lower().startswith((b"<!doctype", b"<html", b"<head", b"<?xml"))
 
 
 def _float(v: str | None) -> float | None:

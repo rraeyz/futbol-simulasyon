@@ -6,7 +6,7 @@ from streamlit.testing.v1 import AppTest
 from matchsim import config
 
 
-@pytest.mark.parametrize("page", ["sezon", "performans", "turnuva"])
+@pytest.mark.parametrize("page", ["sezon", "performans", "turnuva", "veri_durumu"])
 def test_pages_on_empty_database(tmp_path, monkeypatch, page):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "bos.sqlite")
     monkeypatch.syspath_prepend(str(config.ROOT / "app"))  # sayfalarin ortak modulu (ui)

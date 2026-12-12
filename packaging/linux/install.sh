@@ -2,6 +2,8 @@
 # Futbol Mac Simulasyonu - Linux kurulumu (yonetici izni gerekmez).
 #   curl -fsSL https://github.com/rraeyz/futbol-simulasyon/releases/latest/download/install.sh | sh
 # Kaldirmak icin:  sh install.sh --uninstall   (veriler ~/.local/share/futbolsim/data altinda kalir)
+# Kurulu surum en yeniyse bir sey indirmez; yeniden kurmak icin:  ... | sh -s -- --force
+# --start: kurulumdan sonra programi baslatir (uygulama icinden guncellemede kullanilir).
 set -eu
 
 REPO="rraeyz/futbol-simulasyon"
@@ -17,7 +19,41 @@ if [ "${1:-}" = "--uninstall" ]; then
     exit 0
 fi
 
-echo "==> Futbol Maç Simülasyonu kuruluyor"
+FORCE=0
+START=0
+for arg in "$@"; do
+    case "$arg" in
+        --force) FORCE=1 ;;
+        --start) START=1 ;;
+    esac
+done
+version_of() { sed -n 's/^version = "\(.*\)"/\1/p' "$1/pyproject.toml" 2>/dev/null | head -1; }
+CURRENT=$(version_of "$APP_DIR")
+LATEST=""
+case "$TARBALL_URL" in
+    http*) LATEST=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
+        | sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -1) || true ;;
+esac
+
+echo "==> Futbol Maç Simülasyonu"
+if [ -n "$CURRENT" ]; then echo "    Kurulu sürüm: v$CURRENT"; else echo "    Kurulu sürüm: yok"; fi
+if [ -n "$LATEST" ]; then echo "    En yeni sürüm: v$LATEST"; fi
+if [ -n "$CURRENT" ] && [ "$CURRENT" = "$LATEST" ] && [ "$FORCE" = 0 ]; then
+    echo "==> Zaten en güncel sürüm kurulu (v$CURRENT); bir şey indirilmedi."
+    echo "    Yine de yeniden kurmak için komutun sonuna:  sh -s -- --force"
+    exit 0
+fi
+if [ -n "$CURRENT" ]; then
+    echo "==> v$CURRENT${LATEST:+ -> v$LATEST} güncelleniyor (verileriniz ve anahtarlarınız korunur)"
+else
+    echo "==> Kuruluyor${LATEST:+: v$LATEST}"
+fi
+if pgrep -f "$APP_DIR/" >/dev/null 2>&1; then
+    echo "==> Çalışan program kapatılıyor (kurulumdan sonra yeniden açılacak)"
+    pkill -f "$APP_DIR/" || true
+    sleep 2
+    START=1
+fi
 if ! command -v uv >/dev/null 2>&1 && [ ! -x "$BIN_DIR/uv" ]; then
     echo "==> uv (Python paket yöneticisi) kuruluyor"
     curl -fsSL https://astral.sh/uv/install.sh | sh
@@ -45,6 +81,11 @@ Exec=$APP_DIR/.venv/bin/futbolsim
 Icon=$APP_DIR/packaging/icon.png
 Terminal=false
 Categories=Utility;Sports;
+Actions=quit;
+
+[Desktop Action quit]
+Name=Programı kapat
+Exec=pkill -f $APP_DIR/
 DESKTOP
 chmod +x "$DESKTOP_FILE"
 if [ -d "$DESKTOP_DIR" ]; then
@@ -55,5 +96,10 @@ fi
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$(dirname "$DESKTOP_FILE")" || true
 
 echo ""
-echo "Kurulum tamam. Uygulama menüsünden ya da masaüstünden 'Futbol Maç Simülasyonu'nu açın"
-echo "(terminalden: futbolsim). Program açılınca tarayıcıda kendiliğinden bir sekme açılır."
+echo "Kurulum tamam: v$(version_of "$APP_DIR"). Uygulama menüsünden ya da masaüstünden 'Futbol Maç Simülasyonu'nu"
+echo "açın (terminalden: futbolsim). Program açılınca tarayıcıda kendiliğinden bir sekme açılır."
+echo "Kapatmak için programın sol menüsündeki 'Programı kapat' düğmesi."
+if [ "$START" = 1 ]; then
+    echo "==> Program başlatılıyor"
+    nohup "$APP_DIR/.venv/bin/futbolsim" >/dev/null 2>&1 &
+fi

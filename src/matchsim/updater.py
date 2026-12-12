@@ -1,0 +1,70 @@
+"""Surum denetimi, uygulama icinden guncelleme ve programi kapatma.
+
+Guncelleme yalnizca kurulu surumde (baslatici MATCHSIM_DATA_DIR'i ayarlar) calisir: Linux'ta kurulum
+betigi, Windows'ta kurulum dosyasi sessiz modda indirilip calistirilir; program kapanir, yeni surum
+kurulunca kendiliginden yeniden acilir. Veriler ve anahtarlar program klasorunun disinda durur.
+"""
+
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+import requests
+
+from matchsim import __version__
+
+REPO = "rraeyz/futbol-simulasyon"
+DOWNLOAD = f"https://github.com/{REPO}/releases/latest/download"
+
+
+def parse(v: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in v.lstrip("v").split(".") if x.isdigit())
+
+
+def latest() -> str | None:
+    """GitHub'daki son yayinin surumu; ag hatasinda None."""
+    try:
+        r = requests.get(f"https://api.github.com/repos/{REPO}/releases/latest", timeout=5)
+        r.raise_for_status()
+        return r.json()["tag_name"].lstrip("v")
+    except (requests.RequestException, KeyError, ValueError):
+        return None
+
+
+def newer(remote: str | None, local: str = __version__) -> bool:
+    return bool(remote) and parse(remote) > parse(local)
+
+
+def installed() -> bool:
+    """Kurulum paketiyle mi calisiyor (gelistirici kopyasi git ile guncellenir)."""
+    return "MATCHSIM_DATA_DIR" in os.environ
+
+
+def shutdown(delay: float = 1.5) -> None:
+    """Arayuz sunucusunu kapatir; baslatici da onunla biter (toplayici dahil)."""
+    threading.Timer(delay, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
+
+
+def start_update() -> None:
+    """Kurulumu ayri bir surecte baslatir; bu surec kapandiktan sonra dosyalari degistirir."""
+    log = Path(os.environ.get("MATCHSIM_DATA_DIR", tempfile.gettempdir())) / "guncelleme.log"
+    out = open(log, "w", encoding="utf-8")  # noqa: SIM115 - ayri surec yazar
+    if sys.platform == "win32":
+        exe = Path(tempfile.gettempdir()) / "FutbolSim-Kurulum.exe"
+        with requests.get(f"{DOWNLOAD}/FutbolSim-Kurulum.exe", stream=True, timeout=60) as r:
+            r.raise_for_status()
+            with open(exe, "wb") as f:
+                for chunk in r.iter_content(1 << 20):
+                    f.write(chunk)
+        # program kapansin diye ~3 sn bekle, sonra sessiz kur; /START kurulumdan sonra programi acar
+        cmd = f'ping -n 4 127.0.0.1 >nul & "{exe}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /START=1'
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+        subprocess.Popen(["cmd", "/c", cmd], creationflags=flags, stdout=out, stderr=out)
+    else:
+        cmd = f"sleep 3; curl -fsSL {DOWNLOAD}/install.sh | sh -s -- --start"
+        subprocess.Popen(["sh", "-c", cmd], start_new_session=True, stdout=out, stderr=out)
+    shutdown()

@@ -1,5 +1,7 @@
 import streamlit as st
 
+from matchsim import __version__, updater
+
 st.set_page_config(page_title="Maç Simülasyonu", page_icon="⚽", layout="wide")
 
 nav = st.navigation(
@@ -12,7 +14,40 @@ nav = st.navigation(
         st.Page("views/ayarlar.py", title="Ayarlar", icon="⚙️"),
     ]
 )
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def latest_version() -> str | None:
+    return updater.latest()
+
+
+def update_box() -> None:
+    remote = latest_version()
+    if st.button("Güncellemeleri denetle", width="stretch"):
+        latest_version.clear()
+        remote = latest_version()
+        if remote is None:
+            st.error("Denetlenemedi: GitHub'a ulaşılamadı (internet bağlantısı?).")
+        elif not updater.newer(remote):
+            st.success(f"En güncel sürüm kurulu (v{__version__}).")
+    if updater.newer(remote):
+        st.info(f"Yeni sürüm var: v{remote}")
+        if not updater.installed():
+            st.caption("Geliştirici kopyası: güncelleme git ile yapılır.")
+        elif st.button(f"v{remote} sürümüne güncelle", type="primary", width="stretch"):
+            st.warning(
+                "Güncelleniyor: program kapanıp yeni sürümle kendiliğinden yeniden açılacak (1–2 dakika). "
+                "Bu sekmeyi kapatabilirsiniz; yeni sekme açılır."
+            )
+            updater.start_update()
+
+
 with st.sidebar:
+    st.caption(f"Sürüm v{__version__}")
+    update_box()
+    if st.button("Programı kapat", width="stretch", help="Arayüzü ve arka plandaki veri toplayıcıyı kapatır"):
+        st.success("Program kapatılıyor. Bu sekmeyi kapatabilirsiniz; yeniden açmak için kısayola tıklayın.")
+        updater.shutdown()
     st.caption("🌗 Gece/gündüz: sağ üst ⋮ → Settings → tema")
     st.caption("Bu bir bahis tavsiyesi değildir.")
 nav.run()

@@ -1,5 +1,7 @@
 """football-data.co.uk ve milli mac arsivi: ag yok, elle yazilmis CSV ornekleri."""
 
+import pytest
+
 from matchsim.db import aliases
 from matchsim.ingest import fixtures as store
 from matchsim.ingest import free_sources as fs
@@ -225,3 +227,44 @@ def test_odds_scores_fill_results_only_when_needed(conn, monkeypatch):
     assert fs.load_odds_scores(conn)["sonuc"] == 1 and len(calls) == 1
     row = conn.execute("SELECT home_goals, away_goals, status FROM matches").fetchone()
     assert tuple(row) == (2, 1, "FT")
+
+
+def test_blocked_site_page_is_not_cached_as_data(conn, monkeypatch, tmp_path):
+    """Erisim engelinde gelen HTML sayfasi veri sayilmaz ve onbellege girmez."""
+
+    class Resp:
+        status_code, ok = 200, True
+        content = b"<!DOCTYPE html><html><body>Bu siteye erisim engellenmistir</body></html>"
+
+    monkeypatch.setattr(fs.config, "RAW_DIR", tmp_path)
+    monkeypatch.setattr(fs.requests, "get", lambda *a, **k: Resp())
+    with pytest.raises(RuntimeError, match="web sayfası"):
+        fs._download("https://example.invalid/T1.csv", "T1_2526.csv", None, conn, "football_data_uk")
+    assert not (tmp_path / "football_data_uk" / "T1_2526.csv").exists()
+    cached = tmp_path / "football_data_uk" / "T1_2425.csv"  # eski surumun kaydettigi engel sayfasi silinir
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    cached.write_bytes(Resp.content)
+    Resp.content = b"Div,Date,HomeTeam\nT1,01/01/2025,A\n"
+    assert fs._download(
+        "https://example.invalid/T1.csv", "T1_2425.csv", None, conn, "football_data_uk"
+    ).startswith("Div")
+
+
+def test_free_job_reports_errors_without_urls(conn, monkeypatch, tmp_path):
+    from matchsim.ingest import scheduler
+
+    def boom(conn):
+        raise fs.requests.ConnectionError("https://site/?apiKey=GIZLI")
+
+    for name in (
+        "load_football_data_uk",
+        "load_international",
+        "load_fixtures",
+        "load_football_data_org",
+        "load_odds_api",
+        "load_odds_scores",
+    ):
+        monkeypatch.setattr(fs, name, boom)
+    monkeypatch.setattr(scheduler, "LAST_FREE_JOB", tmp_path / "son.json")
+    rep = scheduler.free_job(conn)
+    assert rep["kulup"] == "HATA: ConnectionError" and "GIZLI" not in (tmp_path / "son.json").read_text()

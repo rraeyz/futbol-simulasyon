@@ -103,7 +103,11 @@ with tab_src:
     if st.button("Ücretsiz kaynaklardan verileri şimdi güncelle"):
         with st.spinner("Lig sonuçları, milli maçlar ve fikstür güncelleniyor…"):
             rep = scheduler.free_job(conn)
-        st.success(f"Güncellendi: {', '.join(rep)}")
+        errors = {k: v for k, v in rep.items() if isinstance(v, str) and v.startswith("HATA")}
+        for step, msg in errors.items():
+            st.error(f"{step}: {msg}")
+        if len(errors) < len(rep):
+            st.success(f"Güncellendi: {', '.join(k for k in rep if k not in errors)}")
 
 # --- Simulasyon ---------------------------------------------------------------------------------
 with tab_sim:
