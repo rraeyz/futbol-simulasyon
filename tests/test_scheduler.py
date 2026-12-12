@@ -29,6 +29,10 @@ class FakeApi:
         self.calls.append(("lineups", fid))
         return []
 
+    def injuries(self, fid):
+        self.calls.append(("injuries", fid))
+        return []
+
 
 class FakeSched:
     def __init__(self):

@@ -32,7 +32,9 @@ def run(
     l2: float = dixon_coles.L2,
     w_dc: float = dixon_coles.W_DC,
     goal_w: float = dixon_coles.GOAL_W,
+    per_match: list | None = None,
 ) -> dict:
+    """per_match verilirse her test maci eklenir: (mac, ev, dep, saat, lh, la, rho, ev golu, dep golu)."""
     rows = conn.execute(
         "SELECT home_team_id, away_team_id, home_goals, away_goals, neutral, kickoff_utc, competition, id,"
         " home_xg, away_xg, home_sot, away_sot FROM matches WHERE home_goals IS NOT NULL ORDER BY kickoff_utc"
@@ -92,6 +94,8 @@ def run(
             ou["dixon_coles"].append((od, over))
             bh, ba = dixon_coles.blend_with_elo(lh, la, s, w_dc)
             ph, oh = _probs(bh, ba, dc.rho)
+            if per_match is not None:
+                per_match.append((r[7], r[0], r[1], r[5], bh, ba, dc.rho, r[2], r[3]))
             sm = analytic.score_matrix(bh, ba, dc.rho)
             top = np.unravel_index(sm.argmax(), sm.shape)
             scores["p_top"].append(float(sm[top]))

@@ -1,4 +1,8 @@
-"""Mac icin kullanilacak 11: resmi 11 -> son macin ilk 11'i (tahmini) -> yok (nedeniyle)."""
+"""Mac icin kullanilacak 11: resmi 11 -> tahmini 11 -> yok (nedeniyle).
+
+Tahmini 11: takimin son macinin ilk 11'i; maca ozel eksik listesindeki (sakat/cezali) oyuncular
+cikarilir, yerine ayni mevkide son bir yilda en cok ilk 11'de baslayan musait oyuncu gelir.
+"""
 
 import sqlite3
 
@@ -8,7 +12,7 @@ from matchsim.ingest.providers.base import MissingKeyError, ProviderError, Quota
 
 def _xi(conn, match_id: int, team_id: int) -> list[dict]:
     rows = conn.execute(
-        "SELECT p.api_id, p.name, l.number, l.position, l.grid, l.is_starter, l.formation"
+        "SELECT p.id AS player_id, p.api_id, p.name, l.number, l.position, l.grid, l.is_starter, l.formation"
         " FROM lineups l JOIN players p ON p.id = l.player_id"
         " WHERE l.match_id = ? AND l.team_id = ? ORDER BY l.is_starter DESC, l.grid",
         (match_id, team_id),
@@ -30,11 +34,12 @@ def lineup_for(conn: sqlite3.Connection, team_id: int, before_utc: str, match_id
     ).fetchone()
     if last:
         rows = _xi(conn, last["match_id"], team_id)
-        return _pack(
-            "Tahmini 11",
-            rows,
-            f"Resmi 11 henüz yok; takımın son maçındaki ({last['kickoff_utc'][:10]}) ilk 11.",
-        )
+        note = f"Resmi 11 henüz yok; takımın son maçındaki ({last['kickoff_utc'][:10]}) ilk 11"
+        out = _unavailable(conn, match_id, team_id)
+        swapped = _replace_missing(conn, rows, out, team_id, before_utc)
+        if swapped:
+            note += "; eksikler çıkarıldı: " + ", ".join(f"{a} → {b}" for a, b in swapped)
+        return _pack("Tahmini 11", rows, note + ".")
     return {
         "source": None,
         "formation": None,
@@ -42,6 +47,40 @@ def lineup_for(conn: sqlite3.Connection, team_id: int, before_utc: str, match_id
         "subs": [],
         "note": "Bu takım için kadro verisi yok (son maçlarının kadrosu henüz çekilmedi).",
     }
+
+
+def _unavailable(conn, match_id: int | None, team_id: int) -> dict[int, str]:
+    if match_id is None:
+        return {}
+    rows = conn.execute(
+        "SELECT player_id, reason FROM unavailable WHERE match_id = ? AND team_id = ? AND kind = 'missing'",
+        (match_id, team_id),
+    ).fetchall()
+    return {r[0]: r[1] for r in rows}
+
+
+def _replace_missing(conn, rows: list[dict], out: dict[int, str], team_id: int, before_utc: str) -> list:
+    """Eksik ilk 11 oyuncusunu ayni mevkide en cok baslayan musait oyuncuyla degistirir (yerinde)."""
+    swapped = []
+    used = {r["player_id"] for r in rows if r["is_starter"]}
+    for r in rows:
+        if not r["is_starter"] or r["player_id"] not in out:
+            continue
+        cand = conn.execute(
+            "SELECT p.id, p.api_id, p.name, count(l.match_id) AS n FROM players p"
+            " LEFT JOIN lineups l ON l.player_id = p.id AND l.is_starter = 1 AND l.team_id = p.team_id"
+            " AND l.match_id IN (SELECT id FROM matches"
+            " WHERE kickoff_utc < ? AND kickoff_utc >= date(?, '-365 day'))"
+            " WHERE p.team_id = ? AND p.position = ? GROUP BY p.id ORDER BY n DESC, p.id",
+            (before_utc, before_utc, team_id, r["position"]),
+        ).fetchall()
+        for c in cand:
+            if c["id"] not in used and c["id"] not in out:
+                swapped.append((r["name"], c["name"]))
+                used.add(c["id"])
+                r.update(player_id=c["id"], api_id=c["api_id"], name=c["name"], number=None)
+                break
+    return swapped
 
 
 def _pack(source, rows, note):

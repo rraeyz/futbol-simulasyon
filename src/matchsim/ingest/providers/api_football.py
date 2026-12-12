@@ -51,5 +51,9 @@ class ApiFootball(Provider):
     def player_stats(self, fixture_id: int) -> list:
         return self.call("fixtures/players", {"fixture": fixture_id}, bulk=True)
 
+    def injuries(self, fixture_id: int) -> list:
+        """Maca ozel sakat / cezali / suphe listesi (1 istek)."""
+        return self.call("injuries", {"fixture": fixture_id}, cache=False)
+
     def odds(self, fixture_id: int) -> list:
         return self.call("odds", {"fixture": fixture_id}, cache=False)

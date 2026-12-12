@@ -349,6 +349,18 @@ def transparency_tab(res: dict):
             t, why = res["tiers"][side]
             st.html(f"{ui.badge(t, why)} <span class='ms-muted'>{html.escape(why)}</span>")
     st.markdown(f"Düşük skor düzeltmesi (ρ): {res['rho']:+.3f}".replace(".", ","))
+    lu = res.get("lineup")
+    if lu:
+        src = " · ".join(
+            f"{res[s]['name']}: {lu['sources'][s] or 'kadro verisi yok'}" for s in ("home", "away")
+        )
+        st.markdown(f"**Kullanılan 11:** {src}")
+        if not lu["applied"]:
+            st.caption(
+                "Kadro katmanı bu tahminde etkisiz: katsayılar geçmiş maçların oyuncu verisiyle ölçülür ve "
+                "ancak ayrı bir test sezonunda skoru iyileştirirse açılır. Oyuncu verisi biriktikçe "
+                "`matchsim calibrate-lineup` ile yeniden ölçülür."
+            )
     if res["notes"]:
         st.markdown("**Eksik veri ve nedenleri**")
         for n in res["notes"]:

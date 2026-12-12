@@ -70,6 +70,19 @@ CREATE TABLE IF NOT EXISTS player_match_stats (
     player_id INTEGER NOT NULL REFERENCES players(id),
     minutes INTEGER, goals INTEGER, assists INTEGER, shots INTEGER, shots_on_target INTEGER,
     xg REAL, saves INTEGER, cards INTEGER,
+    rating REAL, key_passes INTEGER, tackles INTEGER, interceptions INTEGER, blocks INTEGER,
+    duels_won INTEGER, dribbles_success INTEGER, goals_conceded INTEGER, position TEXT, substitute INTEGER,
+    team_id INTEGER REFERENCES teams(id),  -- macta oynadigi takim (transferden etkilenmez)
+    UNIQUE (match_id, player_id)
+);
+-- Mac oncesi eksik oyuncular (sakat, cezali, suphe): API-Football /injuries
+CREATE TABLE IF NOT EXISTS unavailable (
+    match_id INTEGER NOT NULL REFERENCES matches(id),
+    team_id INTEGER NOT NULL REFERENCES teams(id),
+    player_id INTEGER NOT NULL REFERENCES players(id),
+    kind TEXT NOT NULL,           -- 'missing' (oynamayacak) / 'doubtful' (suphe)
+    reason TEXT,
+    fetched_at_utc TEXT NOT NULL,
     UNIQUE (match_id, player_id)
 );
 CREATE TABLE IF NOT EXISTS elo (

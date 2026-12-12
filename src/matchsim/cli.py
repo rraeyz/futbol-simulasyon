@@ -109,6 +109,15 @@ def cmd_backtest(conn, a):
         )
 
 
+def cmd_calibrate_lineup(conn, a):
+    """Kadro katmani katsayilari: ayar sezonunda ogrenir, test sezonunda olcer, config'e yazar."""
+    from matchsim.eval import lineup_calibration
+
+    r = lineup_calibration.calibrate(conn, a.league, tuple(a.tune.split(":")), tuple(a.test.split(":")))
+    for k, v in r.items():
+        print(f"{k}: {v}")
+
+
 def cmd_offsets(conn, a):
     """Avrupa kupasi maclarindan olculen lig gucu farklarini config/league_offsets.yaml'a yazar."""
     import yaml
@@ -159,6 +168,10 @@ def main(argv=None):
     s.add_argument("--league", type=int, default=203)
     s.add_argument("--start", default="2024-08-01")
     s.add_argument("--end", default="2025-07-01")
+    s = sub.add_parser("calibrate-lineup", help="kadro katmani katsayilarini olc ve config'e yaz")
+    s.add_argument("--league", type=int, default=203)
+    s.add_argument("--tune", default="2023-08-01:2024-07-01", help="ayar donemi bas:son")
+    s.add_argument("--test", default="2024-08-01:2025-07-01", help="test donemi bas:son")
     sub.add_parser("offsets", help="lig gucu farklarini olc ve config'e yaz")
     sub.add_parser("load-free", help="ucretsiz kaynaklardan tum lig ve milli mac sonuclari (kota yok)")
     s = sub.add_parser("collect", help="oran + kadro toplayici")
@@ -176,4 +189,5 @@ def main(argv=None):
         "offsets": cmd_offsets,
         "predict": cmd_predict,
         "backtest": cmd_backtest,
+        "calibrate-lineup": cmd_calibrate_lineup,
     }[a.cmd](conn, a)

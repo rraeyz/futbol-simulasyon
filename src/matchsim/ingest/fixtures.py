@@ -111,6 +111,7 @@ def store_lineups(conn: sqlite3.Connection, match_id: int, lineups: list) -> int
 
 
 def store_player_stats(conn: sqlite3.Connection, match_id: int, teams: list) -> int:
+    """/fixtures/players yaniti: oyuncu basina dakika, gol, sut, pas, savunma, kaleci ve mac puani."""
     n = 0
     for side in teams:
         team_id = aliases.lookup(conn, "api_football", side["team"]["id"])
@@ -118,24 +119,61 @@ def store_player_stats(conn: sqlite3.Connection, match_id: int, teams: list) -> 
             s = item["statistics"][0]
             if item["player"].get("id") is None:
                 continue
-            pid = _player(conn, item["player"], team_id, s["games"].get("position"))
-            cards = (s["cards"].get("yellow") or 0) + (s["cards"].get("red") or 0)
+            g = s.get("games") or {}
+            pid = _player(conn, item["player"], team_id, g.get("position"))
+            sec = lambda k, s=s: s.get(k) or {}  # noqa: E731
+            cards = (sec("cards").get("yellow") or 0) + (sec("cards").get("red") or 0)
+            rating = g.get("rating")
             conn.execute(
                 "INSERT OR REPLACE INTO player_match_stats (match_id, player_id, minutes, goals, assists,"
-                " shots, shots_on_target, xg, saves, cards) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
+                " shots, shots_on_target, xg, saves, cards, rating, key_passes, tackles, interceptions,"
+                " blocks, duels_won, dribbles_success, goals_conceded, position, substitute, team_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     match_id,
                     pid,
-                    s["games"].get("minutes"),
-                    s["goals"].get("total"),
-                    s["goals"].get("assists"),
-                    s["shots"].get("total"),
-                    s["shots"].get("on"),
-                    s["goals"].get("saves"),
+                    g.get("minutes"),
+                    sec("goals").get("total"),
+                    sec("goals").get("assists"),
+                    sec("shots").get("total"),
+                    sec("shots").get("on"),
+                    sec("goals").get("saves"),
                     cards,
+                    float(rating) if rating not in (None, "") else None,
+                    sec("passes").get("key"),
+                    sec("tackles").get("total"),
+                    sec("tackles").get("interceptions"),
+                    sec("tackles").get("blocks"),
+                    sec("duels").get("won"),
+                    sec("dribbles").get("success"),
+                    sec("goals").get("conceded"),
+                    POS.get(g.get("position") or ""),
+                    int(bool(g.get("substitute"))),
+                    team_id,
                 ),
             )
             n += 1
+    conn.commit()
+    return n
+
+
+def store_unavailable(conn: sqlite3.Connection, match_id: int, injuries: list) -> int:
+    """/injuries?fixture= yaniti. 'Missing Fixture' = oynamayacak, 'Questionable' = suphe."""
+    conn.execute("DELETE FROM unavailable WHERE match_id = ?", (match_id,))  # liste her cekimde yenilenir
+    n, fetched = 0, now_utc()
+    for item in injuries:
+        p, team = item["player"], item["team"]
+        team_id = aliases.lookup(conn, "api_football", team["id"])
+        if p.get("id") is None or team_id is None:
+            continue
+        pid = _player(conn, p, team_id, None)
+        kind = "missing" if p.get("type") == "Missing Fixture" else "doubtful"
+        conn.execute(
+            "INSERT OR REPLACE INTO unavailable (match_id, team_id, player_id, kind, reason, fetched_at_utc)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (match_id, team_id, pid, kind, p.get("reason"), fetched),
+        )
+        n += 1
     conn.commit()
     return n
 

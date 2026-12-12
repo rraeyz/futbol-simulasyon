@@ -28,7 +28,8 @@ def prematch_job(conn: sqlite3.Connection, api: ApiFootball, fixture_api_id: int
     try:
         n_odds = store.store_odds(conn, m["id"], m["kickoff_utc"], api.odds(fixture_api_id))
         n_xi = store.store_lineups(conn, m["id"], api.lineups(fixture_api_id, cache=False))
-        log.info("mac %s: %s oran, %s oyuncu kaydedildi", fixture_api_id, n_odds, n_xi)
+        n_out = store.store_unavailable(conn, m["id"], api.injuries(fixture_api_id))
+        log.info("mac %s: %s oran, %s oyuncu, %s eksik kaydedildi", fixture_api_id, n_odds, n_xi, n_out)
     except (ProviderError, QuotaExceededError) as e:
         log.warning("mac %s: kayit basarisiz: %s", fixture_api_id, e)
 

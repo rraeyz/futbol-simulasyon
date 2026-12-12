@@ -200,6 +200,8 @@ def merge(conn: sqlite3.Connection, keep: int, drop: int) -> None:
         "elo": ("team_id",),
         "simulations": ("home_team_id", "away_team_id"),
         "standings_base": ("team_id",),
+        "player_match_stats": ("team_id",),
+        "unavailable": ("team_id",),
     }.items():
         for col in cols:
             conn.execute(f"UPDATE OR IGNORE {table} SET {col} = ? WHERE {col} = ?", (keep, drop))

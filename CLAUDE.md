@@ -377,10 +377,10 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 
 ### Faz 2 — Kadro katmanı (Hafta 4–5)
 
-- [ ] Oyuncu değeri (per-90, shrinkage); kaleci ayrı terim.
-- [ ] Aynı ağırlıklı referans 11 ve Δkadro.
-- [ ] Sakat/cezalı verisi.
-- [ ] Ablasyon testi.
+- [x] Oyuncu değeri (per-90, shrinkage); kaleci ayrı terim. (`features/player_value.py`: maç puanı + gol/asist/isabetli şut, mevki ortalamasına çekilir)
+- [x] Aynı ağırlıklı referans 11 ve Δkadro. (`model/lineup_adjust.py`; katsayılar `eval/lineup_calibration.py`, `matchsim calibrate-lineup`)
+- [x] Sakat/cezalı verisi. (API-Football `/injuries`, maç öncesi görevde; tahmini 11'de eksik oyuncu aynı mevkide en çok başlayanla değişir)
+- [ ] Ablasyon testi. (Engelli: veritabanında oyuncu istatistiği yok, API-Football hesabı askıda. Altyapı hazır; veri gelince `calibrate-lineup` ölçer, katman yalnızca test sezonunda RPS'i iyileştirirse açılır.)
 
 **Kapı:** kadro katmanı RPS'i iyileştiriyor mu?
 

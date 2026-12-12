@@ -9,6 +9,9 @@ import numpy as np
 
 from matchsim import config
 from matchsim.db import aliases
+from matchsim.features import player_value
+from matchsim.features.typical_xi import lineup_for
+from matchsim.model import lineup_adjust
 from matchsim.model.lambdas import Prediction, predict
 from matchsim.sim import analytic, montecarlo
 
@@ -27,6 +30,49 @@ def team_info(conn: sqlite3.Connection, team_id: int) -> dict:
         "country": row["country"],
         "api_id": int(row["api_id"]) if row["api_id"] else None,
     }
+
+
+def predict_full(
+    conn: sqlite3.Connection,
+    home_id: int,
+    away_id: int,
+    kickoff_utc: str,
+    neutral: bool = False,
+    match_id: int | None = None,
+    xis: dict | None = None,
+) -> tuple[Prediction, dict]:
+    """Takim modeli + kadro katmani (Bolum 5). xis: {'home'/'away': [(oyuncu_id, mevki)]} elle secilen 11.
+
+    Kullanilan 11: elle secilen -> resmi 11 -> tahmini 11. Kadro katmani gecmis veriyle kalibre edilip
+    testte skoru iyilestirmediyse kapalidir (katsayilar 0) ve tahmin takim modeliyle aynidir.
+    """
+    p = predict(conn, home_id, away_id, kickoff_utc, neutral=neutral)
+    lus = {s: lineup_for(conn, t, kickoff_utc, match_id) for s, t in (("home", home_id), ("away", away_id))}
+    xi = {}
+    for s, lu in lus.items():
+        if xis and xis.get(s):
+            xi[s], lu["source"] = list(xis[s]), "Seçilen 11"
+        else:
+            xi[s] = [(r["player_id"], r["position"]) for r in lu["starters"]]
+    info = {"sources": {s: lu["source"] for s, lu in lus.items()}, "xi": xi, "applied": False}
+    beta = lineup_adjust.coefficients()
+    if not any(beta.values()):
+        return p, info
+    values = player_value.player_values(conn, kickoff_utc, [home_id, away_id])
+    d = {
+        s: lineup_adjust.delta(conn, values, t, xi[s], kickoff_utc) if len(xi[s]) == 11 else None
+        for s, t in (("home", home_id), ("away", away_id))
+    }
+    lh, la, contrib = lineup_adjust.adjust(p.lambda_home, p.lambda_away, d["home"], d["away"], beta)
+    if not contrib:
+        p.notes.append("Kadro etkisi hesaplanamadı: iki takımın da ilk 11'i ve geçmiş kadro verisi gerekli.")
+        return p, info
+    p.lambda_home, p.lambda_away = lh, la
+    p.contributions.setdefault("home", []).append((contrib[0][0], float(contrib[0][1])))
+    p.contributions.setdefault("away", []).append((contrib[1][0], float(contrib[1][1])))
+    p.method += " + kadro"
+    info["applied"] = True
+    return p, info
 
 
 def _jsonable(x):
@@ -74,9 +120,10 @@ def run(
     kickoff_utc: str | None = None,
     match_id: int | None = None,
     save: bool = True,
+    xis: dict | None = None,
 ) -> dict:
     kickoff_utc = kickoff_utc or datetime.now(UTC).isoformat(timespec="seconds")
-    p = predict(conn, home_id, away_id, kickoff_utc, neutral=match_type == "neutral")
+    p, lu = predict_full(conn, home_id, away_id, kickoff_utc, match_type == "neutral", match_id, xis)
     res = {
         "home": team_info(conn, home_id),
         "away": team_info(conn, away_id),
@@ -92,6 +139,7 @@ def run(
         "tiers": p.tiers,
         "notes": p.notes,
         "contributions": p.contributions,
+        "lineup": lu,
         "seed": config.settings()["simulation"]["seed"],
         **analyse(p, match_type),
         "mc": None,
@@ -192,7 +240,7 @@ def suggest_coupon(
     for m in upcoming(conn, days=days, limit=500):
         if leagues and m["competition"] not in leagues:
             continue
-        p = predict(conn, m["home_team_id"], m["away_team_id"], m["kickoff_utc"])
+        p, _ = predict_full(conn, m["home_team_id"], m["away_team_id"], m["kickoff_utc"], match_id=m["id"])
         k = analytic.markets(analytic.score_matrix(p.lambda_home, p.lambda_away, p.rho))
         best = max(
             ((name, float(f(k))) for name, f in COUPON_MARKETS if min_prob <= f(k) <= max_prob),
@@ -304,7 +352,7 @@ def refresh_predictions(conn: sqlite3.Connection, hours: int = 48) -> dict:
     seed = config.settings()["simulation"]["seed"]
     n = 0
     for m in upcoming(conn, days=max(1, hours // 24), limit=2000):
-        p = predict(conn, m["home_team_id"], m["away_team_id"], m["kickoff_utc"])
+        p, lu = predict_full(conn, m["home_team_id"], m["away_team_id"], m["kickoff_utc"], match_id=m["id"])
         k = analytic.markets(analytic.score_matrix(p.lambda_home, p.lambda_away, p.rho))
         tier = max(p.tiers["home"][0], p.tiers["away"][0], key="ABCM".index)  # zayif olan belirler
         values = (
@@ -320,18 +368,19 @@ def refresh_predictions(conn: sqlite3.Connection, hours: int = 48) -> dict:
             k["btts"]["var"],
             json.dumps(_jsonable(k["top_scores"][:10])),
             tier,
+            json.dumps(_jsonable(lu)),
         )
         cur = conn.execute(
             "UPDATE predictions SET model_version = ?, created_at_utc = ?, seed = ?, lambda_home = ?,"
             " lambda_away = ?, p_home = ?, p_draw = ?, p_away = ?, p_over25 = ?, p_btts = ?, scores_json = ?,"
-            " data_tier = ? WHERE match_id = ? AND locked = 0",
+            " data_tier = ?, lineup_json = ? WHERE match_id = ? AND locked = 0",
             (*values, m["id"]),
         )
         if cur.rowcount == 0:
             conn.execute(
                 "INSERT INTO predictions (model_version, created_at_utc, seed, lambda_home, lambda_away,"
-                " p_home, p_draw, p_away, p_over25, p_btts, scores_json, data_tier, match_id)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " p_home, p_draw, p_away, p_over25, p_btts, scores_json, data_tier, lineup_json, match_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (*values, m["id"]),
             )
         n += 1
