@@ -387,8 +387,8 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 ### Faz 3 — Streamlit arayüz ve Süper Lig sezon simülasyonu (Hafta 6–7)
 
 - [x] Maç ekranı, otomatik varsayılan 11 (son maçın 11'i), veri kademesi rozeti, Elo modu.
-- [ ] Kadro editörü: diziliş seçimi + mevki açılır listeleri, salt-okunur saha görseli, diziliş kontrolü.
-- [ ] "Metinden 11 yapıştır" (bulanık eşleştirme + onay).
+- [x] Kadro editörü: diziliş seçimi + mevki açılır listeleri, salt-okunur saha görseli, diziliş kontrolü.
+- [x] "Metinden 11 yapıştır" (bulanık eşleştirme + onay). (`rapidfuzz` yerine standart kütüphane `difflib`: yeni bağımlılık gerekmedi)
 - [x] Sonuç paneli üç sekme; analitik anında, Monte Carlo düğmeyle; önbellek ve ilerleme göstergesi.
 - [x] Olasılık katmanları ve kupon olasılık hesabı (aynı maçta ortak olasılık skor matrisinden).
 - [x] Ayarlar sekmesi (anahtarlar, bağlantı testi, kota, öncelik sırası, eşikler).
