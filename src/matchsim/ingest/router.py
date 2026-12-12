@@ -97,7 +97,7 @@ SOURCES = {
         ("xg",),
         True,
         "İsteğe bağlı: büyük 5 ligde maç xG'si (Understat), açık kaynak soccerdata kütüphanesiyle. "
-        "Kurulum: uv pip install soccerdata. Yanıt vermezse diğer kaynaklarla devam edilir.",
+        "Programla birlikte kurulur. Yanıt vermezse diğer kaynaklarla devam edilir.",
         "https://github.com/probberechts/soccerdata",
     ),
     "espn": Source(
@@ -152,7 +152,7 @@ def status(conn: sqlite3.Connection, name: str) -> tuple[bool, str]:
 
         if not sda.enabled():
             return False, "kapalı (aşağıdan açılır)"
-        return (True, "açık · ücretsiz") if sda.installed() else (False, "açık ama kütüphane kurulu değil")
+        return (True, "açık · ücretsiz") if sda.installed() else (False, "açık ama kütüphane yüklenemedi")
     if src.key_env and not config.env(src.key_env):
         return False, "anahtar yok"
     if not src.ready:

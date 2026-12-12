@@ -63,10 +63,10 @@ free_sources:
   international:             # github.com/martj42/international_results (CC0), 1872'den beri milli maclar
     since: "1990-01-01"
 
-# Istege bagli soccerdata kaynagi (Understat xG); kutuphane ayrica kurulur, Ayarlar'dan acilir.
-soccerdata: {enabled: false}
-# Istege bagli ESPN kaynagi: Super Lig ilk 11'i ve oyuncu istatistigi (anahtarsiz); yalniz bosluklari doldurur.
-espn: {enabled: false}
+# soccerdata kaynagi (Understat xG); programla kurulur, Ayarlar'dan kapatilabilir.
+soccerdata: {enabled: true}
+# ESPN kaynagi: Super Lig ilk 11'i ve oyuncu istatistigi (anahtarsiz); yalniz bosluklari doldurur.
+espn: {enabled: true}
 
 collector:
   minutes_before_kickoff: 45

@@ -136,7 +136,7 @@ with tab_src:
     if sd_on != soccerdata_adapter.enabled():
         saved("soccerdata.enabled", sd_on)
     if sd_on and not soccerdata_adapter.installed():
-        st.info("Kütüphane kurulu değil. Program klasöründe: `uv pip install soccerdata`")
+        st.info("soccerdata kütüphanesi yüklenemedi; programı güncellemek kurulumu tamamlar.")
 
     with st.expander("Veri türü başına kaynak sırası"):
         st.caption(
