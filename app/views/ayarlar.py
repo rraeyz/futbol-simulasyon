@@ -212,6 +212,11 @@ with tab_text:
             st.warning(
                 "Bu model için fiyat girilmedi; harcama sınırlanamayacağı için dil modeli kullanılmaz."
             )
+    if prov in preview.CALLERS and st.button(
+        "Bağlantıyı test et", key="preview_test", disabled=not config.env(env)
+    ):
+        status, msg = connection.check(conn, env)
+        {"bagli": st.success, "hata": st.error}.get(status, st.info)(msg)
     if st.button("Kaydet", type="primary", key="preview_save"):
         if prov in preview.CALLERS:
             if key.strip():

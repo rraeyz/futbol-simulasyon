@@ -39,3 +39,18 @@ def test_unknown_name_rejected(env_file):
 
 def test_check_without_key(conn, env_file):
     assert connection.check(conn, "SPORTMONKS_KEY")[0] == "anahtar yok"
+
+
+def test_connection_check_odds_api(conn, monkeypatch):
+    import requests
+
+    class Resp:
+        def __init__(self, code):
+            self.status_code, self.headers = code, {"x-requests-remaining": "482"}
+
+    monkeypatch.setattr(connection.config, "env", lambda name: "k")
+    monkeypatch.setattr(requests, "get", lambda url, params, timeout: Resp(200))
+    assert connection.check(conn, "ODDS_API_KEY") == ("bagli", "Bağlı. Bu ay kalan kredi: 482")
+    monkeypatch.setattr(requests, "get", lambda url, params, timeout: Resp(401))
+    assert connection.check(conn, "ODDS_API_KEY")[0] == "hata"
+    assert connection.check(conn, "THESTATSAPI_KEY")[0] == "test yok"
