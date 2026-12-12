@@ -1,5 +1,6 @@
 """Istege bagli soccerdata adaptoru: ag yok, sahte soccerdata modulu."""
 
+import json
 import sys
 import types
 
@@ -70,7 +71,56 @@ def test_understat_xg_replaces_weaker_source_only(conn, monkeypatch):
 def test_failure_falls_back_without_crash(conn, monkeypatch):
     _seed(conn)
     _fake_soccerdata(monkeypatch, error=TimeoutError("zaman asimi"))
-    assert "durum" in sda.load_understat_xg(conn)
+    monkeypatch.setattr(sda, "_understat_embedded", lambda *_: [])
+    report = sda.load_understat_xg(conn)
+    assert "TimeoutError: zaman asimi" in " ".join(report["hatalar"])
+
+
+def test_browser_scans_respect_scope_limit_and_empty_cache(conn, monkeypatch):
+    a, b = _seed(conn)
+    monkeypatch.setattr(
+        config,
+        "settings",
+        lambda: {"soccerdata": {"browser_leagues": [39], "browser_batch_limit": 1}},
+    )
+    sda.reset_browser_batch()
+    out = {}
+    games = [({"game_id": 1}, a, 1, 2), ({"game_id": 2}, b, 3, 4)]
+    selected = sda._browser_candidates(conn, "whoscored", {"id": 39}, games, out)
+    assert [row[1] for row in selected] == [a]
+    sda._record_scan(conn, a, "whoscored", True)
+    assert sda._browser_candidates(conn, "whoscored", {"id": 39}, games, {}) == []
+    assert sda._browser_candidates(conn, "whoscored", {"id": 204}, games, {}) == []
+    assert conn.execute(
+        "SELECT status FROM soccerdata_scans WHERE match_id = ? AND source = 'whoscored'", (a,)
+    ).fetchone()[0] == "scanned_empty"
+
+
+def test_understat_embedded_json_reader(monkeypatch, tmp_path):
+    class Response:
+        text = (
+            "var datesData = JSON.parse('"
+            + json.dumps(
+                [
+                    {
+                        "isResult": True,
+                        "h": {"title": "Arsenal"},
+                        "a": {"title": "Chelsea"},
+                        "xG": {"h": "1.5", "a": "0.4"},
+                    }
+                ]
+            ).replace('"', '\\"')
+            + "');"
+        )
+
+        def raise_for_status(self):
+            return None
+
+    import requests
+
+    monkeypatch.setattr(config, "RAW_DIR", tmp_path)
+    monkeypatch.setattr(requests, "get", lambda *args, **kwargs: Response())
+    assert sda._understat_embedded("ENG-Premier League", 2026)[0]["home_team"] == "Arsenal"
 
 
 def test_disabled_or_missing_library_does_nothing(conn, monkeypatch):

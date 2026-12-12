@@ -9,13 +9,15 @@ Bilgisayar kapaliyken kacan mac 'odds' tablosunda missing=1 olarak isaretlenir.
 import json
 import logging
 import sqlite3
+import threading
 from datetime import UTC, datetime, timedelta
 
 from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
 
 from matchsim import config
-from matchsim.ingest import backfill, backup, espn, free_sources, router, soccerdata_adapter
+from matchsim.db import repo
+from matchsim.ingest import backfill, backup, control, espn, free_sources, router, soccerdata_adapter
 from matchsim.ingest import fixtures as store
 from matchsim.ingest.providers.api_football import ApiFootball
 from matchsim.ingest.providers.base import ProviderError, QuotaExceededError
@@ -23,6 +25,8 @@ from matchsim.ingest.providers.base import ProviderError, QuotaExceededError
 LAST_FREE_JOB = config.DATA_DIR / "son_ucretsiz_guncelleme.json"
 log = logging.getLogger("matchsim.collector")
 FINISHED = store.FINISHED
+_free_job_lock = threading.Lock()
+_free_job_state = {"running": False, "report": None, "error": None}
 
 
 def prematch_job(conn: sqlite3.Connection, api: ApiFootball, fixture_api_id: int) -> None:
@@ -148,6 +152,9 @@ def precompute_job(conn: sqlite3.Connection) -> dict:
 
 def free_job(conn: sqlite3.Connection) -> dict:
     """Gunde bir: guncel sezon sonuclari, milli maclar, haftalik fikstur, Sampiyonlar Ligi."""
+    if not _free_job_state["running"]:
+        control.reset_stop()
+    soccerdata_adapter.reset_browser_batch()
     report = {}
     for name, fn in (
         ("kulup", free_sources.load_football_data_uk),
@@ -165,6 +172,9 @@ def free_job(conn: sqlite3.Connection) -> dict:
         ("espn_kadro", espn.load_lineups),  # istege bagli; Super Lig eksik 11 ve istatistik
         ("sofascore", soccerdata_adapter.load_sofascore),  # istege bagli; eksik skor
     ):
+        if control.should_stop():
+            report["stopped"] = "Durdurma isteği alındı; tamamlanan adımlar kaydedildi."
+            break
         try:
             report[name] = fn(conn)
         except Exception as e:  # ag hatasi toplayiciyi durdurmasin; bir sonraki gun yeniden denenir
@@ -177,6 +187,39 @@ def free_job(conn: sqlite3.Connection) -> dict:
         encoding="utf-8",
     )
     return report
+
+
+def start_free_job() -> bool:
+    """Arka planda ücretsiz kaynak güncellemesini başlat; zaten çalışıyorsa False döndür."""
+    with _free_job_lock:
+        if _free_job_state["running"]:
+            return False
+        control.reset_stop()
+        _free_job_state.update(running=True, report=None, error=None)
+
+    def worker() -> None:
+        conn = repo.connect()
+        try:
+            _free_job_state["report"] = free_job(conn)
+        except Exception as e:
+            _free_job_state["error"] = f"{type(e).__name__}: {e}"
+        finally:
+            conn.commit()
+            conn.close()
+            with _free_job_lock:
+                _free_job_state["running"] = False
+
+    threading.Thread(target=worker, name="manual-free-update", daemon=True).start()
+    return True
+
+
+def stop_free_job() -> None:
+    control.request_stop()
+
+
+def free_job_status() -> dict:
+    with _free_job_lock:
+        return dict(_free_job_state)
 
 
 def last_report() -> dict | None:

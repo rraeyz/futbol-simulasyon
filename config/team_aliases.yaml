@@ -82,3 +82,16 @@ football_data_org_name:    # football-data.org takim listesi adlari (arma icin) 
 espn:                        # ESPN adi -> kanonik ad (kisa kok 'amed'/'rize' otomatik esleme sinirinin altinda)
   Amed SFK: Amed
   Caykur Rizespor: Rizespor
+
+team_variants:               # ayni kulubun ad varyantlari; normalize edilmis isimle birlestirilir
+  Real Madrid CF: Real Madrid
+  FC Barcelona: Barcelona
+  Manchester City FC: Manchester City
+  Aston Villa FC: Aston Villa
+  Club Atlético de Madrid: Atlético Madrid
+  1. FC Köln: FC Cologne
+  FC Bayern München: Bayern Munich
+  Sparta Praha: Sparta Prague
+  Brighton and Hove Albion: Brighton
+  Hapoel Be'er Sheva: H. Beer-Sheva
+  Inter Club d'Escaldes: Inter Escaldes

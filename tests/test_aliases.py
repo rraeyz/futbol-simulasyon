@@ -9,6 +9,8 @@ def test_normalize_turkish_and_suffixes():
     assert aliases.normalize("İstanbul Başakşehir FK") == "istanbul basaksehir"
     assert aliases.normalize("Gaziantep F.K.") == "gaziantep"
     assert aliases.normalize("Beşiktaş JK") == aliases.normalize("Besiktas")
+    assert aliases.normalize("Club Atlético de Madrid") == aliases.normalize("Atlético Madrid")
+    assert aliases.normalize("1. FC Köln") == aliases.normalize("Köln")
 
 
 @pytest.fixture

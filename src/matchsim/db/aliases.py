@@ -10,7 +10,7 @@ import yaml
 
 TR_MAP = str.maketrans("ıİşŞğĞçÇöÖüÜ", "iIsSgGcCoOuU")
 # Kulup adlarinda ayirt edici olmayan ekler.
-NOISE = re.compile(r"\b(fk|sk|jk|as|ac|fc|cf|afc|spor kulubu|kulubu)\b")
+NOISE = re.compile(r"\b(1|fk|sk|jk|as|ac|fc|cf|afc|club|de|spor kulubu|kulubu)\b")
 
 
 class UnmatchedTeamsError(LookupError):

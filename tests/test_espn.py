@@ -252,3 +252,30 @@ def test_position_and_minutes():
         == 93
     )
     assert espn.minutes({"starter": False, "subbedIn": False}) == 0
+
+
+def test_espn_date_windows_and_request_headers(monkeypatch, conn):
+    assert espn._date_range(DAY, 203, {"window": "Son 7 gün + gelecek fikstür"}) == (
+        date(2026, 11, 30),
+        date(2026, 12, 21),
+    )
+    assert espn._date_range(DAY, 203, {"window": "Tüm aktif sezon"}) == (
+        date(2026, 7, 1),
+        date(2027, 6, 30),
+    )
+    seen = {}
+
+    def download(url, name, max_age, connection, source, headers=None):
+        seen.update(headers or {})
+        return "{}"
+
+    monkeypatch.setattr(
+        espn,
+        "_download",
+        lambda url, name, age, connection, source, headers=None:
+            download(url, name, age, connection, source, headers),
+    )
+    espn._request("https://site.api.espn.com/test", "test.json", 1, conn)
+    assert seen["Accept"] == "application/json"
+    assert seen["Referer"] == "https://www.espn.com/"
+    assert "Mozilla" in seen["User-Agent"]

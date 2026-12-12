@@ -9,6 +9,7 @@ API-Football verisine dokunulmaz, yarim 11 yazilmaz. Kutuphane ya da site hata v
 program diger kaynaklarla devam eder. Indirilen sayfalar data/soccerdata altinda onbellekte kalir.
 """
 
+import ast
 import difflib
 import importlib.util
 import json
@@ -23,7 +24,7 @@ from pathlib import Path
 
 from matchsim import config
 from matchsim.db import aliases, repo
-from matchsim.ingest import backup
+from matchsim.ingest import backup, control
 from matchsim.ingest.fixtures import find_duplicate
 from matchsim.ingest.free_sources import _ensure_league, _resolve_team, season_start, store_match
 
@@ -47,6 +48,50 @@ UNDERSTAT_LEAGUES = {
     "GER-Bundesliga": 78,
     "FRA-Ligue 1": 61,
 }
+UNDERSTAT_SLUGS = {
+    "ENG-Premier League": "EPL",
+    "ESP-La Liga": "La_liga",
+    "ITA-Serie A": "Serie_A",
+    "GER-Bundesliga": "Bundesliga",
+    "FRA-Ligue 1": "Ligue_1",
+}
+_BROWSER_BATCH_USED = 0
+
+
+def reset_browser_batch() -> None:
+    global _BROWSER_BATCH_USED
+    _BROWSER_BATCH_USED = 0
+
+
+def _browser_candidates(conn: sqlite3.Connection, source: str, info: dict, games: list, out: dict) -> list:
+    global _BROWSER_BATCH_USED
+    cfg = _cfg()
+    if info["id"] not in cfg.get("browser_leagues", [203, 39, 140, 78, 135, 61, 2, 3]):
+        return []
+    limit = min(20, max(1, int(cfg.get("browser_batch_limit", 20))))
+    selected = []
+    for row, match, home, away in games:
+        if control.should_stop() or _BROWSER_BATCH_USED >= limit:
+            break
+        empty = conn.execute(
+            "SELECT 1 FROM soccerdata_scans WHERE match_id = ? AND source = ? AND status = 'scanned_empty'",
+            (match, source),
+        ).fetchone()
+        if empty or not backup.wanted(conn, match, (home, away), source):
+            continue
+        selected.append((row, match, home, away))
+        _BROWSER_BATCH_USED += 1
+    out["tarayilan_mac"] = out.get("tarayilan_mac", 0) + len(selected)
+    return selected
+
+
+def _record_scan(conn: sqlite3.Connection, match: int, source: str, empty: bool) -> None:
+    conn.execute(
+        "INSERT INTO soccerdata_scans (match_id, source, status, scanned_at_utc)"
+        " VALUES (?, ?, ?, ?) ON CONFLICT(match_id, source) DO UPDATE SET"
+        " status = excluded.status, scanned_at_utc = excluded.scanned_at_utc",
+        (match, source, "scanned_empty" if empty else "scanned", datetime.now(UTC).isoformat()),
+    )
 
 
 def installed() -> bool:
@@ -178,6 +223,63 @@ def _num(v) -> float | None:
     return None if f != f else f
 
 
+def _embedded_json(page: str, variable: str):
+    marker = page.find(variable)
+    start = page.find("JSON.parse('", marker)
+    if marker < 0 or start < 0:
+        return None
+    start += len("JSON.parse('")
+    escaped = False
+    for end in range(start, len(page)):
+        char = page[end]
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == "'":
+            return json.loads(ast.literal_eval("'" + page[start:end] + "'"))
+    return None
+
+
+def _understat_embedded(league: str, year: int) -> list[dict]:
+    import requests
+
+    path = config.RAW_DIR / "understat" / f"{league.replace('-', '_')}_{year}.html"
+    if path.exists() and datetime.now(UTC).timestamp() - path.stat().st_mtime < 86400:
+        page = path.read_text(encoding="utf-8", errors="replace")
+    else:
+        response = requests.get(
+            f"https://understat.com/league/{UNDERSTAT_SLUGS[league]}/{year}",
+            headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"},
+            timeout=30,
+        )
+        response.raise_for_status()
+        page = response.text
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(page, encoding="utf-8")
+    data = _embedded_json(page, "datesData")
+    if data is None:
+        data = _embedded_json(page, "playersData")
+    if data is None:
+        raise ValueError("datesData gömülü JSON bulunamadı")
+    out = []
+    for row in data:
+        home, away = row.get("h") or {}, row.get("a") or {}
+        xg = row.get("xG") or {}
+        if not home.get("title") or not away.get("title") or not xg:
+            continue
+        out.append({
+            "league": league,
+            "is_result": bool(row.get("isResult")),
+            "home_team": home["title"],
+            "away_team": away["title"],
+            "home_xg": _num(xg.get("h")),
+            "away_xg": _num(xg.get("a")),
+            "date": row.get("datetime"),
+        })
+    return out
+
+
 def load_understat_xg(conn: sqlite3.Connection) -> dict:
     """Buyuk 5 ligde var olan maclarin bos xG alanlarini Understat'tan doldurur (var olan xG ezilmez).
 
@@ -187,9 +289,21 @@ def load_understat_xg(conn: sqlite3.Connection) -> dict:
         return {}
     s = season_start()
     season = f"{s % 100:02d}{(s + 1) % 100:02d}"  # soccerdata sezon kodu, ornek 2526
-    df = read("Understat", "read_schedule", {"leagues": list(UNDERSTAT_LEAGUES), "seasons": season})
+    df, reader_error = _call(
+        "Understat", "read_schedule", {"leagues": list(UNDERSTAT_LEAGUES), "seasons": season}
+    )
     if df is None:
-        return {"durum": "soccerdata/Understat yanıt vermedi; diğer kaynaklarla devam edildi"}
+        records = []
+        errors = []
+        for name in UNDERSTAT_LEAGUES:
+            try:
+                records.extend(_understat_embedded(name, s))
+            except Exception as e:
+                errors.append(f"{name}: {type(e).__name__}: {e}")
+        if not records:
+            return {"hatalar": [f"Understat soccerdata: {reader_error or 'boş yanıt'}", *errors]}
+    else:
+        records = df.reset_index().to_dict("records")
     out = {"xg": 0, "eslesmeyen": []}
     teams = {  # lig -> bu sezon o ligde oynayan takimlar (bulanik esleme yalnizca bunlar arasinda)
         lg: [
@@ -202,7 +316,7 @@ def load_understat_xg(conn: sqlite3.Connection) -> dict:
         ]
         for lg in UNDERSTAT_LEAGUES.values()
     }
-    for r in df.reset_index().to_dict("records"):
+    for r in records:
         league = UNDERSTAT_LEAGUES.get(r["league"])
         xg = (_num(r.get("home_xg")), _num(r.get("away_xg")))
         if not teams.get(league) or r.get("is_result") is not True or None in xg:
@@ -257,6 +371,11 @@ def _check_names(reader: str, out: dict) -> list[str]:
     sd = _import()
     table = sd._config.LEAGUE_DICT
     wanted = [k for k in league_info() if reader in table.get(k, {})]
+    if reader in ("WhoScored", "FBref"):
+        allowed = set(_cfg().get("browser_leagues", [203, 39, 140, 78, 135, 61, 2, 3]))
+        wanted = [k for k in wanted if league_info()[k]["id"] in allowed]
+    if not wanted:
+        return []
     names = _site_names(reader)
     if names is None:
         out["hatalar"].append(f"{reader}: lig listesi alınamadı; ligler ayarlardaki adlarla denenecek")
@@ -368,11 +487,17 @@ def _each_league(conn: sqlite3.Connection, reader: str, source: str, out: dict, 
     """Lig lig okur (bir ligin hatasi digerlerini durdurmaz): (lig ayari, init, fikstur, mac listesi)."""
     info_all = league_info()
     for key in _check_names(reader, out):
+        if control.should_stop():
+            break
         info = info_all[key]
         init = {"leagues": key, "seasons": _season(season_start(), bool(info.get("single_year")))}
         df, err = _call(reader, "read_schedule", init)
         if err:
             out["hatalar"].append(f"{reader} {key}: {err}")
+            if reader == "Sofascore" and err.startswith(
+                ("ConnectionError", "Timeout", "ReadTimeout", "ConnectTimeout")
+            ):
+                break
             continue
         if df is None or len(df) == 0:
             continue
@@ -442,11 +567,12 @@ def load_whoscored(conn: sqlite3.Connection) -> dict:
     if not (on("whoscored") and installed()):
         return {}
     out = _report()
-    for _info, init, _df, games in _each_league(conn, "WhoScored", "whoscored", out):
+    committed = 0
+    for info, init, _df, games in _each_league(conn, "WhoScored", "whoscored", out):
         pending = {
             int(r["game_id"]): (r, m, h, a)
-            for r, m, h, a in games
-            if backup.wanted(conn, m, (h, a), "whoscored")
+            for r, m, h, a in _browser_candidates(conn, "whoscored", info, games, out)
+            if str(r.get("game_id") or "nan") != "nan"
         }
         if not pending:
             continue
@@ -458,15 +584,29 @@ def load_whoscored(conn: sqlite3.Connection) -> dict:
         root = config.DATA_DIR / "soccerdata" / "WhoScored" / "events"
         missing = 0
         for gid, (r, match, home, away) in pending.items():
+            if control.should_stop():
+                break
             path = root / f"{r['league']}_{r['season']}" / f"{gid}.json"
             data = json.loads(path.read_text(encoding="utf-8") or "null") if path.exists() else None
             if not data:
                 missing += 1
+                if not err:
+                    _record_scan(conn, match, "whoscored", True)
+                committed += 1
+                if committed % 10 == 0:
+                    conn.commit()
                 continue
             for side, team_id in (("home", home), ("away", away)):
                 players, formation = whoscored_players(data, side)
                 backup.store_team(conn, match, team_id, "whoscored", players, formation, out)
-            conn.commit()
+            found = conn.execute(
+                "SELECT 1 FROM lineups WHERE match_id = ? AND source = 'whoscored' LIMIT 1", (match,)
+            ).fetchone()
+            _record_scan(conn, match, "whoscored", found is None)
+            committed += 1
+            if committed % 10 == 0:
+                conn.commit()
+        conn.commit()
         if missing:
             out["hatalar"].append(f"WhoScored {init['leagues']}: {missing} maçın sayfası alınamadı")
     return _done(out)
@@ -482,6 +622,7 @@ def load_whoscored_missing(conn: sqlite3.Connection, days: int = MISSING_DAYS) -
     yeniden indirilir (sakatlik durumu degisir). Satirlar source='whoscored' ile yazilir; ayni macin
     eski WhoScored satirlari silinir, baska kaynagin (API-Football) satirlarina dokunulmaz.
     """
+    global _BROWSER_BATCH_USED
     if not (on("whoscored") and installed()):
         return {}
     out = {**_report(), "eksik": 0}
@@ -490,9 +631,14 @@ def load_whoscored_missing(conn: sqlite3.Connection, days: int = MISSING_DAYS) -
     for _info, init, _df, games in _each_league(conn, "WhoScored", "whoscored", out, finished=False):
         soon = {}
         for r, m, h, a in games:
+            if control.should_stop() or _BROWSER_BATCH_USED >= min(
+                20, max(1, int(_cfg().get("browser_batch_limit", 20)))
+            ):
+                break
             ko = conn.execute("SELECT kickoff_utc FROM matches WHERE id = ?", (m,)).fetchone()[0]
             if now.isoformat() < ko <= limit and str(r.get("game_id") or "nan") != "nan":
                 soon[int(r["game_id"])] = (r, m, h, a)
+                _BROWSER_BATCH_USED += 1
         if not soon:
             continue
         root = config.DATA_DIR / "soccerdata" / "WhoScored" / "previews"
@@ -564,17 +710,21 @@ def load_fbref(conn: sqlite3.Connection) -> dict:
     if not (on("fbref") and installed()):
         return {}
     out = _report()
-    for _info, init, df, games in _each_league(conn, "FBref", "fbref", out):
+    committed = 0
+    for info, init, df, games in _each_league(conn, "FBref", "fbref", out):
         for r, match, _h, _a in games:  # mac xG'si fiksturde: bos olani doldur
             xg = (_num(r.get("home_xg")), _num(r.get("away_xg")))
             out["bosluk"] += repo.set_xg(conn, match, *xg, "fbref")
         pending = {
             r["game"]: (m, h, a)
-            for r, m, h, a in games
-            if str(r.get("game_id") or "nan") != "nan" and backup.wanted(conn, m, (h, a), "fbref")
+            for r, m, h, a in _browser_candidates(conn, "fbref", info, games, out)
+            if str(r.get("game_id") or "nan") != "nan"
         }
         ids = list({str(r["game_id"]) for r in df.reset_index().to_dict("records") if r["game"] in pending})
         if not ids:
+            for match, _, _ in pending.values():
+                _record_scan(conn, match, "fbref", True)
+            conn.commit()
             continue
         lineup, err = _call("FBref", "read_lineup", init, match_id=ids)
         stats, err2 = _call("FBref", "read_player_match_stats", init, stat_type="summary", match_id=ids)
@@ -582,6 +732,10 @@ def load_fbref(conn: sqlite3.Connection) -> dict:
             if e:
                 out["hatalar"].append(f"FBref {init['leagues']} maç sayfaları: {e}")
         if lineup is None:
+            if not err and not err2:
+                for match, _, _ in pending.values():
+                    _record_scan(conn, match, "fbref", True)
+                conn.commit()
             continue
         by_player = (
             {(s.get("game"), s.get("team"), s.get("player")): s for s in _flat(stats)}
@@ -592,6 +746,8 @@ def load_fbref(conn: sqlite3.Connection) -> dict:
         for row in _flat(lineup):
             games_by.setdefault(row["game"], {}).setdefault(row["team"], []).append(row)
         for game, sides in games_by.items():
+            if control.should_stop():
+                break
             if game not in pending:
                 continue
             match, home, away = pending[game]
@@ -620,7 +776,19 @@ def load_fbref(conn: sqlite3.Connection) -> dict:
                         }
                     )
                 backup.store_team(conn, match, team_id, "fbref", players, None, out)
-            conn.commit()
+            found = conn.execute(
+                "SELECT 1 FROM lineups WHERE match_id = ? AND source = 'fbref' LIMIT 1", (match,)
+            ).fetchone()
+            _record_scan(conn, match, "fbref", found is None)
+            committed += 1
+            if committed % 10 == 0:
+                conn.commit()
+        processed = {pending[g][0] for g in games_by if g in pending}
+        if not control.should_stop() and not err and not err2:
+            for match, _, _ in pending.values():
+                if match not in processed:
+                    _record_scan(conn, match, "fbref", True)
+        conn.commit()
     return _done(out)
 
 

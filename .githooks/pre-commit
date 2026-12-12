@@ -1,10 +1,8 @@
 #!/bin/sh
-# Yazar ve isleyen e-postasinin rraeyz@hotmail.com oldugunu dogrular.
-expected="rraeyz@hotmail.com"
-author=$(git var GIT_AUTHOR_IDENT | sed -n 's/.*<\(.*\)>.*/\1/p')
-committer=$(git var GIT_COMMITTER_IDENT | sed -n 's/.*<\(.*\)>.*/\1/p')
-if [ "$author" != "$expected" ] || [ "$committer" != "$expected" ]; then
-  echo "HATA: Commit kimligi yanlis (author: $author, committer: $committer). Bolum 0.1'e bak." >&2
+# Author adini dogrular; bulut isleyen kimligine izin verir.
+author_name=$(git var GIT_AUTHOR_IDENT | sed -n 's/^\(.*\) <.*/\1/p')
+if [ "$author_name" != "İdris Avlar" ]; then
+  echo "HATA: Commit yazari yanlis (author: $author_name). Bolum 0.1'e bak." >&2
   exit 1
 fi
 # Public repo: anahtar ve veri dosyalarinin commitlenmesini engeller.

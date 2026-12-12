@@ -19,7 +19,7 @@ import sqlite3
 from datetime import UTC, date, datetime, timedelta
 
 from matchsim import config
-from matchsim.ingest import backup
+from matchsim.ingest import backup, control
 from matchsim.ingest.fixtures import find_duplicate
 from matchsim.ingest.free_sources import _download, _resolve_team, season_start
 
@@ -53,10 +53,48 @@ LEAGUES = {
     "uefa.europa.conf": 848,
 }
 SINGLE_YEAR = {71, 253, 128}  # sezonu takvim yili olan ligler
+LEAGUE_LABELS = {
+    "tur.1": "Süper Lig", "tur.2": "TFF 1. Lig",
+    "eng.1": "Premier League", "eng.2": "Championship",
+    "esp.1": "La Liga", "esp.2": "La Liga 2",
+    "ita.1": "Serie A", "ita.2": "Serie B",
+    "ger.1": "Bundesliga", "ger.2": "2. Bundesliga",
+    "fra.1": "Ligue 1", "fra.2": "Ligue 2",
+    "uefa.champions": "Şampiyonlar Ligi", "uefa.europa": "Avrupa Ligi",
+    "uefa.europa.conf": "Konferans Ligi",
+}
 
 
 def enabled() -> bool:
     return bool((config.settings().get("espn") or {}).get("enabled", False))
+
+
+def _date_range(today: date, league: int, cfg: dict) -> tuple[date, date]:
+    window = cfg.get("window", "Son 30 gün + gelecek fikstür")
+    if window == "Tüm aktif sezon":
+        if league in SINGLE_YEAR:
+            return date(today.year, 1, 1), date(today.year, 12, 31)
+        season = season_start(today)
+        return date(season, 7, 1), date(season + 1, 6, 30)
+    if window == "Son 90 gün":
+        return today - timedelta(days=90), today
+    past = (
+        7 if window == "Son 7 gün + gelecek fikstür"
+        else 30 if window == "Son 30 gün + gelecek fikstür"
+        else int(cfg.get("past_days", 30))
+    )
+    future = int(cfg.get("future_days", 14)) if "gelecek fikstür" in window else 0
+    return today - timedelta(days=max(0, past)), today + timedelta(days=max(0, future))
+
+
+def _request(url: str, cache_name: str, max_age: float | None, conn: sqlite3.Connection) -> str:
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "application/json",
+        "Referer": "https://www.espn.com/",
+    }
+    return _download(url, cache_name, max_age, conn, "espn", headers=headers)
 
 
 def position(abbr: str | None) -> str | None:
@@ -123,8 +161,16 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
     if not enabled():
         return {}
     today = today or datetime.now(UTC).date()
-    out = backup.new_report()
+    cfg = config.settings().get("espn") or {}
+    out = {**backup.new_report(), "skor": 0, "tarayilan_mac": 0}
+    selected = set(cfg.get("leagues", list(LEAGUES)))
+    limit = min(500, max(1, int(cfg.get("batch_limit", 20))))
+    details = cfg.get("details", "lineup_stats") == "lineup_stats"
     for code, league in LEAGUES.items():
+        if control.should_stop():
+            break
+        if code not in selected:
+            continue
         season = today.year if league in SINGLE_YEAR else season_start(today)
         teams = [
             t
@@ -136,23 +182,31 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
         ]
         if not teams:
             continue
-        day = date(season, 1, 1) if league in SINGLE_YEAR else date(season, 7, 1)
-        while day <= today:
+        start, end = _date_range(today, league, cfg)
+        days = sorted({
+            date.fromisoformat(kickoff[:10])
+            for (kickoff,) in conn.execute(
+                "SELECT kickoff_utc FROM matches WHERE competition = ? "
+                "AND kickoff_utc >= ? AND kickoff_utc < ?",
+                (league, start.isoformat(), (end + timedelta(days=1)).isoformat()),
+            )
+        })
+        for day in days:
+            if control.should_stop() or out["tarayilan_mac"] >= limit:
+                break
             recent = (today - day).days <= 3
             board = json.loads(
-                _download(
+                _request(
                     f"{BASE}/{code}/scoreboard?dates={day:%Y%m%d}",
                     f"{code}_{day:%Y%m%d}.json",
                     6 if recent else None,
                     conn,
-                    "espn",
                 )
                 or "{}"
             )
-            day += timedelta(days=1)
             for ev in board.get("events") or []:
-                if not ev.get("status", {}).get("type", {}).get("completed"):
-                    continue
+                if control.should_stop() or out["tarayilan_mac"] >= limit:
+                    break
                 comp = {c["homeAway"]: c["team"]["displayName"] for c in ev["competitions"][0]["competitors"]}
                 ids = {side: _resolve_team(conn, name, teams, source="espn") for side, name in comp.items()}
                 if None in ids.values():
@@ -163,13 +217,38 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
                 )
                 if match_id is None:
                     continue
+                completed = ev.get("status", {}).get("type", {}).get("completed")
+                wanted = backup.wanted(conn, match_id, (ids["home"], ids["away"]), "espn")
+                if details and (not completed or not wanted):
+                    continue
+                if not details and conn.execute(
+                    "SELECT 1 FROM matches WHERE id = ? AND home_goals IS NOT NULL", (match_id,)
+                ).fetchone():
+                    continue
+                out["tarayilan_mac"] += 1
+                if completed:
+                    scores = {c["homeAway"]: c.get("score") for c in ev["competitions"][0]["competitors"]}
+                    try:
+                        hg, ag = int(scores["home"]), int(scores["away"])
+                    except (TypeError, ValueError, KeyError):
+                        hg = ag = None
+                    if hg is not None and ag is not None:
+                        conn.execute(
+                            "UPDATE matches SET home_goals = ?, away_goals = ?, status = 'FT'"
+                            " WHERE id = ? AND home_goals IS NULL",
+                            (hg, ag, match_id),
+                        )
+                        out["skor"] += 1
+                if not details or not completed:
+                    if out["tarayilan_mac"] % 10 == 0:
+                        conn.commit()
+                    continue
                 summary = json.loads(
-                    _download(
+                    _request(
                         f"{BASE}/{code}/summary?event={ev['id']}",
                         f"summary_{ev['id']}.json",
                         None,
                         conn,
-                        "espn",
                     )
                     or "{}"
                 )
@@ -177,5 +256,8 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
                     team_id = ids.get(roster.get("homeAway"))
                     if team_id is not None:
                         _store_side(conn, match_id, team_id, roster, out)
-                conn.commit()
+                if out["tarayilan_mac"] % 10 == 0:
+                    conn.commit()
+        conn.commit()
+    conn.commit()
     return backup.finish(out)

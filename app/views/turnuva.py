@@ -23,7 +23,7 @@ if not have:
     st.info(
         "Avrupa kupası fikstürü henüz yok. Ücretsiz kaynaklardan gelir (football-data.org, The Odds API "
         "ve beyondELO anahtarlarıyla); Ayarlar → Veri kaynakları → "
-        "'Ücretsiz kaynaklardan verileri şimdi güncelle'."
+        "'Verileri şimdi güncelle'."
     )
     st.stop()
 c1, c2 = st.columns([3, 2])
