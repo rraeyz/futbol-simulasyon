@@ -18,6 +18,7 @@ def to_utc(iso: str) -> str:
 
 
 UEFA_CUPS = (2, 3, 848)  # finalleri tarafsiz sahada oynanir
+FINISHED = {"FT", "AET", "PEN"}
 
 
 def find_duplicate(conn: sqlite3.Connection, home: int, away: int, kickoff_utc: str) -> int | None:
@@ -50,8 +51,9 @@ def upsert_fixture(conn: sqlite3.Connection, fx: dict) -> int:
         home,
         away,
         f["status"]["short"],
-        g["home"],
-        g["away"],
+        # canli macta 'goals' anlik skordur: yalnizca bitmis mac sonuc sayilir (yoksa egitime ve
+        # tahmin gunlugune yarim mac skoru girer)
+        *((g["home"], g["away"]) if f["status"]["short"] in FINISHED else (None, None)),
     )
     dup = find_duplicate(conn, home, away, row[3])
     if dup is not None:  # ayni mac baska kaynaktan (football-data.co.uk / milli mac arsivi) zaten var

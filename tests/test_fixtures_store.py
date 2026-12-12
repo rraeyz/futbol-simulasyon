@@ -72,6 +72,26 @@ def test_upsert_fixture_idempotent(conn):
     assert conn.execute("SELECT count(*) FROM teams").fetchone()[0] == 2
 
 
+def test_live_score_is_not_a_result(conn):
+    # canli macta (ilk yari / devre arasi) API-Football 'goals' anlik skordur: sonuc sayilmaz
+    store.upsert_fixture(conn, make_fixture(status="HT", goals=(0, 1)))
+    m = conn.execute("SELECT status, home_goals, away_goals FROM matches").fetchone()
+    assert tuple(m) == ("HT", None, None)
+    store.upsert_fixture(conn, make_fixture(status="FT", goals=(1, 1)))
+    assert tuple(conn.execute("SELECT home_goals, away_goals FROM matches").fetchone()) == (1, 1)
+
+
+def test_migrate_clears_live_scores_stored_by_old_version(conn):
+    from matchsim.db import repo
+
+    store.upsert_fixture(conn, make_fixture(status="FT", goals=(2, 0)))
+    store.upsert_fixture(conn, make_fixture(fid=2, home=(30, "A"), away=(40, "B"), status="FT", goals=(0, 1)))
+    conn.execute("UPDATE matches SET status = '2H' WHERE api_id = 2")  # eski surumun kaydi gibi
+    repo.migrate(conn)
+    rows = conn.execute("SELECT api_id, home_goals FROM matches ORDER BY api_id").fetchall()
+    assert [tuple(r) for r in rows] == [(1, 2), (2, None)]
+
+
 def test_kickoff_stored_in_utc(conn):
     store.upsert_fixture(conn, make_fixture(date="2026-12-11T20:00:00+03:00"))
     assert conn.execute("SELECT kickoff_utc FROM matches").fetchone()[0] == "2026-12-11T17:00:00+00:00"

@@ -82,6 +82,8 @@ if done:
     from matchsim.eval import metrics
 
     st.markdown("**Kümülatif RPS** (maç maç ortalama; düşük daha iyi)")
+    if len(done) < 2:
+        st.caption("Grafik ikinci sonuçlanan maçtan sonra çizilir.")
     cum = pd.DataFrame({"Maç": range(1, len(done) + 1), "Model": np.cumsum([r["rps"] for r in done])})
     cum["Model"] /= cum["Maç"]
     if both:
@@ -92,7 +94,8 @@ if done:
                 run, k = run + v, k + 1
             vals.append(run / k if k else None)
         cum["Piyasa (kapanış)"] = vals
-    st.line_chart(cum.set_index("Maç"))
+    if len(done) >= 2:  # tek noktali cizgi bos gorunur
+        st.line_chart(cum.set_index("Maç"))
     c1, c2 = st.columns(2)
     for col, key, title in ((c1, "data_tier", "Veri kademesine göre"), (c2, "kind", "Maç tipine göre")):
         groups = {}

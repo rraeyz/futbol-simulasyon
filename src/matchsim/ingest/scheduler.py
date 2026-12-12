@@ -22,7 +22,7 @@ from matchsim.ingest.providers.base import ProviderError, QuotaExceededError
 
 LAST_FREE_JOB = config.DATA_DIR / "son_ucretsiz_guncelleme.json"
 log = logging.getLogger("matchsim.collector")
-FINISHED = {"FT", "AET", "PEN"}
+FINISHED = store.FINISHED
 
 
 def prematch_job(conn: sqlite3.Connection, api: ApiFootball, fixture_api_id: int) -> None:
