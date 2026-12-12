@@ -133,11 +133,11 @@ def started_box():
         "Son 48 saat. Maç bitince tahmin gerçek sonuçla karşılaştırılır; bu karşılaştırmalar birikince "
         "model kendini kalibre eder (Performans sayfası)."
     )
-    leagues = sorted({g["league"] or "?" for g in games})
+    leagues = sorted({g["league"] or "Diğer" for g in games})
     pick = st.pills(
         "Lig", leagues, selection_mode="multi", key="started_leagues", label_visibility="collapsed"
     )
-    games = [g for g in games if not pick or (g["league"] or "?") in pick]
+    games = [g for g in games if not pick or (g["league"] or "Diğer") in pick]
     only_pred = st.toggle("Yalnızca tahmini olanlar", value=True, key="started_pred")
     if only_pred:
         games = [g for g in games if g["pred"]]
@@ -908,15 +908,17 @@ def match_screen(sim_id: int):
 
 
 def preview_box(res: dict):
-    with st.expander("📝 Maç önü yazısı"):
+    with st.expander("📝 Maç önü analizi"):
         pv = res.get("preview")
         if st.button("Yazıyı oluştur" if not pv else "Yeniden oluştur", key=f"pv_{res.get('id')}"):
             with st.spinner("Yazı hazırlanıyor…"):
                 pv = service.write_preview(conn, res)["preview"]
         if not pv:
             st.caption(
-                "Sayılar yalnızca bu tahminden gelir. Ayarlar'da dil modeli seçiliyse metni o yazar; yazdığı "
-                "her sayı tahminle karşılaştırılır, uyuşmazsa şablon metin kullanılır."
+                "Takımların formu, gol ve xG eğilimi, lig sırası, eksikler ve kilit oyuncular üzerinden "
+                "yorum. "
+                "Ayarlar'da dil modeli seçiliyse analizi o yazar; yazdığı her sayı veriyle karşılaştırılır, "
+                "uyuşmazsa şablon metin kullanılır."
             )
             return
         st.markdown(pv["text"])

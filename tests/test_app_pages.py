@@ -6,7 +6,7 @@ from streamlit.testing.v1 import AppTest
 from matchsim import config
 
 
-@pytest.mark.parametrize("page", ["sezon", "performans", "turnuva", "veri_durumu"])
+@pytest.mark.parametrize("page", ["sezon", "performans", "turnuva", "veri_durumu", "kesfet"])
 def test_pages_on_empty_database(tmp_path, monkeypatch, page):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "bos.sqlite")
     monkeypatch.syspath_prepend(str(config.ROOT / "app"))  # sayfalarin ortak modulu (ui)
@@ -192,3 +192,69 @@ def test_home_screen_shows_started_and_finished_matches(tmp_path, monkeypatch):
     assert "Başlayan ve biten maçlar" in [h.value for h in at.subheader]
     html_ = " ".join(str(h.proto.body) for h in at.get("html"))
     assert "Oynanıyor" in html_ and "Bitti" in html_ and "Sonuç 0-2" in html_
+
+
+def test_explore_page_filters_players_teams_leagues(tmp_path, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from matchsim import explore
+    from matchsim.db import repo
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "k.sqlite")
+    monkeypatch.syspath_prepend(str(config.ROOT / "app"))
+    conn = repo.connect()
+    conn.execute(
+        "INSERT INTO leagues (id, name, country) VALUES (203, 'Süper Lig', 'Turkey'), (1, 'DK', 'World')"
+    )
+    conn.executemany(
+        "INSERT INTO teams (id, name, country, national) VALUES (?, ?, ?, ?)",
+        [
+            (1, "Fenerbahçe", "Turkey", 0),
+            (2, "Galatasaray", "Turkey", 0),
+            (3, "Türkiye", "Turkey", 1),
+            (4, "İtalya", "Italy", 1),
+        ],
+    )
+    conn.executemany(
+        "INSERT INTO players (id, team_id, name, position) VALUES (?, ?, ?, ?)",
+        [(10, 1, "Forvet A", "FW"), (20, 2, "Kaleci B", "GK"), (30, 3, "Milli C", "MF")],
+    )
+    ko = (datetime.now(UTC) - timedelta(days=3)).isoformat(timespec="seconds")
+    for mid, comp, h, a, hg, ag, xg in [(1, 203, 1, 2, 2, 1, (1.8, 0.7)), (2, 1, 3, 4, 0, 0, (None, None))]:
+        conn.execute(
+            "INSERT INTO matches (id, competition, kickoff_utc, home_team_id, away_team_id, home_goals,"
+            " away_goals, home_xg, away_xg) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (mid, comp, ko, h, a, hg, ag, *xg),
+        )
+    conn.executemany(
+        "INSERT INTO player_match_stats (match_id, player_id, team_id, minutes, goals, assists, rating, xg,"
+        " position, substitute) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+        [
+            (1, 10, 1, 90, 2, 0, 8.1, 1.2, "FW"),
+            (1, 20, 2, 90, 0, 0, 6.4, None, "GK"),
+            (2, 30, 3, 90, 0, 1, 7.0, None, "MF"),
+        ],
+    )
+    conn.commit()
+    everyone = explore.players(conn, explore.Filter())
+    assert {p["name"] for p in everyone} == {"Forvet A", "Kaleci B", "Milli C"}
+    assert everyone[0]["name"] == "Forvet A" and everyone[0]["ga90"] == 2.0
+    nat = explore.players(conn, explore.Filter(kind="national"))
+    assert [p["name"] for p in nat] == ["Milli C"]
+    assert [p["name"] for p in explore.players(conn, explore.Filter(), positions=["GK"])] == ["Kaleci B"]
+    assert explore.players(conn, explore.Filter(countries=["Italy"])) == []
+    t = {r["name"]: r for r in explore.teams(conn, explore.Filter(leagues=[203]))}
+    assert (
+        set(t) == {"Fenerbahçe", "Galatasaray"}
+        and t["Fenerbahçe"]["ppg"] == 3
+        and t["Fenerbahçe"]["xgf"] == 1.8
+    )
+    lg = {r["name"]: r for r in explore.leagues(conn, explore.Filter())}
+    assert lg["Süper Lig"]["home_w"] == 100 and lg["Süper Lig"]["xg_cov"] == 100 and lg["DK"]["draw"] == 100
+    assert len(explore.player_matches(conn, 10, explore.Filter())) == 1
+    import streamlit as st
+
+    st.cache_resource.clear()
+    at = AppTest.from_file("../app/views/kesfet.py", default_timeout=60).run()
+    assert not at.exception, at.exception
+    assert len(at.dataframe) >= 1
