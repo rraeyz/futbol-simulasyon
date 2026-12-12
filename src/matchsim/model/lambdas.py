@@ -86,7 +86,7 @@ def _league_model(conn, league: int, day: str):
     days = [(t0 - datetime.fromisoformat(r[5])).days for r in rows]
     cols = list(zip(*rows, strict=True))
     hg, ag = dixon_coles.targets(cols[2], cols[3], cols[7], cols[8], cols[9], cols[10])
-    return dixon_coles.fit(cols[0], cols[1], hg, ag, days, cols[4])
+    return dixon_coles.fit(cols[0], cols[1], hg, ag, days, cols[4], goals=(cols[2], cols[3]))
 
 
 def _elo_state(conn, day: str):

@@ -33,6 +33,7 @@ def run(
     w_dc: float = dixon_coles.W_DC,
     goal_w: float = dixon_coles.GOAL_W,
     per_match: list | None = None,
+    rho_from_goals: bool = True,
 ) -> dict:
     """per_match verilirse her test maci eklenir: (mac, ev, dep, saat, lh, la, rho, ev golu, dep golu)."""
     rows = conn.execute(
@@ -76,7 +77,8 @@ def run(
         cols = list(zip(*tr, strict=True))
         days = [(t0 - datetime.fromisoformat(r[5])).days for r in tr]
         hg, ag = dixon_coles.targets(cols[2], cols[3], cols[8], cols[9], cols[10], cols[11], goal_w)
-        dc = dixon_coles.fit(cols[0], cols[1], hg, ag, days, cols[4], xi=xi, l2=l2)
+        goals = (cols[2], cols[3]) if rho_from_goals else None
+        dc = dixon_coles.fit(cols[0], cols[1], hg, ag, days, cols[4], xi=xi, l2=l2, goals=goals)
         for i, r in weeks[wk]:
             o = 0 if r[2] > r[3] else 1 if r[2] == r[3] else 2
             over = r[2] + r[3] > 2.5

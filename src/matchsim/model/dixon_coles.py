@@ -7,7 +7,7 @@ log lambda_dep = mu         + att[dep] - def[ev]
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy.optimize import minimize
+from scipy.optimize import minimize, minimize_scalar
 from scipy.special import gammaln
 
 # 10 ligin 2024-25 kayan pencere testiyle ayarlandi, 2025-26 ayri sezonda dogrulandi (RPS 0,2045 -> 0,2037).
@@ -85,7 +85,24 @@ def objective(hi, ai, hg, ag, w, nh, n: int, l2: float):
     return nll
 
 
-def fit(home, away, hg, ag, days_ago, neutral=None, xi: float = XI, l2: float = L2) -> DixonColes:
+def fit_rho(lh, la, hg, ag, w) -> float:
+    """rho, verilen lambdalarla yalnizca gercek skorlardan (agirlikli tau olabilirligi)."""
+    hg, ag = np.asarray(hg, float), np.asarray(ag, float)
+    low = (hg <= 1) & (ag <= 1)  # tau yalnizca 0-0, 1-0, 0-1, 1-1'de 1'den farkli
+
+    def nll(rho):
+        return -(w[low] * np.log(np.clip(tau(hg[low], ag[low], lh[low], la[low], rho), 1e-10, None))).sum()
+
+    return float(minimize_scalar(nll, bounds=(-0.25, 0.25), method="bounded").x)
+
+
+def fit(
+    home, away, hg, ag, days_ago, neutral=None, xi: float = XI, l2: float = L2, goals=None
+) -> DixonColes:
+    """goals=(ev, deplasman) gercek skorlar: hedef gol+xG harmaniysa rho bunlardan ayrica tahmin edilir.
+
+    Harman hedef kesirlidir; 0-0, 1-1 gibi tam skorlar neredeyse hic olusmaz ve rho sinira kacar.
+    """
     home, away = np.asarray(home), np.asarray(away)
     hg, ag = np.asarray(hg, float), np.asarray(ag, float)
     w = np.exp(-xi * np.asarray(days_ago, float))
@@ -101,10 +118,14 @@ def fit(home, away, hg, ag, days_ago, neutral=None, xi: float = XI, l2: float = 
     bounds = [(None, None)] * (2 * n + 2) + [(-0.25, 0.25)]
     res = minimize(nll, x0, jac=True, method="L-BFGS-B", bounds=bounds)
     p = res.x
+    rho = float(p[2 * n + 2])
+    if goals is not None:
+        att, dfn, mu, gam = p[:n], p[n : 2 * n], p[2 * n], p[2 * n + 1]
+        lh = np.exp(mu + gam * (1 - nh) + att[hi] - dfn[ai])
+        la = np.exp(mu + att[ai] - dfn[hi])
+        rho = fit_rho(lh, la, goals[0], goals[1], w)
     counts = {t: int(((home == t) | (away == t)).sum()) for t in teams}
-    return DixonColes(
-        teams, p[:n], p[n : 2 * n], float(p[2 * n]), float(p[2 * n + 1]), float(p[2 * n + 2]), counts
-    )
+    return DixonColes(teams, p[:n], p[n : 2 * n], float(p[2 * n]), float(p[2 * n + 1]), rho, counts)
 
 
 def targets(hg, ag, hxg, axg, hsot, asot, goal_w: float = GOAL_W):
