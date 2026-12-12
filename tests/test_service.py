@@ -381,3 +381,27 @@ def test_pick_coupon_random_changes_with_seed_and_stays_in_band():
     r = service.pick_coupon(cands, 3, 4)
     assert len({c["match_id"] for c in r["picks"]}) == 3 and all(0.78 <= c["p"] <= 0.87 for c in r["picks"])
     assert abs(r["p"] - np.prod([c["p"] for c in r["picks"]])) < 1e-12
+
+
+def test_started_match_stays_and_is_reviewed(conn):
+    """Baslayan mac listeden kaybolmaz; bitince simulasyon gercek sonucla karsilastirilir."""
+    from datetime import UTC, datetime, timedelta
+
+    ids = _league(conn)
+    ko = (datetime.now(UTC) - timedelta(hours=1)).isoformat(timespec="seconds")
+    mid = conn.execute(
+        "INSERT INTO matches (competition, season, kickoff_utc, home_team_id, away_team_id, status)"
+        " VALUES (39, 2026, ?, ?, ?, 'NS')",
+        (ko, ids[0], ids[1]),
+    ).lastrowid
+    res = service.run(conn, ids[0], ids[1], "league", ko, mid)
+    g = next(x for x in service.recent(conn) if x["id"] == mid)
+    assert g["state"] == "Oynanıyor" and g["pred"]["source"] == "Senin simülasyonun" and g["review"] is None
+    assert service.match_review(conn, res) is None
+    conn.execute("UPDATE matches SET home_goals = 2, away_goals = 1, status = 'FT' WHERE id = ?", (mid,))
+    g = next(x for x in service.recent(conn) if x["id"] == mid)
+    rv = service.match_review(conn, res)
+    assert g["state"] == "Bitti" and g["review"]["outcome"] == "1" and rv["score"] == (2, 1)
+    assert rv["p_outcome"] == pytest.approx(res["markets"]["1x2"]["1"])
+    assert rv["exact"]["p"] == pytest.approx(res["matrix"][2][1]) and rv["exact"]["rank"] >= 1
+    assert rv["over25"]["actual"] and rv["lines"]

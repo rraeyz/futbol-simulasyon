@@ -117,6 +117,55 @@ def coupon_suggestion(order: list[int], league_names: dict):
         )
 
 
+def review_tag(rv: dict) -> str:
+    hg, ag = rv["score"]
+    mark = "✅" if rv["favorite_hit"] else "❌"
+    return f"Sonuç {hg}-{ag} · {mark} favori · RPS {rv['rps']:.3f}".replace(".", ",")
+
+
+def started_box():
+    """Baslamis ve bitmis maclar: listeden kaybolmaz; maca kilitli tahmin ve sonucla karsilastirma."""
+    games = service.recent(conn, hours=48)
+    if not games:
+        return
+    st.subheader("Başlayan ve biten maçlar")
+    st.caption(
+        "Son 48 saat. Maç bitince tahmin gerçek sonuçla karşılaştırılır; bu karşılaştırmalar birikince "
+        "model kendini kalibre eder (Performans sayfası)."
+    )
+    leagues = sorted({g["league"] or "?" for g in games})
+    pick = st.pills(
+        "Lig", leagues, selection_mode="multi", key="started_leagues", label_visibility="collapsed"
+    )
+    games = [g for g in games if not pick or (g["league"] or "?") in pick]
+    only_pred = st.toggle("Yalnızca tahmini olanlar", value=True, key="started_pred")
+    if only_pred:
+        games = [g for g in games if g["pred"]]
+    cols = st.columns(3)
+    for i, g in enumerate(games[:30]):
+        h, a = service.team_info(conn, g["home_team_id"]), service.team_info(conn, g["away_team_id"])
+        score = f"{g['home_goals']} – {g['away_goals']}" if g["home_goals"] is not None else "–"
+        body = (
+            f'<div class="ms-card"><div class="ms-muted">{html.escape(g["league"] or "")} · '
+            f"{ui.local_time(g['kickoff_utc'])} · <b>{g['state']}</b></div>"
+            f'{ui.team_html(h)}{ui.team_html(a)}<div style="font-size:1.4rem;text-align:center">{score}</div>'
+        )
+        if g["pred"]:
+            k = g["pred"]["1x2"]
+            body += ui.prob_bar(k["1"], k["X"], k["2"]) + f'<div class="ms-muted">{g["pred"]["source"]}</div>'
+        if g["review"]:
+            body += f'<div class="ms-muted">{review_tag(g["review"])}</div>'
+        with cols[i % 3]:
+            st.html(body + "</div>")
+            if g["review"]:
+                with st.popover("Karşılaştırma", width="stretch"):
+                    for line in g["review"]["lines"]:
+                        st.markdown(f"- {line}")
+            if g["sim_id"] and st.button("Simülasyonu aç", key=f"st_{g['id']}", width="stretch"):
+                open_sim(g["sim_id"])
+                st.rerun()
+
+
 # ---------------------------------------------------------------------------------------------
 def home_screen():
     st.title("⚽ Maç simülasyonu")
@@ -197,6 +246,8 @@ def home_screen():
                 open_sim(res["id"])
                 st.rerun()
 
+    started_box()
+
     st.subheader("Son simülasyonlar")
     hist = service.history(conn)
     if not hist:
@@ -211,6 +262,9 @@ def home_screen():
                 f"{ui.local_time(r['created_at_utc'])}</div>"
             )
             c2.html(ui.prob_bar(k["1"], k["X"], k["2"]))
+            rv = service.match_review(conn, r)
+            if rv:
+                c2.html(f'<div class="ms-muted">{review_tag(rv)}</div>')
             if c3.button("Aç", key=f"open_{r['id']}"):
                 open_sim(r["id"])
                 st.rerun()
@@ -829,6 +883,12 @@ def match_screen(sim_id: int):
         f'<div class="ms-big">{ui.logo(a)}<div>{html.escape(a["name"])}</div>'
         f"{ui.badge(*res['tiers']['away'])}</div>"
     )
+    rv = service.match_review(conn, res)
+    if rv:
+        with st.container(border=True):
+            st.markdown(f"**Maç bitti: {rv['score'][0]} – {rv['score'][1]}.** Tahminle karşılaştırma:")
+            for line in rv["lines"]:
+                st.markdown(f"- {line}")
     form_row(res)
     if res["notes"]:
         st.warning("**Eksik veri:** " + " ".join(res["notes"]), icon="ℹ️")

@@ -9,7 +9,7 @@ import numpy as np
 
 from matchsim import config
 from matchsim.db import aliases
-from matchsim.eval import calibration
+from matchsim.eval import calibration, review
 from matchsim.features.typical_xi import lineup_for
 from matchsim.model import lineup_adjust
 from matchsim.model.dixon_coles import tau
@@ -335,6 +335,95 @@ def load(conn, sim_id: int) -> dict | None:
 def delete(conn, sim_id: int) -> None:
     conn.execute("DELETE FROM simulations WHERE id = ?", (sim_id,))
     conn.commit()
+
+
+def match_review(conn, res: dict) -> dict | None:
+    """Simulasyonun bagli oldugu mac bittiyse tahmin-sonuc karsilastirmasi; bitmediyse None."""
+    if not res.get("match_id"):
+        return None
+    row = conn.execute(
+        "SELECT home_goals, away_goals FROM matches WHERE id = ?", (res["match_id"],)
+    ).fetchone()
+    if row is None or row[0] is None:
+        return None
+    k = res["markets"]
+    return review.review(
+        k["1x2"],
+        row[0],
+        row[1],
+        k["over_under"]["2.5"]["ust"],
+        k["btts"]["var"],
+        (res["lambda_home"], res["lambda_away"]),
+        matrix=res.get("matrix"),
+    )
+
+
+LIVE_WINDOW_H = 3  # baslama saatinden bu kadar sonrasina kadar sonucu yoksa mac 'oynaniyor' sayilir
+
+
+def recent(conn, hours: int = 48, limit: int = 200) -> list[dict]:
+    """Son saatlerde baslamis maclar: durum, skor, maca kilitli tahmin (yoksa son simulasyon) ve
+    mac bittiyse karsilastirma. Baslayan mac listeden kaybolmaz."""
+    now = datetime.now(UTC)
+    rows = conn.execute(
+        "SELECT m.id, m.kickoff_utc, m.home_team_id, m.away_team_id, m.competition, l.name AS league,"
+        " m.round, m.status, m.home_goals, m.away_goals, p.p_home, p.p_draw, p.p_away, p.p_over25,"
+        " p.p_btts, p.lambda_home, p.lambda_away, p.scores_json"
+        " FROM matches m LEFT JOIN leagues l ON l.id = m.competition"
+        " LEFT JOIN predictions p ON p.match_id = m.id"
+        " WHERE m.kickoff_utc < ? AND m.kickoff_utc >= ? ORDER BY m.kickoff_utc DESC LIMIT ?",
+        (now.isoformat(timespec="seconds"), (now - timedelta(hours=hours)).isoformat(), limit),
+    ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        sim = conn.execute(
+            "SELECT id, result_json FROM simulations WHERE match_id = ? ORDER BY id DESC LIMIT 1", (r["id"],)
+        ).fetchone()
+        d["sim_id"] = sim["id"] if sim else None
+        if r["p_home"] is not None:
+            d["pred"] = {
+                "1x2": {"1": r["p_home"], "X": r["p_draw"], "2": r["p_away"]},
+                "over25": r["p_over25"],
+                "btts": r["p_btts"],
+                "exp": (r["lambda_home"], r["lambda_away"]),
+                "scores": json.loads(r["scores_json"] or "[]"),
+                "source": "Maç önü dondurulmuş tahmin",
+            }
+        elif sim:
+            res = json.loads(sim["result_json"])
+            k = res["markets"]
+            d["pred"] = {
+                "1x2": k["1x2"],
+                "over25": k["over_under"]["2.5"]["ust"],
+                "btts": k["btts"]["var"],
+                "exp": (res["lambda_home"], res["lambda_away"]),
+                "scores": k["top_scores"],
+                "source": "Senin simülasyonun",
+            }
+        else:
+            d["pred"] = None
+        if r["home_goals"] is not None:
+            d["state"] = "Bitti"
+        elif datetime.fromisoformat(r["kickoff_utc"]) > now - timedelta(hours=LIVE_WINDOW_H):
+            d["state"] = "Oynanıyor"
+        else:
+            d["state"] = "Sonuç bekleniyor"
+        d["review"] = (
+            review.review(
+                d["pred"]["1x2"],
+                r["home_goals"],
+                r["away_goals"],
+                d["pred"]["over25"],
+                d["pred"]["btts"],
+                d["pred"]["exp"],
+                top_scores=d["pred"]["scores"],
+            )
+            if d["pred"] and r["home_goals"] is not None
+            else None
+        )
+        out.append(d)
+    return out
 
 
 def upcoming(conn, days: int = 7, limit: int = 30) -> list[sqlite3.Row]:

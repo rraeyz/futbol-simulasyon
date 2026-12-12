@@ -156,3 +156,39 @@ def test_settings_browser_box_and_sidebar_errors(tmp_path, monkeypatch):
     page = AppTest.from_file("../app/views/veri_durumu.py", default_timeout=60).run()
     assert not page.exception, page.exception
     assert any("fbref: x" in e.value for e in page.error)
+
+
+def test_home_screen_shows_started_and_finished_matches(tmp_path, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from matchsim.db import repo
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "h.sqlite")
+    monkeypatch.syspath_prepend(str(config.ROOT / "app"))
+    conn = repo.connect()
+    conn.execute("INSERT INTO leagues (id, name, country) VALUES (203, 'Süper Lig', 'Turkey')")
+    for t in (1, 2, 3, 4):
+        conn.execute("INSERT INTO teams (id, name) VALUES (?, ?)", (t, f"T{t}"))
+    now = datetime.now(UTC)
+    for i, (h, a, hours, goals) in enumerate([(1, 2, 1, None), (3, 4, 5, (0, 2))], start=1):
+        ko = (now - timedelta(hours=hours)).isoformat(timespec="seconds")
+        conn.execute(
+            "INSERT INTO matches (id, competition, kickoff_utc, home_team_id, away_team_id, home_goals,"
+            " away_goals) VALUES (?, 203, ?, ?, ?, ?, ?)",
+            (i, ko, h, a, *(goals or (None, None))),
+        )
+        conn.execute(
+            "INSERT INTO predictions (match_id, model_version, created_at_utc, seed, p_home, p_draw, p_away,"
+            " p_over25, p_btts, lambda_home, lambda_away, scores_json, data_tier, locked)"
+            " VALUES (?, 'x', ?, 1, 0.5, 0.3, 0.2, 0.5, 0.4, 1.5, 1.0, '[[0, 2, 0.05]]', 'C', 1)",
+            (i, ko),
+        )
+    conn.commit()
+    import streamlit as st
+
+    st.cache_resource.clear()  # onceki testin veritabani baglantisi onbellekte kalmasin
+    at = AppTest.from_file("../app/views/maclar.py", default_timeout=60).run()
+    assert not at.exception, at.exception
+    assert "Başlayan ve biten maçlar" in [h.value for h in at.subheader]
+    html_ = " ".join(str(h.proto.body) for h in at.get("html"))
+    assert "Oynanıyor" in html_ and "Bitti" in html_ and "Sonuç 0-2" in html_

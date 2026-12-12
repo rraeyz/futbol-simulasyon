@@ -140,7 +140,10 @@ def same_scale_xg(hg, ag, hxg, axg, src):
     axg = np.array([np.nan if v is None else v for v in axg], float)
     src = np.array(["?" if s is None else s for s in src], object)
     has = ~np.isnan(hxg) & ~np.isnan(axg)
-    kinds = sorted(set(src[has]), key=lambda k: -(src[has] == k).sum())
+    from matchsim.db.repo import XG_PRIORITY
+
+    # en cok macta olan kaynak olcek olur; esitlikte daha iyi kaynak (sira her calismada ayni)
+    kinds = sorted(set(src[has]), key=lambda k: (-(src[has] == k).sum(), XG_PRIORITY.get(k, 3), k))
     if len(kinds) < 2:
         return hxg, axg
     goals = np.asarray(hg, float) + np.asarray(ag, float)
