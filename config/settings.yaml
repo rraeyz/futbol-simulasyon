@@ -71,6 +71,9 @@ soccerdata:
   whoscored: false
   fbref: false
   sofascore: false
+  browser_leagues: [203, 39, 140, 78, 135, 61, 2, 3]
+  browser_batch_limit: 20
+  scanned_empty_cache: true
   browser_path: ""
   show_browser: false        # acik: tarayici gorunur calisir, robot dogrulamasini kutuphane tiklayabilir
   # soccerdata lig adi -> API-Football lig kimligi. create: programda baska kaynagi olmayan lig; bitmis
@@ -125,8 +128,15 @@ soccerdata:
     "INT-World Cup": {Sofascore: "World Cup"}
     "INT-Nations League": {WhoScored: "International - UEFA Nations League", FBref: "UEFA Nations League", Sofascore: "UEFA Nations League"}
 
-# ESPN kaynagi: Super Lig ilk 11'i ve oyuncu istatistigi (anahtarsiz); yalniz bosluklari doldurur.
-espn: {enabled: true}
+# ESPN kaynagi (anahtarsiz); yalniz bosluklari doldurur.
+espn:
+  enabled: true
+  leagues: [tur.1, eng.1, esp.1, ita.1, ger.1, fra.1, uefa.champions, uefa.europa]
+  window: "Son 30 gün + gelecek fikstür"
+  past_days: 30
+  future_days: 14
+  details: lineup_stats
+  batch_limit: 20
 
 collector:
   minutes_before_kickoff: 45

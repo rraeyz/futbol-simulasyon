@@ -24,13 +24,14 @@ import requests
 
 from matchsim import config
 from matchsim.db import aliases, repo
-from matchsim.ingest import keypool
+from matchsim.ingest import control, keypool
 from matchsim.ingest.fixtures import find_duplicate
 
 log = logging.getLogger("matchsim.free")
 FD_BASE = "https://www.football-data.co.uk"
 INTL_URL = "https://raw.githubusercontent.com/martj42/international_results/master/results.csv"
 LONDON = ZoneInfo("Europe/London")
+_LAST_SOURCE_REQUEST: dict[str, float] = {}
 
 # Milli mac arsivindeki turnuva adi -> API-Football kimligi (9000/9001 bizim kodumuz).
 TOURNAMENTS = {
@@ -99,8 +100,13 @@ def _get_with_pool(conn: sqlite3.Connection, source: str, url: str, headers=None
             u = url.replace(primary, key)
             h = {k: v.replace(primary, key) for k, v in (headers or {}).items()}
         conn.commit()  # yazma kilidi ag beklenirken tutulmasin (arayuz ayni veritabanini okuyor)
+        if source == "espn":
+            delay = 1 - (time.monotonic() - _LAST_SOURCE_REQUEST.get(source, 0))
+            if delay > 0:
+                time.sleep(delay)
         try:
             resp = requests.get(u, headers=h, timeout=60)
+            _LAST_SOURCE_REQUEST[source] = time.monotonic()
         except requests.exceptions.SSLError as e:
             raise RuntimeError(_ssl_hint(source, url)) from e
         except (requests.ConnectionError, requests.Timeout) as e:
@@ -266,7 +272,10 @@ def _store_closing(conn, match_id: int, kickoff: str, row: dict) -> None:
 def _load_rows(conn, rows: list[dict], league: int, country: str, season_of, src_name: str) -> dict:
     source = "football_data_uk"
     out = {"new": 0, "known": 0}
+    processed = 0
     for r in rows:
+        if control.should_stop():
+            break
         home_name, away_name = r.get("HomeTeam") or r.get("Home"), r.get("AwayTeam") or r.get("Away")
         hg, ag = r.get("FTHG", r.get("HG")), r.get("FTAG", r.get("AG"))
         if not home_name or not away_name or hg in (None, "") or ag in (None, ""):
@@ -292,6 +301,9 @@ def _load_rows(conn, rows: list[dict], league: int, country: str, season_of, src
         )
         _store_closing(conn, mid, kickoff, r)
         out["new" if new else "known"] += 1
+        processed += 1
+        if processed % 10 == 0:
+            conn.commit()
     conn.commit()
     return out
 
@@ -346,7 +358,10 @@ def load_international(conn: sqlite3.Connection) -> dict:
     for lid, name in OWN_LEAGUES.items():
         _ensure_league(conn, lid, name, "World", season_start())
     out = {"new": 0, "known": 0}
+    processed = 0
     for r in csv.DictReader(io.StringIO(text)):
+        if control.should_stop():
+            break
         if r["date"] < cfg["since"] or r["home_score"] in ("", "NA") or r["away_score"] in ("", "NA"):
             continue
         comp = TOURNAMENTS.get(r["tournament"], 9000)
@@ -366,6 +381,9 @@ def load_international(conn: sqlite3.Connection) -> dict:
             round_=r["tournament"],
         )
         out["new" if new else "known"] += 1
+        processed += 1
+        if processed % 10 == 0:
+            conn.commit()
     conn.commit()
     log.info("milli maclar: %s", out)
     return out
@@ -379,7 +397,10 @@ def load_fixtures(conn: sqlite3.Connection) -> int:
     files = (("fixtures.csv", "fixtures.csv"), ("new_league_fixtures.csv", "new_fixtures.csv"))
     for path, name in files:
         text = _download(f"{FD_BASE}/{path}", name, 6, conn, "football_data_uk")
+        processed = 0
         for r in csv.DictReader(io.StringIO(text)):
+            if control.should_stop():
+                break
             if r.get("Div"):
                 league, country, _ = cfg["divisions"].get(r["Div"], (None, None, None))
             else:
@@ -398,6 +419,9 @@ def load_fixtures(conn: sqlite3.Connection) -> int:
                     (league, season_start(), kickoff, home, away),
                 )
                 n += 1
+            processed += 1
+            if processed % 10 == 0:
+                conn.commit()
     conn.commit()
     log.info("fikstur: %s yeni mac", n)
     return n

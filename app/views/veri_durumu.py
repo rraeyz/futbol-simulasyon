@@ -52,7 +52,7 @@ last = scheduler.LAST_FREE_JOB
 if last.exists():
     info = json.loads(last.read_text(encoding="utf-8"))
     when = pd.Timestamp(info["utc"]).tz_convert(tz).strftime("%d.%m.%Y %H:%M")
-    st.subheader(f"Son ücretsiz veri güncellemesi · {when}")
+    st.subheader(f"Son veri güncellemesi · {when}")
     errors, warnings = scheduler.problems(info["report"])
     for e in errors:
         st.error(e)
@@ -66,6 +66,62 @@ if last.exists():
             continue
         n = sum(v for v in result.values() if isinstance(v, int)) if isinstance(result, dict) else result
         st.caption(f"✅ {step}: {n} yeni kayıt" if result else f"⚪ {step}: kapalı ya da yeni veri yok")
+
+st.subheader("Kaynak bazında ayrıntılı kayıtlar")
+source_names = {
+    "api_football": "API-Football",
+    "football_data_uk": "football-data.co.uk",
+    "football_data_org": "football-data.org",
+    "intl": "Uluslararası maç arşivi",
+    "odds_api": "The Odds API",
+    "beyondelo": "beyondELO",
+    "whoscored": "WhoScored",
+    "fbref": "FBref",
+    "understat": "Understat",
+    "espn": "ESPN",
+    "sofascore": "Sofascore",
+}
+source_keys = set(source_names)
+for table, column in (
+    ("matches", "source"),
+    ("lineups", "source"),
+    ("player_match_stats", "source"),
+    ("matches", "xg_source"),
+    ("soccerdata_scans", "source"),
+):
+    source_keys.update(
+        row[0]
+        for row in conn.execute(
+            f"SELECT DISTINCT {column} FROM {table} WHERE {column} IS NOT NULL AND {column} != ''"
+        )
+    )
+source_rows = []
+for source in sorted(source_keys, key=lambda value: source_names.get(value, value).casefold()):
+    source_rows.append(
+        {
+            "Kaynak": source_names.get(source, source),
+            "Maç": conn.execute(
+                "SELECT count(DISTINCT id) FROM matches WHERE source = ? OR xg_source = ?"
+                " OR id IN (SELECT match_id FROM lineups WHERE source = ?)"
+                " OR id IN (SELECT match_id FROM player_match_stats WHERE source = ?)",
+                (source, source, source, source),
+            ).fetchone()[0],
+            "Kadro satırı": conn.execute(
+                "SELECT count(*) FROM lineups WHERE source = ?", (source,)
+            ).fetchone()[0],
+            "Oyuncu istatistiği": conn.execute(
+                "SELECT count(*) FROM player_match_stats WHERE source = ?", (source,)
+            ).fetchone()[0],
+            "xG": conn.execute(
+                "SELECT count(*) FROM matches WHERE xg_source = ?", (source,)
+            ).fetchone()[0],
+            "scanned_empty": conn.execute(
+                "SELECT count(*) FROM soccerdata_scans WHERE source = ? AND status = 'scanned_empty'",
+                (source,),
+            ).fetchone()[0],
+        }
+    )
+st.dataframe(pd.DataFrame(source_rows).set_index("Kaynak"), width="stretch")
 
 st.subheader("Tahmin günlüğü (son 14 gün)")
 health = service.prediction_log_health(conn)
@@ -121,7 +177,7 @@ df = pd.read_sql_query(
 if df.empty:
     st.info(
         "Henüz maç yok. Program açıkken veriler kendiliğinden indirilir; hemen başlatmak için "
-        "Ayarlar → Veri kaynakları → 'Ücretsiz kaynaklardan verileri şimdi güncelle'."
+        "Ayarlar → Veri kaynakları → 'Verileri şimdi güncelle'."
     )
 else:
     df["saat (İstanbul)"] = pd.to_datetime(df.pop("kickoff_utc")).dt.tz_convert(tz).dt.strftime("%d.%m %H:%M")

@@ -158,6 +158,20 @@ def test_settings_browser_box_and_sidebar_errors(tmp_path, monkeypatch):
     assert any("fbref: x" in e.value for e in page.error)
 
 
+def test_settings_exposes_espn_controls(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "espn-settings.sqlite")
+    monkeypatch.setattr(config, "LOCAL_SETTINGS_PATH", tmp_path / "settings.local.yaml")
+    monkeypatch.syspath_prepend(str(config.ROOT / "app"))
+    at = AppTest.from_file("../app/views/ayarlar.py", default_timeout=60).run()
+    assert not at.exception, at.exception
+    labels = [x.label for x in at.get("multiselect")]
+    assert "ESPN ligleri ve Avrupa kupaları" in labels
+    assert "Tarayıcıyla taranacak ligler" in labels
+    assert "Verileri şimdi güncelle" in [x.label for x in at.button]
+    assert "Güncellemeyi durdur" in [x.label for x in at.button]
+    assert "ESPN ayrıntısı" in [x.label for x in at.selectbox]
+
+
 def test_home_screen_shows_started_and_finished_matches(tmp_path, monkeypatch):
     from datetime import UTC, datetime, timedelta
 

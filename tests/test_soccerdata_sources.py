@@ -321,6 +321,11 @@ def test_league_without_other_source_gets_matches_teams_and_players(db, monkeypa
     conn, mid, ids, switches, leagues, table = db
     leagues.clear()
     leagues["TUR-1. Lig"] = {"id": 204, "country": "Turkey", "name": "TFF 1. Lig", "create": True}
+    monkeypatch.setattr(
+        config,
+        "settings",
+        lambda: {"soccerdata": {**switches, "leagues": leagues, "browser_leagues": [204]}},
+    )
     table["TUR-1. Lig"] = {"FBref": "Süper Lig"}  # ad sitenin listesinde olsun diye
     game = "2026-12-06 Bandirmaspor-Erokspor"
     home, away = [f"Bandırma {i}" for i in range(12)], [f"Erok {i}" for i in range(12)]

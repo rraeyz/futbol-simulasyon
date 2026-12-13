@@ -79,6 +79,13 @@ CREATE TABLE IF NOT EXISTS player_match_stats (
     team_id INTEGER REFERENCES teams(id),  -- macta oynadigi takim (transferden etkilenmez)
     UNIQUE (match_id, player_id)
 );
+CREATE TABLE IF NOT EXISTS soccerdata_scans (
+    match_id INTEGER NOT NULL REFERENCES matches(id),
+    source TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('scanned', 'scanned_empty')),
+    scanned_at_utc TEXT NOT NULL,
+    PRIMARY KEY (match_id, source)
+);
 -- Mac oncesi eksik oyuncular (sakat, cezali, suphe): API-Football /injuries
 CREATE TABLE IF NOT EXISTS unavailable (
     match_id INTEGER NOT NULL REFERENCES matches(id),

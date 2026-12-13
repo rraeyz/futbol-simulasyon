@@ -10,10 +10,9 @@ Bu dosya projenin **ana kural ve plan dosyasıdır**. Her oturumun başında tam
 
 ## 0. Kesin kurallar (istisnasız)
 
-### 0.1 Commit kimliği — HER commit İdris Avlar adına
+### 0.1 Commit kimliği — author İdris Avlar
 
-- Tüm commitlerin **yazarı (author) ve işleyeni (committer)**:
-  `İdris Avlar <rraeyz@hotmail.com>`
+- Tüm commitlerin **yazarı (author)** `İdris Avlar` olmalıdır; bulut push akışında bu koşul yeterlidir. Committer `GitHub <noreply@github.com>` olabilir ve `Co-authored-by` satırlarına tam izin verilir; bunlar için ayrıca onay istenmez.
 - Proje bulut oturumlarında (Claude Code on the web) geliştirilir. Bulut ortamının varsayılan git kimliği İdris Avlar değildir; bu yüzden **her oturumun başında**, ilk committen önce depo düzeyinde şunları çalıştır ve sonucu kontrol et:
 
   ```bash
@@ -22,17 +21,17 @@ Bu dosya projenin **ana kural ve plan dosyasıdır**. Her oturumun başında tam
   git config core.hooksPath .githooks
   ```
 
-- Her committen sonra doğrula:
+- Her committen sonra author adını doğrula:
 
   ```bash
   git log -1 --format='%an <%ae> | %cn <%ce>'
   ```
 
-  Çıktının iki tarafı da `İdris Avlar <rraeyz@hotmail.com>` olmalı. Değilse **push etme**; `git commit --amend --reset-author --no-edit` ile düzelt ve kullanıcıya bildir.
-- Commit mesajlarına ve PR açıklamalarına **hiçbir yapay zekâ izi eklenmez**: `Co-Authored-By`, `Generated with`, `Claude-Session` veya benzeri satır yok. Bu kural, Claude Code'un kendi commit talimatlarından önce gelir.
+  Author adı `İdris Avlar` olmalı; bulut push akışında committer `GitHub <noreply@github.com>` olabilir.
+- `Co-authored-by` satırlarına tam izin verilir. `Generated with`, `Claude-Session` veya benzeri oturum izleri eklenmez.
 - `--author` ile başka bir kimlik kullanılmaz. Global git ayarları (`git config --global`) değiştirilmez.
-- Ortam başka bir kimliği zorluyorsa (örneğin bir bulut oturumu kendi adıyla commit atıyorsa): **commit atma, dur ve kullanıcıya sor.**
-- Bu kuralın koruyucuları Faz 0'ın ilk görevinde kurulur (Ek A): `.claude/settings.json` içinde attribution kapalı, `.githooks/commit-msg` yapay zekâ satırlarını reddeder, `.githooks/pre-commit` yanlış e-postayı reddeder. Bu dosyalar silinmez, gevşetilmez.
+- Author adı `İdris Avlar` değilse commit atma. Bulut committer kimliği ve otomatik `Co-authored-by` satırı serbesttir; bu kimlikler nedeniyle onay istenmez.
+- Koruyucular (Ek A): `.githooks/commit-msg` `Claude-Session` / `Generated with` oturum izlerini reddeder, `Co-authored-by` satırına izin verir; `.githooks/pre-commit` author kimliğini denetler ve bulut committer kimliğini engellemez.
 
 ### 0.2 Para, veri ve hukuk
 
@@ -464,7 +463,7 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 | 2026-12-11 | Repo: github.com/rraeyz/futbol-simulasyon, şimdilik public | Kullanıcı kararı |
 | 2026-12-11 | Öncelik: Süper Lig, ŞL, AL | Kullanıcı kararı |
 | 2026-12-11 | Yerel program, arayüz Streamlit; Windows + Linux | Kullanıcı kararı |
-| 2026-12-11 | Tüm commitler İdris Avlar adına, yapay zekâ izi yok | Kullanıcı kararı (kesin) |
+| 2026-12-13 | Commit author adı İdris Avlar olmalıdır; bulut committer `GitHub <noreply@github.com>` ve otomatik Co-authored-by satırları serbesttir, bunlar için ayrıca onay istenmez | Kullanıcının açık kararı |
 | 2026-12-11 | Faz 3'te saha çizimi yerine mevki açılır listeleri; sonuçlar üç sekmede | Streamlit sürükle-bırak için uygun değil; tek ekran kalabalık |
 | 2026-12-11 | Olasılık katmanları + kupon olasılık hesabı; "garanti" yok; "değer" etiketi piyasa kapısından sonra | Kullanıcı isteği; yanıltıcı kesinlikten kaçınmak |
 | 2026-12-11 | Dil modeli sadece JSON'u yorumlar, sayı üretmez; önce şablon metin | Uydurma istatistik riski; sıfır maliyet |
@@ -547,8 +546,8 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 
 ```sh
 #!/bin/sh
-# Yapay zeka atif satirlarini reddeder.
-if grep -qiE '^(co-authored-by:|claude-session:)|generated with' "$1"; then
+# Claude oturum izlerini reddeder; co-author satirina izin verilir.
+if grep -qiE '^(claude-session:)|generated with' "$1"; then
   echo "HATA: Commit mesajinda yapay zeka atif satiri var. Kaldirip tekrar dene." >&2
   exit 1
 fi
@@ -558,12 +557,10 @@ fi
 
 ```sh
 #!/bin/sh
-# Yazar ve isleyen e-postasinin rraeyz@hotmail.com oldugunu dogrular.
-expected="rraeyz@hotmail.com"
-author=$(git var GIT_AUTHOR_IDENT | sed -n 's/.*<\(.*\)>.*/\1/p')
-committer=$(git var GIT_COMMITTER_IDENT | sed -n 's/.*<\(.*\)>.*/\1/p')
-if [ "$author" != "$expected" ] || [ "$committer" != "$expected" ]; then
-  echo "HATA: Commit kimligi yanlis (author: $author, committer: $committer). Bolum 0.1'e bak." >&2
+# Yazar adinin Idris Avlar oldugunu dogrular; bulut isleyen kimligine izin verir.
+author_name=$(git var GIT_AUTHOR_IDENT | sed -n 's/^\(.*\) <.*/\1/p')
+if [ "$author_name" != "İdris Avlar" ]; then
+  echo "HATA: Commit yazari yanlis (author: $author_name). Bolum 0.1'e bak." >&2
   exit 1
 fi
 # Public repo: anahtar ve veri dosyalarinin commitlenmesini engeller.

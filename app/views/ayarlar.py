@@ -127,6 +127,61 @@ with tab_src:
     )
     if espn_on != espn.enabled():
         saved("espn.enabled", espn_on)
+    espn_cfg = cfg.get("espn") or {}
+    with st.container(border=True):
+        st.markdown("**ESPN kapsamı**")
+        league_choices = list(espn.LEAGUES)
+        default_leagues = espn_cfg.get("leagues", league_choices)
+        selected_leagues = st.multiselect(
+            "ESPN ligleri ve Avrupa kupaları",
+            league_choices,
+            default=[x for x in default_leagues if x in league_choices],
+            format_func=lambda code: espn.LEAGUE_LABELS.get(code, code),
+            key="espn_leagues",
+        )
+        if selected_leagues != default_leagues:
+            saved("espn.leagues", selected_leagues)
+        windows = [
+            "Son 7 gün + gelecek fikstür",
+            "Son 30 gün + gelecek fikstür",
+            "Son 90 gün",
+            "Tüm aktif sezon",
+            "Özel gün aralığı",
+        ]
+        current_window = espn_cfg.get("window", windows[1])
+        window = st.selectbox(
+            "ESPN zaman aralığı",
+            windows,
+            index=windows.index(current_window) if current_window in windows else 1,
+            key="espn_window",
+        )
+        if window != current_window:
+            saved("espn.window", window)
+        if window == "Özel gün aralığı":
+            past_days = st.number_input("Geçmiş gün", 0, 3650, int(espn_cfg.get("past_days", 30)))
+            future_days = st.number_input("Gelecek gün", 0, 365, int(espn_cfg.get("future_days", 14)))
+            if past_days != espn_cfg.get("past_days", 30):
+                saved("espn.past_days", int(past_days))
+            if future_days != espn_cfg.get("future_days", 14):
+                saved("espn.future_days", int(future_days))
+        detail = st.selectbox(
+            "ESPN ayrıntısı",
+            ["Kadro + oyuncu istatistiği", "Yalnız fikstür/skor"],
+            index=0 if espn_cfg.get("details", "lineup_stats") == "lineup_stats" else 1,
+            key="espn_details",
+        )
+        detail_value = "lineup_stats" if detail == "Kadro + oyuncu istatistiği" else "fixtures"
+        if detail_value != espn_cfg.get("details", "lineup_stats"):
+            saved("espn.details", detail_value)
+        batch = st.number_input(
+            "ESPN Batch Limit",
+            1,
+            500,
+            int(espn_cfg.get("batch_limit", 20)),
+            key="espn_batch_limit",
+        )
+        if batch != espn_cfg.get("batch_limit", 20):
+            saved("espn.batch_limit", int(batch))
     sd_on = st.toggle(
         "soccerdata kaynağını kullan (Understat xG)",
         soccerdata_adapter.enabled(),
@@ -156,11 +211,44 @@ with tab_src:
         val = st.toggle(label, soccerdata_adapter.on(key), help=help_)
         if val != soccerdata_adapter.on(key):
             saved(f"soccerdata.{key}", val)
-    if soccerdata_adapter.on("whoscored") or soccerdata_adapter.on("fbref"):
+    if (
+        soccerdata_adapter.on("whoscored")
+        or soccerdata_adapter.on("fbref")
+        or "browser_leagues" in (cfg.get("soccerdata") or {})
+    ):
         with st.container(border=True):
             st.markdown("**Tarayıcı (WhoScored ve FBref)**")
             st.caption(soccerdata_adapter.find_browser()[1])
             sd_cfg = cfg.get("soccerdata") or {}
+            league_info = soccerdata_adapter.league_info()
+            default_browser = sd_cfg.get("browser_leagues", [203, 39, 140, 78, 135, 61, 2, 3])
+            browser_leagues = st.multiselect(
+                "Tarayıcıyla taranacak ligler",
+                list(league_info),
+                default=[
+                    key for key, info in league_info.items() if info["id"] in default_browser
+                ],
+                format_func=lambda key: league_info[key].get("name", key),
+                key="browser_leagues",
+            )
+            browser_ids = [league_info[key]["id"] for key in browser_leagues]
+            if browser_ids != default_browser:
+                saved("soccerdata.browser_leagues", browser_ids)
+            browser_batch = st.number_input(
+                "Tarayıcı Batch Limit",
+                1,
+                20,
+                min(20, int(sd_cfg.get("browser_batch_limit", 20))),
+                key="browser_batch_limit",
+            )
+            if browser_batch != sd_cfg.get("browser_batch_limit", 20):
+                saved("soccerdata.browser_batch_limit", int(browser_batch))
+            if st.button("Boş maç önbelleğini sıfırla", key="clear_scanned_empty"):
+                count = conn.execute(
+                    "DELETE FROM soccerdata_scans WHERE status = 'scanned_empty'"
+                ).rowcount
+                conn.commit()
+                st.success(f"{count} boş maç işareti silindi.")
             with st.form("browser"):
                 path = st.text_input(
                     "Tarayıcı yolu (boş: Chrome, yoksa Brave kendiliğinden bulunur)",
@@ -199,9 +287,24 @@ with tab_src:
             if pick and pick != current and st.button("Sırayı kaydet", key=f"save_{dtype}"):
                 saved(f"routing.{dtype}", pick)
 
-    if st.button("Ücretsiz kaynaklardan verileri şimdi güncelle"):
-        with st.spinner("Lig sonuçları, milli maçlar ve fikstür güncelleniyor…"):
-            rep = scheduler.free_job(conn)
+    job = scheduler.free_job_status()
+    start_col, stop_col = st.columns(2)
+    if start_col.button("Verileri şimdi güncelle", disabled=job["running"], type="primary"):
+        scheduler.start_free_job()
+        st.rerun()
+    if stop_col.button("Güncellemeyi durdur", disabled=not job["running"]):
+        scheduler.stop_free_job()
+        st.info("Durdurma isteği gönderildi; tamamlanan kayıtlar SQLite'a yazılıyor.")
+    if job["running"]:
+        st.info("Veri güncellemesi çalışıyor. Durdurmak isterseniz yanındaki düğmeyi kullanın.")
+        import time
+
+        time.sleep(0.5)
+        st.rerun()
+    if job["error"]:
+        st.error(job["error"])
+    if job["report"]:
+        rep = job["report"]
         errors, warnings = scheduler.problems(rep)
         for msg in errors:
             st.error(msg)
