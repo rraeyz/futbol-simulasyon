@@ -161,3 +161,37 @@ def test_quick_lineup_swap_keeps_unique_11():
     assert len(set(swapped_fw)) == 11 and 15 in swapped_fw
     swapped_gk = lineup_ui._swap_positions(cur, slots, squad, ("GK",), 1)
     assert swapped_gk[0] == 12 and len(set(swapped_gk)) == 11
+
+
+def test_context_coefficients_adjust_and_espn_403_fail_fast(conn, monkeypatch):
+    from datetime import date
+
+    from matchsim.ingest import espn
+
+    # Varsayilan config/context_coefficients.yaml kapali (gercek 3.279 maclik olcum)
+    assert context.coefficients() == {"rest": 0.0, "europe": 0.0}
+    h = conn.execute("INSERT INTO teams (name, country) VALUES ('Ev', 'Turkey')").lastrowid
+    a = conn.execute("INSERT INTO teams (name, country) VALUES ('Dep', 'Turkey')").lastrowid
+    o = conn.execute("INSERT INTO teams (name, country) VALUES ('Rakip', 'Spain')").lastrowid
+    fs.store_match(conn, 203, 2026, "2026-12-05T18:00:00+00:00", h, o, 1, 0, "t")
+    fs.store_match(conn, 2, 2026, "2026-12-10T20:00:00+00:00", a, o, 0, 1, "t")
+    conn.commit()
+    lh, la, contrib = context.adjust(
+        conn, h, a, "2026-12-12T18:00:00+00:00", 1.5, 1.1, beta={"rest": 0.01, "europe": 0.04}
+    )
+    assert len(contrib) == 2 and lh != 1.5
+
+    # ESPN 403 fail-fast testi
+    calls = {"n": 0}
+
+    def fake_dl(*args, **kwargs):
+        calls["n"] += 1
+        raise RuntimeError("HTTP 403 Access Denied")
+
+    monkeypatch.setattr(
+        config, "settings", lambda: {"espn": {"enabled": True, "leagues": ["tur.1", "eng.1"]}}
+    )
+    monkeypatch.setattr(espn, "_download", fake_dl)
+    rep = espn.load_lineups(conn, date(2026, 12, 12))
+    assert calls["n"] == 1
+    assert any("403/429" in err for err in rep["hatalar"])

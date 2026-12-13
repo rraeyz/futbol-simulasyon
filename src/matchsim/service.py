@@ -78,7 +78,17 @@ def predict_full(
     Kullanilan 11: elle secilen -> resmi 11 -> tahmini 11. Kadro katmani gecmis veriyle kalibre edilip
     testte skoru iyilestirmediyse kapalidir (katsayilar 0) ve tahmin takim modeliyle aynidir.
     """
+    from matchsim.features import context as ctx_mod
+
     p = predict(conn, home_id, away_id, kickoff_utc, neutral=neutral)
+    lh_c, la_c, c_contrib = ctx_mod.adjust(
+        conn, home_id, away_id, kickoff_utc, p.lambda_home, p.lambda_away
+    )
+    if c_contrib:
+        p.lambda_home, p.lambda_away = lh_c, la_c
+        p.contributions.setdefault("home", []).append((c_contrib[0][0], float(c_contrib[0][1])))
+        p.contributions.setdefault("away", []).append((c_contrib[1][0], float(c_contrib[1][1])))
+        p.method += " + bağlam"
     lus = {s: lineup_for(conn, t, kickoff_utc, match_id) for s, t in (("home", home_id), ("away", away_id))}
     xi, bench = {}, {}
     for s, lu in lus.items():

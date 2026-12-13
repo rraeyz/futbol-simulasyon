@@ -1,0 +1,16 @@
+# Gercek kayan pencere (walk-forward) ablasyonu ile olculdu (2026-12-13, 5 lig, 3.279 mac).
+# enabled yalnizca gorulmemis test maclarinda RPS iyilesirse true olur (Plan v2 Bolum 3 ve 7).
+enabled: false
+beta:
+  rest: 0.0
+  europe: 0.0
+olcum:
+  tarih: "2026-12-13"
+  ligler: [203, 39, 140, 135, 78]
+  n_ayar: 2186
+  n_test: 1093
+  rps_temel: 0.20295
+  rps_baglam: 0.20311
+  en_iyi_ayar_beta_rest: -0.01
+  en_iyi_ayar_beta_europe: 0.0
+  not: "Görülmemiş maçlarda dinlenme günü farkı RPS'i iyileştirmedi (+0.00016); faktör açıklayıcı bırakıldı."

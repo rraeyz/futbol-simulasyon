@@ -325,19 +325,47 @@ else:
 
 with st.container(border=True):
     st.markdown("**Katman 3 — Bağlam faktörleri ablasyonu (dinlenme günü + Avrupa fikstürü)**")
+    saved_ctx = context.saved_status()
+    olcum_ctx = saved_ctx.get("olcum") or {}
+    if olcum_ctx:
+        st.caption(
+            f"Son kayan pencere ölçümü ({olcum_ctx.get('n_ayar', 0)} ayar / "
+            f"{olcum_ctx.get('n_test', 0)} test): "
+            f"RPS {ui.fmt_num(olcum_ctx.get('rps_temel'), 5)} → "
+            f"{ui.fmt_num(olcum_ctx.get('rps_baglam'), 5)} · "
+            f"Durum: **{'Aktif' if saved_ctx.get('enabled') else 'Kapalı (açıklayıcı)'}**. "
+            f"{olcum_ctx.get('not', '')}"
+        )
     if not ctx_ab["ready"]:
-        st.caption(f"{ctx_ab['n']} / {ctx_ab['min_matches']} maç · {ctx_ab['reason']}")
+        st.caption(f"Kilitli tahmin günlüğü: {ctx_ab['n']} / {ctx_ab['min_matches']} maç.")
     elif ctx_ab["improved"]:
         st.success(
-            f"Görülmemiş maçlarda RPS {ui.fmt_num(ctx_ab['rps_test_raw'], 4)} → "
+            f"Kilitli tahminlerde RPS {ui.fmt_num(ctx_ab['rps_test_raw'], 4)} → "
             f"{ui.fmt_num(ctx_ab['rps_test_ctx'], 4)} iyileşti "
             f"(dinlenme={ctx_ab['beta_rest']:+.3f}, Avrupa={ctx_ab['beta_europe']:+.3f})."
         )
     else:
         st.caption(
-            f"{ctx_ab['n']} maç ölçüldü (RPS {ui.fmt_num(ctx_ab['rps_test_raw'], 4)} → "
+            f"Kilitli tahminlerde {ctx_ab['n']} maç ölçüldü (RPS {ui.fmt_num(ctx_ab['rps_test_raw'], 4)} → "
             f"{ui.fmt_num(ctx_ab['rps_test_ctx'], 4)}). {ctx_ab['reason']}"
         )
+    if st.button("Geçmiş veride bağlam ablasyonunu ölç", key="run_ctx_ablation"):
+        with st.spinner("Geçmiş maçlarda kayan pencere bağlam ablasyonu ölçülüyor…"):
+            wf_res = context.walk_forward_ablation(conn, save=True)
+        if not wf_res["ready"]:
+            st.info(wf_res["reason"])
+        elif wf_res["improved"]:
+            st.success(
+                f"Bağlam katmanı açıldı (RPS {ui.fmt_num(wf_res['rps_test_raw'], 5)} → "
+                f"{ui.fmt_num(wf_res['rps_test_ctx'], 5)})."
+            )
+        else:
+            st.info(
+                f"Ölçüm tamamlandı ({wf_res['n']} maç, RPS {ui.fmt_num(wf_res['rps_test_raw'], 5)} → "
+                f"{ui.fmt_num(wf_res['rps_test_ctx'], 5)}); görülmemiş maçlarda iyileşmediği için "
+                "açıklayıcı bırakıldı."
+            )
+        st.rerun()
 
 st.download_button(
     "📄 Açık Performans Karnesini indir (Markdown)",

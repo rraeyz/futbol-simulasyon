@@ -250,7 +250,15 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
                     or "{}"
                 )
             except Exception as e:
-                out["hatalar"].append(f"ESPN {code} {day}: {type(e).__name__}: {e}")
+                msg = f"ESPN {code} {day}: {type(e).__name__}: {e}"
+                out["hatalar"].append(msg)
+                if any(tok in str(e) for tok in ("403", "429", "Access Denied", "Forbidden")):
+                    out["hatalar"].append(
+                        "ESPN erişim/hız sınırı (403/429) döndürdü; kalan ligler durduruldu."
+                    )
+                    conn.commit()
+                    out["sure_sn"] = round(time.monotonic() - started, 2)
+                    return backup.finish(out)
                 continue
             for ev in board.get("events") or []:
                 if control.should_stop():
@@ -308,6 +316,13 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
                     )
                 except Exception as e:
                     out["hatalar"].append(f"ESPN {code} mac {ev['id']}: {type(e).__name__}: {e}")
+                    if any(tok in str(e) for tok in ("403", "429", "Access Denied", "Forbidden")):
+                        out["hatalar"].append(
+                            "ESPN erişim/hız sınırı (403/429) döndürdü; kalan maçlar durduruldu."
+                        )
+                        conn.commit()
+                        out["sure_sn"] = round(time.monotonic() - started, 2)
+                        return backup.finish(out)
                     continue
                 for roster in summary.get("rosters") or []:
                     team_id = ids.get(roster.get("homeAway"))
