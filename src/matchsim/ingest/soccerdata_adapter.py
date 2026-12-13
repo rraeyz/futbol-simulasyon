@@ -47,7 +47,6 @@ UNDERSTAT_LEAGUES = {
     "ITA-Serie A": 135,
     "GER-Bundesliga": 78,
     "FRA-Ligue 1": 61,
-    "RUS-Premier League": 235,
 }
 UNDERSTAT_SLUGS = {
     "ENG-Premier League": "EPL",
@@ -55,7 +54,6 @@ UNDERSTAT_SLUGS = {
     "ITA-Serie A": "Serie_A",
     "GER-Bundesliga": "Bundesliga",
     "FRA-Ligue 1": "Ligue_1",
-    "RUS-Premier League": "RFPL",
 }
 _BROWSER_BATCH_USED = 0
 
@@ -101,7 +99,8 @@ def _browser_candidates(conn: sqlite3.Connection, source: str, info: dict, games
     cfg = _cfg()
     if info["id"] not in cfg.get("browser_leagues", [203, 39, 140, 78, 135, 61, 2, 3]):
         return []
-    limit = min(20, max(1, int(cfg.get("browser_batch_limit", 20))))
+    raw_limit = int(cfg.get("browser_batch_limit", 20))
+    limit = 10**9 if raw_limit <= 0 else raw_limit
     use_empty_cache = _use_scanned_empty_cache()
     cutoff = _date_cutoff()
     enriched = []
@@ -475,9 +474,15 @@ def load_understat_xg(conn: sqlite3.Connection) -> dict:
                 records.extend(_understat_embedded(name, s))
             except Exception as e:
                 errors.append(f"{name}: {type(e).__name__}: {e}")
+                if isinstance(e, ValueError) or "JSONDecodeError" in type(e).__name__:
+                    break
         if not records:
-            head = [f"Understat soccerdata: {reader_error}"] if reader_error else []
-            return {"hatalar": [*head, *(errors or ["Understat: boş yanıt"])]}
+            first_err = (
+                errors[0]
+                if errors
+                else (f"Understat soccerdata: {reader_error}" if reader_error else "Understat: boş yanıt")
+            )
+            return {"hatalar": [first_err]}
     else:
         records = df.reset_index().to_dict("records")
     out = {"xg": 0, "eslesmeyen": []}

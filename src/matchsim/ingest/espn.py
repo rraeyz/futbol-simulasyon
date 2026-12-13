@@ -1,5 +1,5 @@
-"""ESPN (site.api.espn.com, anahtarsiz, kotasiz): 23 lig ve Avrupa kupasinda ilk 11, yedekler ve oyuncu
-istatistikleri (bitmis maclar).
+"""ESPN (site.api.espn.com, anahtarsiz, kotasiz): 42 lig, ulusal kupa ve Avrupa turnuvasinda ilk 11,
+yedekler, skorlar ve oyuncu istatistikleri (bitmis maclar).
 
 Yalnizca bosluklari doldurur, var olan veriyle cakismaz:
 - Mac eklenmez; ESPN maci var olan maca (iki takim + 1 gun) baglanir, bulunamazsa atlanir.
@@ -46,14 +46,33 @@ LEAGUES = {
     "bel.1": 144,
     "sco.1": 179,
     "gre.1": 197,
+    "aut.1": 218,
+    "sui.1": 207,
+    "den.1": 119,
+    "nor.1": 103,
+    "swe.1": 113,
+    "cze.1": 345,
+    "rou.1": 283,
+    "rus.1": 235,
+    "ksa.1": 307,
+    "mex.1": 262,
+    "jpn.1": 98,
     "bra.1": 71,
     "usa.1": 253,
     "arg.1": 128,
     "uefa.champions": 2,
     "uefa.europa": 3,
     "uefa.europa.conf": 848,
+    "eng.fa": 45,
+    "esp.copa_del_rey": 143,
+    "ger.dfb_pokal": 81,
+    "ita.coppa_italia": 137,
+    "fra.coupe_de_france": 66,
+    "conmebol.libertadores": 13,
+    "uefa.nations": 5,
+    "fifa.world": 1,
 }
-SINGLE_YEAR = {71, 253, 128}  # sezonu takvim yili olan ligler
+SINGLE_YEAR = {71, 253, 128, 103, 113, 98, 13, 1}  # sezonu takvim yili olan lig/turnuvalar
 LEAGUE_LABELS = {
     "tur.1": "Süper Lig",
     "tur.2": "TFF 1. Lig",
@@ -74,12 +93,29 @@ LEAGUE_LABELS = {
     "aut.1": "Avusturya Bundesliga",
     "sui.1": "İsviçre Süper Ligi",
     "gre.1": "Yunanistan Süper Ligi",
+    "den.1": "Danimarka Superliga",
+    "nor.1": "Norveç Eliteserien",
+    "swe.1": "İsveç Allsvenskan",
+    "cze.1": "Çekya 1. Ligi",
+    "rou.1": "Romanya Liga 1",
+    "rus.1": "Rusya Premier Ligi",
+    "ksa.1": "Suudi Pro Lig",
+    "mex.1": "Meksika Liga MX",
+    "jpn.1": "Japonya J1 League",
     "bra.1": "Brasileirão",
     "usa.1": "MLS",
     "arg.1": "Arjantin Primera",
     "uefa.champions": "Şampiyonlar Ligi",
     "uefa.europa": "Avrupa Ligi",
     "uefa.europa.conf": "Konferans Ligi",
+    "eng.fa": "İngiltere FA Cup",
+    "esp.copa_del_rey": "İspanya Copa del Rey",
+    "ger.dfb_pokal": "Almanya DFB-Pokal",
+    "ita.coppa_italia": "İtalya Coppa Italia",
+    "fra.coupe_de_france": "Fransa Coupe de France",
+    "conmebol.libertadores": "Copa Libertadores",
+    "uefa.nations": "UEFA Uluslar Ligi",
+    "fifa.world": "FIFA Dünya Kupası",
 }
 HEADERS = {
     "User-Agent": (
@@ -223,7 +259,8 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
         "sure_sn": 0.0,
     }
     selected = set(cfg.get("leagues", list(LEAGUES)))
-    limit = min(500, max(1, int(cfg.get("batch_limit", 20))))
+    raw_limit = int(cfg.get("batch_limit", 20))
+    limit = 10**9 if raw_limit <= 0 else raw_limit
     details = cfg.get("details", "lineup_stats") == "lineup_stats"
     for code, league in LEAGUES.items():
         if control.should_stop():

@@ -201,7 +201,7 @@ with tab_src:
                 st.rerun()
 
     espn_on = st.toggle(
-        "ESPN kaynağını kullan (20 lig ve Avrupa kupaları: ilk 11 ve oyuncu istatistiği)",
+        f"ESPN kaynağını kullan ({len(espn.LEAGUES)} lig ve kupa: ilk 11 ve oyuncu istatistiği)",
         espn.enabled(),
         key="cfg_espn_enabled",
         help="Günlük güncellemede bitmiş maçların eksik ilk 11'i ve oyuncu istatistiği ESPN'den doldurulur "
@@ -292,17 +292,24 @@ with tab_src:
             saved("espn.details", detail_value)
         batch = st.number_input(
             "ESPN tek seferlik maç sınırı",
-            1,
-            500,
-            int(espn_cfg.get("batch_limit", 20)),
+            min_value=0,
+            max_value=None,
+            value=max(0, int(espn_cfg.get("batch_limit", 20))),
+            step=10,
             key="espn_batch_limit",
             help=(
                 "Bir veri güncellemesi başlattığınızda yerel diskte önbelleği bulunmayan en fazla kaç "
-                "yeni maçın ayrıntılı kadro/istatistiğinin indirileceğini sınırlar. Daha önce indirilmiş "
-                "maçlar bu sınıra sayılmaz; biten maçların skorları ise bu sınıra takılmadan her zaman "
+                "yeni maçın ayrıntılı kadro/istatistiğinin indirileceğini belirler (0 = sınırsız). "
+                "Daha önce indirilmiş maçlar bu sınıra sayılmaz; biten maçların skorları ise her zaman "
                 "güncellenir."
             ),
         )
+        if batch == 0 or batch > 200:
+            st.warning(
+                "Yüksek veya sınırsız ESPN maç sınırı çok sayıda ağ isteği oluşturabilir ve geçici "
+                "hız sınırına (429/403) takılabilir; işlem sırasında 'Güncellemeyi durdur' ile "
+                "istediğiniz an kesebilirsiniz."
+            )
         if batch != espn_cfg.get("batch_limit", 20):
             saved("espn.batch_limit", int(batch))
     sd_on = st.toggle(
@@ -373,11 +380,12 @@ with tab_src:
                     "understat_leagues", list(soccerdata_adapter.UNDERSTAT_LEAGUES.values())
                 )
                 st.caption(
-                    "Not: Understat sitesi yalnızca 6 lig yayınlar (İngiltere, İspanya, İtalya, Almanya, "
-                    "Fransa, Rusya). Süper Lig xG ve şut verisi FBref, API-Football ve şut vekilinden gelir."
+                    "Not: Understat yalnızca Avrupa'nın 5 büyük ligini yayınlar (İngiltere, İspanya, "
+                    "İtalya, Almanya, Fransa). Süper Lig xG ve şut verisi FBref, API-Football ve "
+                    "şut vekilinden gelir."
                 )
                 us_picked = st.multiselect(
-                    "Understat ligleri (xG — sitedeki tüm 6 lig)",
+                    "Understat ligleri (xG — Avrupa 5 büyük lig)",
                     us_keys,
                     default=[k for k in us_keys if soccerdata_adapter.UNDERSTAT_LEAGUES[k] in us_default_ids],
                     format_func=lambda k: ui.soccerdata_league_label(k, None),
@@ -488,11 +496,20 @@ with tab_src:
                 saved("soccerdata.browser_leagues", browser_ids)
             browser_batch = st.number_input(
                 "Tarayıcı tek seferlik maç sınırı",
-                1,
-                20,
-                min(20, int(sd_cfg.get("browser_batch_limit", 20))),
+                min_value=0,
+                max_value=None,
+                value=max(0, int(sd_cfg.get("browser_batch_limit", 20))),
+                step=10,
                 key="browser_batch_limit",
+                help="WhoScored ve FBref tarayıcı taramasında tek seferde en fazla kaç yeni maç "
+                "açılacağını belirler (0 = sınırsız).",
             )
+            if browser_batch == 0 or browser_batch > 25:
+                st.warning(
+                    "Tarayıcı tabanlı kaynaklarda yüksek veya sınırsız değer uzun bekleme süresine "
+                    "ya da geçici site doğrulamasına yol açabilir; 'Güncellemeyi durdur' ile istediğiniz "
+                    "an kesip alınan verileri kaydedebilirsiniz."
+                )
             if browser_batch != sd_cfg.get("browser_batch_limit", 20):
                 saved("soccerdata.browser_batch_limit", int(browser_batch))
             ec1, ec2 = st.columns([3, 2], vertical_alignment="center")

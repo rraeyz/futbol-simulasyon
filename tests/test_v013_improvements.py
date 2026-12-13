@@ -138,3 +138,13 @@ def test_self_learn_fit_model_params_uses_elo_run_cleanly(tmp_path, monkeypatch)
     # Yetersiz macla bile hata vermeden temiz dict donmeli
     res = self_learn.fit_model_params(conn, min_matches=150)
     assert res["enabled"] is False and "date_utc" in res
+
+
+def test_espn_42_competitions_and_no_hard_cap_and_understat_no_rus():
+    from matchsim.ingest import espn, soccerdata_adapter
+
+    assert len(espn.LEAGUES) >= 42
+    for code in ("aut.1", "sui.1", "den.1", "ksa.1", "eng.fa", "uefa.nations", "fifa.world"):
+        assert code in espn.LEAGUES and code in espn.LEAGUE_LABELS
+    assert "RUS-Premier League" not in soccerdata_adapter.UNDERSTAT_LEAGUES
+    assert len(soccerdata_adapter.UNDERSTAT_LEAGUES) == 5
