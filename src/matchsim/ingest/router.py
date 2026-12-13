@@ -263,6 +263,16 @@ class Routed:
     def player_stats(self, fid):
         return call(self.conn, "player_stats", "player_stats", fid)
 
+    @property
+    def raw_dir(self):
+        return ApiFootball(self.conn).raw_dir
+
+    def match(self, fid, cache: bool = True, bulk: bool = False, patient: bool = True):
+        return call(self.conn, "player_stats", "match", fid, cache=cache, bulk=bulk, patient=patient)
+
+    def injuries(self, fid):
+        return call(self.conn, "lineups", "injuries", fid)
+
     def odds(self, fid):
         return call(self.conn, "odds", "odds", fid)
 

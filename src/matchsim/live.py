@@ -227,7 +227,15 @@ def fetch_espn_live(
             ev["home_team_id"] = hid
             ev["away_team_id"] = aid
             ev["match_id"] = mid
+            # Canli taramadan gelen biten mac skorlarini veritabanina da isle (veri bosa gitmesin)
+            if mid is not None and ev["state"] == "post":
+                conn.execute(
+                    "UPDATE matches SET home_goals = ?, away_goals = ?, status = 'FT'"
+                    " WHERE id = ? AND home_goals IS NULL",
+                    (int(ev["home_goals"]), int(ev["away_goals"]), mid),
+                )
             items.append(ev)
+    conn.commit()
     items.sort(key=lambda x: (x["state"] != "in", x["kickoff_utc"]))
     return items, errors
 
@@ -336,6 +344,11 @@ def simulate_live_match(
         "lambda_away": p.lambda_away,
         "tiers": p.tiers,
         "1x2": {"1": p_home, "X": p_draw, "2": p_away},
+        "double_chance": {
+            "1X": p_home + p_draw,
+            "12": p_home + p_away,
+            "X2": p_draw + p_away,
+        },
         "over_under": over_under,
         "btts": {"var": p_btts, "yok": 1.0 - p_btts},
         "exp_goals": exp_goals,

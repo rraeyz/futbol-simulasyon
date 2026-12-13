@@ -88,21 +88,22 @@ def player_values(
     rows = conn.execute(
         "SELECT s.player_id, coalesce(s.position, p.position), m.kickoff_utc, s.minutes,"
         " coalesce(s.rating, ? + ? * s.rating_ws),"
-        " coalesce(s.goals, 0), coalesce(s.assists, 0), coalesce(s.shots_on_target, 0)"
+        " coalesce(s.goals, 0), coalesce(s.assists, 0), coalesce(s.shots_on_target, 0), s.xg"
         " FROM player_match_stats s JOIN matches m ON m.id = s.match_id JOIN players p ON p.id = s.player_id"
         f" WHERE m.kickoff_utc < ? AND m.kickoff_utc >= ? AND s.minutes > 0{where}",
         (a0, b0, before_utc, since, *args),
     ).fetchall()
     agg = defaultdict(lambda: np.zeros(4))  # agirlikli dakika, puan*dakika, puanli dakika, hucum
     pos_of: dict[int, str] = {}
-    for pid, pos, ko, mins, rating, g, a, sot in rows:
+    for pid, pos, ko, mins, rating, g, a, sot, pxg in rows:
         w = np.exp(-xi * (t0 - datetime.fromisoformat(ko)).days)
         v = agg[pid]
         v[0] += w * mins
         if rating is not None:
             v[1] += w * rating * mins
             v[2] += w * mins
-        v[3] += w * (g + a + 0.3 * sot)
+        att_contrib = (0.5 * g + 0.5 * float(pxg) + a + 0.2 * sot) if pxg is not None else (g + a + 0.3 * sot)
+        v[3] += w * att_contrib
         if pos:
             pos_of[pid] = pos
     # mevki ortalamalari (shrinkage hedefi)

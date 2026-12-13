@@ -95,6 +95,18 @@ def enabled() -> bool:
     return bool((config.settings().get("espn") or {}).get("enabled", False))
 
 
+WINDOW_OPTIONS = (
+    "Son 7 gün + gelecek fikstür",
+    "Son 30 gün + gelecek fikstür",
+    "Son 90 gün",
+    "Son 1 yıl",
+    "Son 2 yıl",
+    "Son 3 yıl",
+    "Tüm aktif sezon",
+    "Özel gün aralığı",
+)
+
+
 def _date_range(today: date, league: int, cfg: dict) -> tuple[date, date]:
     window = cfg.get("window", "Son 30 gün + gelecek fikstür")
     if window == "Tüm aktif sezon":
@@ -102,8 +114,14 @@ def _date_range(today: date, league: int, cfg: dict) -> tuple[date, date]:
             return date(today.year, 1, 1), date(today.year, 12, 31)
         season = season_start(today)
         return date(season, 7, 1), date(season + 1, 6, 30)
-    if window == "Son 90 gün":
-        return today - timedelta(days=90), today
+    fixed_days = {
+        "Son 90 gün": 90,
+        "Son 1 yıl": 365,
+        "Son 2 yıl": 730,
+        "Son 3 yıl": 1095,
+    }
+    if window in fixed_days:
+        return today - timedelta(days=fixed_days[window]), today
     past = (
         7 if window == "Son 7 gün + gelecek fikstür"
         else 30 if window == "Son 30 gün + gelecek fikstür"
@@ -224,14 +242,29 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
         if not teams:
             continue
         start, end = _date_range(today, league, cfg)
-        days = sorted({
-            date.fromisoformat(kickoff[:10])
-            for (kickoff,) in conn.execute(
-                "SELECT kickoff_utc FROM matches WHERE competition = ? "
-                "AND kickoff_utc >= ? AND kickoff_utc < ?",
+        # Zaten hem skoru hem 2 takimin kadrosu tamamlanmis eski gunleri tekrar okuma (hizli artimli tarama)
+        if details:
+            day_rows = conn.execute(
+                """SELECT DISTINCT substr(m.kickoff_utc, 1, 10)
+                   FROM matches m
+                   WHERE m.competition = ?
+                     AND m.kickoff_utc >= ? AND m.kickoff_utc < ?
+                     AND (
+                         m.home_goals IS NULL
+                         OR (SELECT count(DISTINCT l.team_id) FROM lineups l WHERE l.match_id = m.id) < 2
+                     )""",
                 (league, start.isoformat(), (end + timedelta(days=1)).isoformat()),
-            )
-        })
+            ).fetchall()
+        else:
+            day_rows = conn.execute(
+                """SELECT DISTINCT substr(m.kickoff_utc, 1, 10)
+                   FROM matches m
+                   WHERE m.competition = ?
+                     AND m.kickoff_utc >= ? AND m.kickoff_utc < ?
+                     AND m.home_goals IS NULL""",
+                (league, start.isoformat(), (end + timedelta(days=1)).isoformat()),
+            ).fetchall()
+        days = sorted({date.fromisoformat(r[0]) for r in day_rows if r[0]}, reverse=True)
         for day in days:
             if control.should_stop():
                 break
@@ -274,17 +307,7 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
                 if match_id is None:
                     continue
                 completed = ev.get("status", {}).get("type", {}).get("completed")
-                wanted = backup.wanted(conn, match_id, (ids["home"], ids["away"]), "espn")
-                if details and (not completed or not wanted):
-                    continue
-                if not details and conn.execute(
-                    "SELECT 1 FROM matches WHERE id = ? AND home_goals IS NOT NULL", (match_id,)
-                ).fetchone():
-                    continue
-                summary_cached = _is_cached_summary(ev["id"])
-                if details and completed and not summary_cached and out["ag_istegi"] >= limit:
-                    continue
-                out["tarayilan_mac"] += 1
+                # Biten macin eksik skorunu kadro/limit kosuluna bakmadan her zaman kaydet
                 if completed:
                     scores = {c["homeAway"]: c.get("score") for c in ev["competitions"][0]["competitors"]}
                     try:
@@ -292,16 +315,20 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
                     except (TypeError, ValueError, KeyError):
                         hg = ag = None
                     if hg is not None and ag is not None:
-                        conn.execute(
+                        cur = conn.execute(
                             "UPDATE matches SET home_goals = ?, away_goals = ?, status = 'FT'"
                             " WHERE id = ? AND home_goals IS NULL",
                             (hg, ag, match_id),
                         )
-                        out["skor"] += 1
-                if not details or not completed:
-                    if out["tarayilan_mac"] % 10 == 0:
-                        conn.commit()
+                        if cur.rowcount:
+                            out["skor"] += 1
+                wanted = backup.wanted(conn, match_id, (ids["home"], ids["away"]), "espn")
+                if not details or not completed or not wanted:
                     continue
+                summary_cached = _is_cached_summary(ev["id"])
+                if not summary_cached and out["ag_istegi"] >= limit:
+                    continue
+                out["tarayilan_mac"] += 1
                 if not summary_cached:
                     out["ag_istegi"] += 1
                 try:

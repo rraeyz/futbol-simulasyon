@@ -77,9 +77,17 @@ def _lines(r: dict) -> list[str]:
         else f"Sonuç modelin favorisi değildi: {OUTCOME_TEXT[o]} ({_pct(r['p_outcome'])} verilmişti)."
     )
     out = [first]
-    better = r["rps"] < r["rps_naive"]
-    than = "iyi" if better else "kötü"
-    out.append(f"RPS {_num(r['rps'], 3)} (eşit olasılıklı tahminden {than}; küçük daha iyi).")
+    rps_val = float(r["rps"])
+    grade = (
+        "mükemmel"
+        if rps_val <= 0.10
+        else "iyi"
+        if rps_val <= 0.18
+        else "orta"
+        if rps_val <= 0.25
+        else "zayıf"
+    )
+    out.append(f"RPS {_num(rps_val, 3)} ({grade}; genel referans 0,222, küçük daha iyi).")
     if "over25" in r:
         x = r["over25"]
         side = "Üst" if x["actual"] else "Alt"

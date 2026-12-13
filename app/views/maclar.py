@@ -826,17 +826,26 @@ def match_screen(sim_id: int):
         f'<div class="ms-big">{ui.logo(h)}<div>{html.escape(h["name"])}</div>'
         f"{ui.badge(*res['tiers']['home'])}</div>"
     )
+    rv = service.match_review(conn, res)
     eh, ea = res["markets"]["exp_goals"]
-    c2.html(
-        f'<div class="ms-big"><div class="ms-muted">{service.MATCH_TYPES[res["match_type"]]}</div>'
-        f'<div style="font-size:2rem">{eh:.1f} – {ea:.1f}</div>'.replace(".", ",")
-        + f'<div class="ms-muted">beklenen gol · {ui.local_time(res["kickoff_utc"])}</div></div>'
-    )
+    if rv:
+        mtype_lbl = service.MATCH_TYPES[res["match_type"]]
+        c2.html(
+            f'<div class="ms-big"><div class="ms-muted">✅ Maç Bitti · {mtype_lbl}</div>'
+            f'<div style="font-size:2.3rem;color:#22c55e">{rv["score"][0]} – {rv["score"][1]}</div>'
+            + f'<div class="ms-muted">Model ön-tahmini: {eh:.1f} – {ea:.1f} gol · '.replace(".", ",")
+            + f'{ui.local_time(res["kickoff_utc"])}</div></div>'
+        )
+    else:
+        c2.html(
+            f'<div class="ms-big"><div class="ms-muted">{service.MATCH_TYPES[res["match_type"]]}</div>'
+            f'<div style="font-size:2rem">{eh:.1f} – {ea:.1f}</div>'.replace(".", ",")
+            + f'<div class="ms-muted">beklenen gol · {ui.local_time(res["kickoff_utc"])}</div></div>'
+        )
     c3.html(
         f'<div class="ms-big">{ui.logo(a)}<div>{html.escape(a["name"])}</div>'
         f"{ui.badge(*res['tiers']['away'])}</div>"
     )
-    rv = service.match_review(conn, res)
     if rv:
         with st.container(border=True):
             st.markdown(f"**Maç bitti: {rv['score'][0]} – {rv['score'][1]}.** Tahminle karşılaştırma:")

@@ -28,6 +28,8 @@ from matchsim.ingest.providers.base import ProviderError, QuotaExceededError
 
 LAST_FREE_JOB = config.DATA_DIR / "son_ucretsiz_guncelleme.json"
 LOCK_FILE = config.DATA_DIR / "guncelleme.lock"
+STATUS_FILE = config.DATA_DIR / "guncelleme_durum.json"
+CHECKPOINT_FILE = config.DATA_DIR / "kaynak_durum.json"
 log = logging.getLogger("matchsim.collector")
 FINISHED = store.FINISHED
 _free_job_lock = threading.Lock()
@@ -39,7 +41,105 @@ _free_job_state = {
     "step_total": 14,
     "report": None,
     "error": None,
+    "logs": [],
 }
+# Yakin zamanda basariyla cekilen agir arsiv kaynaklarini tekrar okumamak icin bekleme sureleri (saniye)
+_SKIP_COOLDOWN = {
+    "milli": 6 * 3600,
+    "kulup": 20 * 60,
+    "fikstur": 20 * 60,
+    "sampiyonlar_ligi": 30 * 60,
+    "beyondelo": 30 * 60,
+}
+
+
+def _status_path() -> Path:
+    return config.DATA_DIR / "guncelleme_durum.json"
+
+
+def _checkpoint_path() -> Path:
+    return config.DATA_DIR / "kaynak_durum.json"
+
+
+def _load_checkpoints() -> dict:
+    p = _checkpoint_path()
+    if not p.exists():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_checkpoints(data: dict) -> None:
+    p = _checkpoint_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _source_signature(name: str) -> str:
+    cfg = config.settings()
+    if name in ("kulup", "fikstur"):
+        return json.dumps(cfg.get("free_sources") or {}, sort_keys=True)
+    if name == "espn_kadro":
+        return json.dumps(cfg.get("espn") or {}, sort_keys=True)
+    if name in ("understat_xg", "whoscored", "whoscored_eksik", "fbref", "sofascore"):
+        return json.dumps(cfg.get("soccerdata") or {}, sort_keys=True)
+    return "default"
+
+
+def _should_skip_recent(name: str, checkpoints: dict, force_full: bool) -> bool:
+    if force_full or name not in _SKIP_COOLDOWN:
+        return False
+    rec = checkpoints.get(name)
+    if not isinstance(rec, dict):
+        return False
+    if rec.get("sig") != _source_signature(name):
+        return False
+    try:
+        dt = datetime.fromisoformat(str(rec.get("utc", "")).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return (datetime.now(UTC) - dt).total_seconds() < _SKIP_COOLDOWN[name]
+
+
+def _write_shared_status(
+    *,
+    running: bool,
+    step: str = "",
+    step_index: int = 0,
+    step_total: int = 14,
+    stopping: bool = False,
+    logs: list[str] | None = None,
+) -> None:
+    p = _status_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "pid": os.getpid(),
+        "updated_utc": datetime.now(UTC).isoformat(timespec="seconds"),
+        "running": bool(running),
+        "stopping": bool(stopping),
+        "step": step,
+        "step_index": int(step_index),
+        "step_total": int(step_total),
+        "logs": list(logs or [])[-150:],
+    }
+    try:
+        p.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _append_log(line: str) -> list[str]:
+    ts = datetime.now().strftime("%H:%M:%S")
+    entry = f"[{ts}] {line}"
+    with _free_job_lock:
+        logs = list(_free_job_state.get("logs") or [])
+        logs.append(entry)
+        logs = logs[-150:]
+        _free_job_state["logs"] = logs
+        return list(logs)
 
 
 @contextmanager
@@ -197,7 +297,7 @@ def _api_football_step(conn: sqlite3.Connection) -> dict:
     return daily_job(conn, router.Routed(conn))
 
 
-def free_job(conn: sqlite3.Connection) -> dict:
+def free_job(conn: sqlite3.Connection, force_full: bool = False) -> dict:
     """Acik kaynaklardan veri guncellemesi: kulup, milli, fikstur, UEFA, API-Football, ESPN, soccerdata."""
     if not _free_job_state["running"]:
         control.reset_stop()
@@ -205,7 +305,13 @@ def free_job(conn: sqlite3.Connection) -> dict:
         if not acquired:
             return {"stopped": "Başka bir veri güncellemesi zaten çalışıyor; tamamlanması bekleniyor."}
         soccerdata_adapter.reset_browser_batch()
+        checkpoints = _load_checkpoints()
         report = {}
+        with _free_job_lock:
+            _free_job_state["logs"] = []
+        logs = _append_log(
+            "Veri güncellemesi başladı" + (" (tam yeniden tarama)" if force_full else " (artımlı hızlı mod)")
+        )
         steps = (
             ("kulup", "Kulüp sonuçları (football-data.co.uk)", free_sources.load_football_data_uk),
             ("milli", "Milli maçlar", free_sources.load_international),
@@ -222,63 +328,116 @@ def free_job(conn: sqlite3.Connection) -> dict:
             ("espn_kadro", "ESPN kadroları", espn.load_lineups),
             ("sofascore", "Sofascore skorları", soccerdata_adapter.load_sofascore),
         )
-        for idx, (name, label, fn) in enumerate(steps, 1):
-            if control.should_stop():
-                report["stopped"] = "Durdurma isteği alındı; tamamlanan adımlar kaydedildi."
-                break
-            with _free_job_lock:
-                _free_job_state.update(step=label, step_index=idx, step_total=len(steps))
-            try:
-                report[name] = fn(conn)
-            except InterruptedError:
-                report["stopped"] = f"'{label}' adımında durduruldu; tamamlanan kayıtlar kaydedildi."
-                break
-            except Exception as e:  # ag hatasi toplayiciyi durdurmasin; bir sonraki gun yeniden denenir
-                log.warning("%s sonuclari alinamadi: %s", name, e)
-                # requests hatalari adresi (bazi kaynaklarda anahtar) icerir: ekrana yalnizca turu yazilir
-                report[name] = "HATA: " + (str(e) if isinstance(e, RuntimeError) else type(e).__name__)
-        if not control.should_stop():
-            try:
-                from matchsim.eval import lineup_calibration
-
-                lc = lineup_calibration.status(conn, run_if_missing=True)
-                if lc.get("ready_leagues"):
-                    report["kadro_ablasyon"] = {
-                        "hazir_lig": len(lc["ready_leagues"]),
-                        "etkin": lc["enabled"],
-                        "yontem": lc["method"],
-                    }
-            except Exception as e:
-                log.warning("kadro ablasyon kontrolu basarisiz: %s", e)
-        LAST_FREE_JOB.parent.mkdir(parents=True, exist_ok=True)
-        LAST_FREE_JOB.write_text(
-            json.dumps(
-                {
-                    "utc": datetime.now(UTC).isoformat(timespec="seconds"),
-                    "report": report,
-                    "eslesmeyen_takimlar": unmatched_teams(report),
-                },
-                default=str,
-            ),
-            encoding="utf-8",
+        _write_shared_status(
+            running=True, step="Başlatılıyor…", step_index=0, step_total=len(steps), logs=logs
         )
-        return report
+        try:
+            for idx, (name, label, fn) in enumerate(steps, 1):
+                if control.should_stop():
+                    report["stopped"] = "Durdurma isteği alındı; tamamlanan adımlar kaydedildi."
+                    logs = _append_log("⏹️ Durdurma isteğiyle işlem kesildi; tamamlananlar kaydedildi.")
+                    break
+                with _free_job_lock:
+                    _free_job_state.update(step=label, step_index=idx, step_total=len(steps))
+                if _should_skip_recent(name, checkpoints, force_full):
+                    report[name] = {}
+                    logs = _append_log(f"⏭️ {label}: kısa süre önce güncellendi, atlandı.")
+                    _write_shared_status(
+                        running=True, step=label, step_index=idx, step_total=len(steps), logs=logs
+                    )
+                    continue
+                logs = _append_log(f"▶ ({idx}/{len(steps)}) {label}…")
+                _write_shared_status(
+                    running=True, step=label, step_index=idx, step_total=len(steps), logs=logs
+                )
+                t0 = time.monotonic()
+                try:
+                    res_step = fn(conn)
+                    report[name] = res_step
+                    dt_s = time.monotonic() - t0
+                    checkpoints[name] = {
+                        "utc": datetime.now(UTC).isoformat(timespec="seconds"),
+                        "sig": _source_signature(name),
+                    }
+                    summary = (
+                        ", ".join(
+                            f"{k}={v}"
+                            for k, v in res_step.items()
+                            if isinstance(v, int) and v > 0
+                        )
+                        if isinstance(res_step, dict)
+                        else str(res_step)
+                    )
+                    logs = _append_log(
+                        f"✅ {label} ({dt_s:.1f} sn)" + (f": {summary}" if summary else ": yeni kayıt yok")
+                    )
+                except InterruptedError:
+                    report["stopped"] = f"'{label}' adımında durduruldu; tamamlanan kayıtlar kaydedildi."
+                    logs = _append_log(f"⏹️ '{label}' adımında durduruldu.")
+                    break
+                except Exception as e:  # ag hatasi toplayiciyi durdurmasin; bir sonraki gun yeniden denenir
+                    log.warning("%s sonuclari alinamadi: %s", name, e)
+                    # requests hatalari adresi (bazi kaynaklarda anahtar) icerir: ekrana yalnizca turu yazilir
+                    err_txt = str(e) if isinstance(e, RuntimeError) else type(e).__name__
+                    report[name] = "HATA: " + err_txt
+                    logs = _append_log(f"⚠️ {label} hatası: {err_txt}")
+                _write_shared_status(
+                    running=True, step=label, step_index=idx, step_total=len(steps), logs=logs
+                )
+            _save_checkpoints(checkpoints)
+            if not control.should_stop():
+                try:
+                    from matchsim.eval import lineup_calibration
+
+                    lc = lineup_calibration.status(conn, run_if_missing=True)
+                    if lc.get("ready_leagues"):
+                        report["kadro_ablasyon"] = {
+                            "hazir_lig": len(lc["ready_leagues"]),
+                            "etkin": lc["enabled"],
+                            "yontem": lc["method"],
+                        }
+                except Exception as e:
+                    log.warning("kadro ablasyon kontrolu basarisiz: %s", e)
+            LAST_FREE_JOB.parent.mkdir(parents=True, exist_ok=True)
+            LAST_FREE_JOB.write_text(
+                json.dumps(
+                    {
+                        "utc": datetime.now(UTC).isoformat(timespec="seconds"),
+                        "report": report,
+                        "eslesmeyen_takimlar": unmatched_teams(report),
+                    },
+                    default=str,
+                ),
+                encoding="utf-8",
+            )
+            logs = _append_log("🏁 Veri güncellemesi tamamlandı.")
+            return report
+        finally:
+            _write_shared_status(
+                running=False, step="", step_index=len(steps), step_total=len(steps), logs=logs
+            )
 
 
-def start_free_job() -> bool:
+def start_free_job(force_full: bool = False) -> bool:
     """Arka planda ücretsiz kaynak güncellemesini başlat; zaten çalışıyorsa False döndür."""
     with _free_job_lock:
         if _free_job_state["running"]:
             return False
         control.reset_stop()
         _free_job_state.update(
-            running=True, stopping=False, step="Başlatılıyor…", step_index=0, report=None, error=None
+            running=True,
+            stopping=False,
+            step="Başlatılıyor…",
+            step_index=0,
+            report=None,
+            error=None,
+            logs=[],
         )
 
     def worker() -> None:
         conn = repo.connect()
         try:
-            _free_job_state["report"] = free_job(conn)
+            _free_job_state["report"] = free_job(conn, force_full=force_full)
         except Exception as e:
             _free_job_state["error"] = f"{type(e).__name__}: {e}"
         finally:
@@ -302,7 +461,35 @@ def stop_free_job() -> None:
 
 def free_job_status() -> dict:
     with _free_job_lock:
-        return dict(_free_job_state)
+        st_local = dict(_free_job_state)
+    if st_local["running"]:
+        return st_local
+    # Baska bir surecte (ornegin arka plan toplayici) calisan guncellemeyi de gorunur kil
+    p = _status_path()
+    lock_p = config.DATA_DIR / "guncelleme.lock"
+    if p.exists():
+        try:
+            shared = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            shared = {}
+        if shared.get("logs") and not st_local.get("logs"):
+            st_local["logs"] = list(shared["logs"])
+        if shared.get("running") and lock_p.exists():
+            try:
+                dt = datetime.fromisoformat(str(shared.get("updated_utc", "")).replace("Z", "+00:00"))
+                if (datetime.now(UTC) - dt).total_seconds() < 1800:
+                    st_local.update(
+                        running=True,
+                        stopping=bool(shared.get("stopping")),
+                        step=str(shared.get("step") or "Arka plan güncellemesi çalışıyor…"),
+                        step_index=int(shared.get("step_index") or 0),
+                        step_total=int(shared.get("step_total") or 14),
+                        external=True,
+                        logs=list(shared.get("logs") or []),
+                    )
+            except ValueError:
+                pass
+    return st_local
 
 
 def last_report() -> dict | None:
@@ -407,6 +594,44 @@ def maybe_auto_update() -> bool:
         except ValueError:
             pass
     return start_free_job()
+
+
+_auto_learn_lock = threading.Lock()
+_auto_learn_running = False
+
+
+def maybe_auto_learn(interval_hours: int = 24) -> bool:
+    """Bilgisayar gece kapali kaldiysa bile gunduz acilista son oz-ogrenme 24 saatten eskiyse calistirir."""
+    global _auto_learn_running
+    from matchsim.eval import self_learn
+
+    with _auto_learn_lock:
+        if _auto_learn_running:
+            return False
+        rep = self_learn.last_report()
+        if rep and rep.get("date_utc"):
+            try:
+                dt = datetime.fromisoformat(str(rep["date_utc"]).replace("Z", "+00:00"))
+                if datetime.now(UTC) - dt < timedelta(hours=max(1, int(interval_hours))):
+                    return False
+            except ValueError:
+                pass
+        _auto_learn_running = True
+
+    def _worker() -> None:
+        global _auto_learn_running
+        conn = repo.connect()
+        try:
+            self_learn.run_all(conn)
+        except Exception as e:
+            log.warning("otomatik oz-ogrenme hatasi: %s", e)
+        finally:
+            conn.close()
+            with _auto_learn_lock:
+                _auto_learn_running = False
+
+    threading.Thread(target=_worker, name="auto-self-learn", daemon=True).start()
+    return True
 
 
 def catch_up(conn: sqlite3.Connection, api, sched, state: dict) -> None:

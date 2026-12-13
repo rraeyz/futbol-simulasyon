@@ -466,8 +466,12 @@ def write_preview(conn, res: dict) -> dict:
     from matchsim import dossier, preview
 
     res["dossier"] = dossier.build(conn, res)  # yazinin dayandigi olgular (form, eksikler, kilit oyuncular)
+    rv = match_review(conn, res)
+    if rv:
+        res["review"] = rv
     res["preview"] = preview.write(conn, res)
-    res.pop("dossier")
+    res.pop("dossier", None)
+    res.pop("review", None)
     if res.get("id"):
         conn.execute("UPDATE simulations SET result_json = ? WHERE id = ?", (json.dumps(res), res["id"]))
         conn.commit()

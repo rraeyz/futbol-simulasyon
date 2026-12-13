@@ -28,19 +28,11 @@ fav_teams = list(fav_cfg.get("teams") or [])
 team_ids = [r["id"] for r in teams]
 
 
-def _default_team_index() -> int:
+def _default_team_index() -> int | None:
     for ft in fav_teams:
         if ft in team_ids:
             return team_ids.index(ft)
-    # Favori yoksa Super Lig veya buyuk 5 ligden aktif (kadrosu/maci olan) ilk takim
-    preferred = conn.execute(
-        "SELECT m.home_team_id AS tid FROM matches m"
-        " WHERE m.competition IN (203, 39, 140, 78, 135, 61) AND m.home_goals IS NOT NULL"
-        " GROUP BY m.home_team_id ORDER BY m.competition != 203, count(*) DESC LIMIT 1"
-    ).fetchone()
-    if preferred and preferred["tid"] in team_ids:
-        return team_ids.index(preferred["tid"])
-    return 0
+    return None
 
 
 labels = {
@@ -53,8 +45,15 @@ team_id = st.selectbox(
     team_ids,
     index=_default_team_index(),
     format_func=labels.get,
+    placeholder="Takım arayın veya seçin (favori eklerseniz otomatik açılır)…",
     key="team_page_pick",
 )
+if team_id is None:
+    st.info(
+        "İncelemek istediğiniz takımı yukarıdan seçin. Bir takımı ⭐ Favorilere eklerseniz bu sayfa "
+        "her açılışta doğrudan favori takımınızla başlar."
+    )
+    st.stop()
 info = service.team_info(conn, team_id)
 
 is_fav = team_id in fav_teams

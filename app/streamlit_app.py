@@ -59,7 +59,8 @@ def tab_watcher() -> bool:
 
 @st.cache_data(ttl=300, show_spinner=False)
 def auto_update_tick() -> bool:
-    """Program acikken ayarlanan aralik dolduysa acik kaynaklardan otomatik guncellemeyi baslatir."""
+    """Program acikken ayarlanan aralik dolduysa otomatik guncelleme ve gunluk oz-ogrenmeyi baslatir."""
+    scheduler.maybe_auto_learn()
     return scheduler.maybe_auto_update()
 
 

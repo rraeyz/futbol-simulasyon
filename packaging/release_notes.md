@@ -1,29 +1,29 @@
-## Futbol Maç Simülasyonu v0.11.0
+## Futbol Maç Simülasyonu v0.12.0
 
 > **Bu bir bahis tavsiyesi değildir.** Program olasılık ve senaryo hesaplar; hiçbir spor sonucu önceden bilinemez.
 
-### Yenilikler ve Hata Düzeltmeleri
+### Öne Çıkan Yenilikler ve Kritik Düzeltmeler
 
-- **Eşleşmeyen takım sorununa kalıcı ve tek tıkla çözüm:**
-  - `FC Iberia 1999` (`Iberia Tbilisi`) ve `FK Borac Banja Luka` (`Borac`) eşlemeleri yerleşik alias tablosuna eklendi.
-  - **Veri durumu** sayfasında artık eşleşmeyen her takım için benzerlik puanlı kulüp önerisiyle **"🔗 Bağla"** ve **"➕ Yeni takım"** düğmeleri bulunuyor; kararlar yerel `team_aliases.local.yaml` dosyasına kalıcı olarak yazılır ve sonraki güncellemelerde bir daha uyarı vermez.
-  - **Ayarlar** güncelleme sonucunda eşleşmeyen takım çıkarsa doğrudan **Veri durumu** çözücüsüne götüren hızlı düğme eklendi.
-- **VPN / Ağ Modu + `football-data.co.uk` ve `API-Football` aç/kapa anahtarları:**
-  - `Ayarlar → Veri kaynakları` altına **🛡️ VPN Kapalı Modu** (`API-Football` + `ESPN` açık, `football-data.co.uk` kapalı) ve **🌐 VPN Açık Modu** (`football-data.co.uk` açık, `API-Football` + `ESPN` kapalı) tek tık düğmeleri ile iki ayrı aç/kapa anahtarı eklendi.
-  - `API-Football` kapalıyken programın hiçbir yerinden (güncelleme, maç kadrosu, toplayıcı) API anahtarıyla tek bir istek bile gönderilmez; VPN kaynaklı hesap askıya alma riski ortadan kalkar.
-- **"Sonuç bekleniyor", `API-Football 0/100` ve `kulup: OperationalError` düzeltmeleri:**
-  - Manuel **"Verileri şimdi güncelle"** akışına **API-Football** (`daily_job`) adımı da eklendi; açık ve anahtar kayıtlıysa biten maç skorları ve fikstür anında güncellenir.
-  - SQLite bağlantısına 30 saniyelik `PRAGMA busy_timeout` ve süreçler arası dosya kilidi (`guncelleme.lock`) eklenerek arka plan toplayıcı ile arayüz çakışmasından doğan `kulup: OperationalError` hatası giderildi.
-- **Program açıkken otomatik veri güncellemesi:**
-  - `Ayarlar → Veri toplama` sekmesinde program açıkken yalnızca açık bırakılan kaynaklardan belirlenen saat aralığında (`1, 2, 3, 6, 12, 24` saat) otomatik veri güncellemesi açılıp ayarlanabilir.
-- **Güncelleme sırasında ekranın yanıp sönükleşmesi (flicker) ve TheStatsAPI düzeltmesi:**
-  - Güncelleme durduğunda yenileme tamamen kapanır (`run_every=None`), çalışırken de yalnızca güncelleme paneli sönükleşmeden (anti-flicker CSS) güncellenir.
-  - `TheStatsAPI` ve `Sportmonks` gibi pasif/iskelet bağlayıcılar için açık bilgi kutusu eklendi ve eski form kalıntısı giderildi.
-- **Oyuncu fotoğrafları ilk açılışta hızlı yüklenir:**
-  - Saha çizimi öncesi eksik oyuncu fotoğrafları 8 paralel bağlantıyla en fazla 2 saniye beklenerek önbelleğe alınır; süre aşılırsa arayüzü dondurmadan arka planda tamamlanır.
-- **Sızıntısız Öz-Öğrenme (Self-Learning) Motoru:**
-  - Yeni `src/matchsim/eval/self_learn.py` modülü ham maç skorlarını veya xG gözlemlerini bozmadan; geçmiş kayan pencere ve sonuçlanan kilitli tahmin hataları üzerinden **yalnızca görülmemiş test diliminde RPS'i iyileştiren** `goal_w` (gol/xG ağırlığı), `sup_scale` (üstünlük ölçeği), sıcaklık kalibrasyonu, kadro ve bağlam katmanlarını otomatik günceller.
-  - **Performans** sayfasına **🧠 Öz-öğrenme** kartı, en yüksek hatalı tahminler ve tek tıkla **"🧠 Öz-öğrenmeyi şimdi çalıştır"** düğmesi eklendi; gece ön-hesaplamada da otomatik çalışır.
+- **API-Football 0/100 kota hatası çözüldü:** `router.Routed` sınıfında eksik olan `raw_dir`, `match()` ve `injuries()` metodları eklendi; `api_football` adımının ilk çağrıda `AttributeError` ile düşmesi giderildi. Artık açık ve anahtar kayıtlıyken dünkü/bugünkü biten maç skorları, fikstür ve kadrolar gerçekten çekiliyor.
+- **Hızlı artımlı güncelleme + paylaşılan süreç durumu + isteğe bağlı canlı loglar:**
+  - Kısa süre önce başarıyla çekilen arşiv kaynakları ayar değişmediği sürece yeniden okunmadan atlanır; yeni lig veya daha geniş zaman aralığı seçildiğinde imza değiştiği için tam tarama otomatik yapılır (eski verinizi tamamlamanız engellenmez). İstenirse **"Tam yeniden tara"** kutucuğuyla zorla tarama yapılabilir.
+  - ESPN zaten skoru ve 2 takım kadrosu tamamlanmış eski günleri SQL'de atlar; biten maçın eksik skorunu kadro veya maç sınırına takılmadan her zaman yazar.
+  - Arka plan toplayıcı çalışsa bile arayüz aktif adımı ve ilerleme çubuğunu gösterir; istenirse **"📋 Güncelleme günlüklerini (log) göster"** anahtarıyla adım adım canlı loglar izlenebilir.
+- **Ayarlar hızlı seçim & VPN Modu düğmeleri düzeltildi:**
+  - **VPN Kapalı / VPN Açık Modu**, ESPN (**İlk 6 lig / İlk 8 / İlk 12 / Tümü**) ve tarayıcı lig preset düğmelerindeki Streamlit `session_state` senkronizasyon hatası `on_click` geri çağırımlarıyla kesin olarak giderildi.
+  - ESPN zaman aralığına **`Son 1 yıl`**, **`Son 2 yıl`** ve **`Son 3 yıl`** eklendi; yaygın 16 ESPN kulübü (Wolves, QPR, West Brom, St Etienne vb.) yerleşik alias listesine eklendi.
+- **Canlı takip yenilendi:**
+  - Canlı taramadan gelen **biten maç skorları veritabanına otomatik yazılır** (çekilen veri boşa gitmez; Maçlar ekranındaki "Sonuç bekleniyor / Oynanıyor" kartları anında güncellenir).
+  - Canlı maç detay görünümüne **Çifte Şans (`1X, 12, X2`)**, **KG Var/Yok**, **Alt/Üst (`0.5–4.5`) + adil oranlar**, ayrı **Olasılık değişimi grafiği** ve **🎫 Canlı kupona ekle** eklendi.
+  - Maç içi senaryodaki `0-0` bug'ı maça özel anahtarlarla giderildi; tek tık **"⚽ Gol atarsa / 🟥 Kırmızı kart"** düğmeleri ve **Şu an vs. Senaryo fark tablosu** eklendi.
+  - **"← Canlı maç listesine dön"** hayalet kart ve zorla yeniden tarama sorunu çözüldü.
+- **Takım/Oyuncu profilleri, oyuncu bazlı xG ve biten maç ekranı:**
+  - Favori takımınız yoksa **Takım** ve **Oyuncu** profilleri artık rastgele takım/oyuncu açmadan temiz seçim ekranıyla başlar; favori eklerseniz doğrudan favoriniz açılır.
+  - `player_match_stats.xg` (FBref) mevcut olduğunda kadro gücü endeksindeki hücum katkısına (`0.5·gol + 0.5·xG + asist + 0.2·isabetli şut`) otomatik katılır.
+  - Biten maç simülasyon ekranının en üstünde büyük **Gerçek Skor (`✅ Maç Bitti`)** ve altında model ön-tahmini gösterilir; beraberlik maçında `RPS 0,122` gibi güçlü bir skora *"kötü"* diyen yanıltıcı metin düzeltildi.
+- **Performans sayfası sadeleştirildi & Yapay Zeka analizi güçlendirildi:**
+  - **Performans** sayfası üstte *"Hepsi gece otomatik çalışır; sizin bir şey yapmanız gerekmez"* rehberiyle **3 düzenli sekmeye** (`📊 Başarı Özeti`, `🧠 Otomatik Öğrenme ve Katmanlar`, `🔬 Geçmiş Testler ve Arşiv`) ayrıldı.
+  - **Yapay Zeka (LLM) Maç Analizi** dağınık paragraflar yerine kısa, taranabilir başlıklar, modelin kesin olasılıklarından **3 risk profili (Temkinli / Dengeli / Riskli)**, model eleştirisi ve biten maçlar için **Maç Sonu Değerlendirmesi** üretecek şekilde yenilendi (sayı doğrulaması ve *"Bu bir bahis tavsiyesi değildir."* kuralı korunur).
 
 ---
 
@@ -43,5 +43,5 @@ Kaldırmak için: `sh install.sh --uninstall`.
 ---
 
 ### Doğrulama
-- `ruff check .` temiz, `pytest` (261 geçti, 6 ağ testi anahtar yoksa atlandı).
-- GitHub Actions `CI` (`ubuntu-latest` + `windows-latest`) ve canlı tarayıcı doğrulaması tamamlandı.
+- `ruff check .` temiz, `pytest` (268 geçti, 6 ağ testi anahtar yoksa atlandı).
+- GitHub Actions `CI` (`ubuntu-latest` + `windows-latest`) ve canlı etkileşimli tarayıcı doğrulaması tamamlandı.

@@ -185,6 +185,43 @@ def _analysis(res: dict) -> str:
     return "\n\n".join(secs)
 
 
+def _risk_profiles(res: dict) -> dict[str, list[dict]]:
+    """Modelin kesin olasiliklarindan 3 risk profili (Temkinli, Dengeli, Riskli) cikarir."""
+    k = res["markets"]
+    h, a = res["home"]["name"], res["away"]["name"]
+    cands = [
+        (f"MS 1 ({h})", float(k["1x2"]["1"])),
+        ("MS X (Beraberlik)", float(k["1x2"]["X"])),
+        (f"MS 2 ({a})", float(k["1x2"]["2"])),
+        ("Çifte Şans 1X", float(k["double_chance"]["1X"])),
+        ("Çifte Şans 12", float(k["double_chance"]["12"])),
+        ("Çifte Şans X2", float(k["double_chance"]["X2"])),
+        ("1,5 Üst", float(k["over_under"]["1.5"]["ust"])),
+        ("2,5 Üst", float(k["over_under"]["2.5"]["ust"])),
+        ("2,5 Alt", float(k["over_under"]["2.5"]["alt"])),
+        ("3,5 Alt", float(k["over_under"]["3.5"]["alt"])),
+        ("KG Var", float(k["btts"]["var"])),
+        ("KG Yok", float(k["btts"]["yok"])),
+    ]
+    cands.sort(key=lambda t: -t[1])
+
+    def _fmt(items: list[tuple[str, float]]) -> list[dict]:
+        return [
+            {
+                "pazar": name,
+                "olasilik": round(p, 3),
+                "adil_oran": round(1.0 / p, 2) if p > 0.01 else None,
+            }
+            for name, p in items[:3]
+        ]
+
+    return {
+        "temkinli": _fmt([(n, p) for n, p in cands if 0.68 <= p <= 0.92]),
+        "dengeli": _fmt([(n, p) for n, p in cands if 0.52 <= p < 0.68]),
+        "riskli": _fmt([(n, p) for n, p in cands if 0.30 <= p < 0.52]),
+    }
+
+
 def _allowed(res: dict) -> tuple[list[float], list[float], set[float]]:
     """(yuzdeler, ondalikli sayilar, tam sayilar): metinde gecebilecek her sayi JSON'dan turetilir."""
     pcts, nums = [], [float(i) for i in range(11)] + [i + 0.5 for i in range(5)]
@@ -210,6 +247,9 @@ def _allowed(res: dict) -> tuple[list[float], list[float], set[float]]:
     )
     eh, ea = res["markets"]["exp_goals"]
     nums.append(eh + ea)  # toplam beklenen gol (modele de verilir)
+    walk(_risk_profiles(res))
+    if res.get("review"):
+        walk(res["review"])
     ints = set(range(12))  # skorlar 0-10 ve "ilk 11"
     if res.get("dossier"):  # analiz dosyasinin sayilari (form, gol ortalamasi, oyuncu golleri, sira ...)
         mark = len(nums)
@@ -252,38 +292,38 @@ def check(text: str, res: dict) -> list[str]:
 
 
 SYSTEM = (
-    "Sen deneyimli bir futbol analistisin; televizyonda maç önü analizi yapan, takımları yakından izleyen "
-    "biri gibi yaz. Sana bir maç simülasyon motorunun çıktısı (olasılıklar, beklenen gol, modelin katkı "
-    "dökümü) ve bir analiz dosyası (iki takımın formu, son maçları, gol ve xG ortalamaları, dinlenme günü, "
-    "lig sırası, ev/deplasman kaydı, kullanılan ilk 11, sakat/cezalı oyuncular ve önemleri, kilit "
-    "oyuncular, varsa piyasa olasılıkları) verilecek.\n"
-    "Kullanıcı olasılık tablolarını zaten ekranda görüyor. Olasılıkları ve pazarları (1-X-2, alt/üst, KG) "
-    "tek tek sayma; en fazla bir iki yerde, yorumunu desteklemek için an. Görevin veriyi yorumlamak:\n"
-    "1. Durum: iki takımın şu anki hâli; form yükseliyor mu düşüyor mu, kime karşı geldi bu sonuçlar.\n"
-    "2. Gol üretimi ve savunma: attığı/yediği gol ile xG farkı varsa bunun şans mı kalite mi olduğunu "
-    "tartış; gol atamadığı ya da gol yemediği maçlar ne söylüyor.\n"
-    "3. Eşleşme: bir takımın hücumu diğerinin savunmasıyla nasıl buluşuyor; ev/deplasman ve dinlenme "
-    "farkının etkisi.\n"
-    "4. Kadro: eksiklerin önemi (düzenli ilk 11 oyuncusu mu, gol katkısı ne), kilit oyuncular sahada mı; "
-    "kadro tahmini ise bunun belirsizlik yarattığını söyle.\n"
-    "5. Modelin bakışı ve eleştirisi: model neden bu tarafa yatıyor (katkı dökümü), piyasayla fark varsa "
-    "olası nedeni, veri zayıfsa (kademe C/M, az maç) modelin nerede yanılabileceği.\n"
-    "6. Maçı değiştirebilecek etkenler ve izlenecek noktalar; olası senaryolar. Kullanıcıya öneri "
-    "verebilirsin (ör. resmi 11 açıklanınca yeniden simüle etmek, şu oyuncunun durumunu izlemek), ama "
-    "hangi bahsin oynanacağını söyleme.\n"
+    "Sen deneyimli, net ve sistematik bir futbol analistisin. Sana bir maç simülasyon motorunun kesin "
+    "olasılık çıktısı, 3 risk profilindeki öne çıkan pazarlar (risk_profilleri) ve takım analiz dosyası "
+    "(form, xG, dinlenme günü, lig sırası, ilk 11, sakat/cezalılar, kilit oyuncular, piyasa oranları ve "
+    "maç bitmişse mac_sonucu) verilecek.\n"
+    "Dağınık uzun paragraflar yazma; aşağıdaki kısa, net ve taranabilir Markdown başlıklarını kullan:\n"
+    "### ⚡ Tek Bakışta Özet\n"
+    "2-3 cümlede maçın ana hikayesini, modelin yönünü ve piyasayla uyumunu/farkını özetle.\n"
+    "### 📊 Form, xG ve Oyun Dinamiği\n"
+    "İki takımın son formunu, gol-xG sapmasını (bitiricilik mi şans mı?) ve savunma direncini 3-4 kısa "
+    "maddeyle özetle.\n"
+    "### 🧩 Kadro ve Eşleşme\n"
+    "İlk 11'in resmi mi tahmini mi olduğunu, önemli eksikleri, dinlenme farkını ve kilit eşleşmeyi yaz.\n"
+    "### 🎯 Öne Çıkan Pazarlar ve Risk Profilleri\n"
+    "Yalnızca `risk_profilleri` içindeki kesin model olasılıklarını ve adil oranlarını kullanarak:\n"
+    "- **Temkinli profil** (yüksek olasılıklı seçenekler)\n"
+    "- **Dengeli profil** (orta risk / orta getiri)\n"
+    "- **Riskli / Yüksek getirili profil** (sürpriz/değer adayı)\n"
+    "başlıklarında hangi pazarların matematiksel olarak öne çıktığını açıkla (oynanması gereken bahis "
+    "tavsiyesi değil, model olasılıklarının senaryo ve kupon adayı özetidir).\n"
+    "### ⚠️ Modelin Eleştirisi ve Riskler\n"
+    "Veri kademesi, kadro belirsizliği veya xG sapmasına göre modelin hangi senaryoda yanılabileceğini "
+    "açıkça söyle. Eğer girdide `mac_sonucu` varsa son olarak `### 🏁 Maç Sonu Değerlendirmesi` başlığı "
+    "altında modelin ön-tahmini ile gerçek skoru kıyaslayıp neden tuttuğunu veya yanıldığını "
+    "2-3 cümlede yaz.\n"
     "Kurallar:\n"
-    "- Bu maça ve takımlara ait olgu uydurma: veride olmayan sakatlık, transfer, teknik direktör, taktik "
-    "diziliş, oyuncu özelliği yazma. Genel futbol bilgisiyle yorum yapabilirsin, olgu yalnızca veriden.\n"
-    "- Sayı kullanırsan yalnızca verilende geçen sayıyı kullan; toplama, fark, oran gibi yeni sayı "
-    "hesaplama, uydurma (örnek: iki beklenen golü toplayıp yazma, 'ilk 15 dakika' gibi sayı kullanma). "
+    "- Veride olmayan olgu, sakatlık, transfer, teknik direktör veya taktik uydurma.\n"
+    "- Sayı kullanırsan YALNIZCA girdide geçen sayıyı kullan; yeni sayı toplama/çıkarma/uydurma yapma. "
     "Girdide 'onceki_taslakta_reddedilen' varsa o sayıları kullanmadan yeniden yaz. "
-    "Olasılığı yüzde ve tam sayı olarak yaz (örnek: %47), ondalığı virgülle (örnek: 1,85).\n"
-    "- Tarihleri verideki gibi GG.AA.YYYY yaz; maçın saati kickoff_local.\n"
-    "- 'garanti', 'kesin', 'banko' gibi ifadeler kullanma.\n"
-    "- 250-400 kelime, Markdown, kısa başlıklı bölümler; düz ve akıcı Türkçe, liste yığını değil.\n"
-    "- Anahtar sözlüğü: 1x2 '1' ev sahibi, 'X' beraberlik, '2' deplasman; exp_goals [ev, deplasman]; "
-    "form 'sonuc' G galibiyet, B beraberlik, M mağlubiyet; 'gol_eksi_xg' artıysa takım xG'sinden fazla "
-    "gol atmış (bitiricilik ya da şans), 'yenilen_eksi_rakip_xg' artıysa beklenenden fazla gol yemiş.\n"
+    "Olasılığı yüzde ve tam sayı (örnek: %57), ondalığı virgülle (örnek: 1,85) yaz.\n"
+    "- Tarihleri GG.AA.YYYY, maç saatini kickoff_local gibi yaz.\n"
+    "- 'garanti', 'kesin', 'banko' gibi ifadeleri ASLA kullanma.\n"
+    "- 280-450 kelime, akıcı ve net Türkçe.\n"
     f"- Son cümle aynen şu olsun: {DISCLAIMER}"
 )
 
@@ -312,8 +352,16 @@ def _payload(res: dict) -> str:
         | {"top_scores": res["markets"]["top_scores"][:5]},
         "contributions": res.get("contributions"),
         "knockout": res.get("knockout"),
+        "risk_profilleri": _risk_profiles(res),
         "analiz_dosyasi": res.get("dossier"),
     }
+    if res.get("review"):
+        rv = res["review"]
+        body["mac_sonucu"] = {
+            "skor": f"{rv['score'][0]}-{rv['score'][1]}",
+            "favori_tuttu": bool(rv.get("favorite_hit")),
+            "rps": rv.get("rps"),
+        }
     if res.get("_rejected"):  # onceki taslakta veride olmayan sayilar vardi: model duzeltsin
         body["onceki_taslakta_reddedilen"] = res["_rejected"]
     body["markets"]["toplam_beklenen_gol"] = sum(res["markets"]["exp_goals"])

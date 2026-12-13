@@ -86,6 +86,7 @@ football_data_org_name:    # football-data.org takim listesi adlari (arma icin) 
 espn:                        # ESPN adi -> kanonik ad (kisa kok 'amed'/'rize' otomatik esleme sinirinin altinda)
   Amed SFK: Amed
   Caykur Rizespor: Rizespor
+  Wolverhampton Wanderers: Wolves
 
 team_variants:               # ayni kulubun ad varyantlari; tum kaynaklarda cift yonlu eslestirilir
   Real Madrid CF: Real Madrid
@@ -139,3 +140,18 @@ team_variants:               # ayni kulubun ad varyantlari; tum kaynaklarda cift
   Iberia 1999: Iberia Tbilisi
   FC Iberia 1999: Iberia Tbilisi
   Dundee United: Dundee Utd
+  West Bromwich Albion: West Brom
+  Queens Park Rangers: QPR
+  Preston North End: Preston
+  Saint-Étienne: St Etienne
+  AS Saint-Étienne: St Etienne
+  Sporting Gijón: Sp Gijon
+  Karlsruher SC: Karlsruhe
+  SV Darmstadt 98: Darmstadt
+  TSV Eintracht Braunschweig: Braunschweig
+  Eintracht Braunschweig: Braunschweig
+  LAFC: Los Angeles FC
+  Red Bull Bragantino: Bragantino
+  Vasco da Gama: Vasco
+  Argentinos Juniors: Argentinos Jrs
+  Gimnasia La Plata: Gimnasia L.P.

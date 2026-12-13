@@ -77,23 +77,33 @@ with tab_src:
             "403 veya hesap askıya alma hatası verebilir. Tek tıkla mod değiştirerek iki grubu ayrı "
             "çalıştırabilirsiniz."
         )
+        def _apply_vpn_mode(fdu: bool, af: bool, espn_flag: bool, toast_msg: str) -> None:
+            config.save_local("free_sources.football_data_uk.enabled", fdu)
+            config.save_local("api_football.enabled", af)
+            config.save_local("espn.enabled", espn_flag)
+            st.session_state["cfg_fdu_enabled"] = fdu
+            st.session_state["cfg_af_enabled"] = af
+            st.session_state["cfg_espn_enabled"] = espn_flag
+            st.session_state["_pending_toast"] = toast_msg
+
+        if st.session_state.get("_pending_toast"):
+            st.toast(st.session_state.pop("_pending_toast"))
+
         vp1, vp2 = st.columns(2)
-        if vp1.button(
+        vp1.button(
             "🛡️ VPN Kapalı Modu (API-Football + ESPN açık)",
             key="btn_vpn_off_mode",
             width="stretch",
-        ):
-            config.save_local("api_football.enabled", True)
-            config.save_local("espn.enabled", True)
-            saved("free_sources.football_data_uk.enabled", False)
-        if vp2.button(
+            on_click=_apply_vpn_mode,
+            args=(False, True, True, "VPN Kapalı Modu etkinleştirildi"),
+        )
+        vp2.button(
             "🌐 VPN Açık Modu (football-data.co.uk açık, API-Football + ESPN kapalı)",
             key="btn_vpn_on_mode",
             width="stretch",
-        ):
-            config.save_local("free_sources.football_data_uk.enabled", True)
-            config.save_local("api_football.enabled", False)
-            saved("espn.enabled", False)
+            on_click=_apply_vpn_mode,
+            args=(True, False, False, "VPN Açık Modu etkinleştirildi"),
+        )
         fdu_on = st.toggle(
             "football-data.co.uk kaynağını kullan (kulüp ligi skorları, şut ve kapanış oranları)",
             free_sources.football_data_uk_enabled(),
@@ -193,6 +203,7 @@ with tab_src:
     espn_on = st.toggle(
         "ESPN kaynağını kullan (20 lig ve Avrupa kupaları: ilk 11 ve oyuncu istatistiği)",
         espn.enabled(),
+        key="cfg_espn_enabled",
         help="Günlük güncellemede bitmiş maçların eksik ilk 11'i ve oyuncu istatistiği ESPN'den doldurulur "
         "(anahtar ve tarayıcı gerekmez). API-Football, WhoScored ve FBref verisine dokunulmaz; onlar "
         "sonradan gelirse ESPN satırlarının yerini alır. İlk çalışma sezon başından beri bütün günleri "
@@ -205,24 +216,45 @@ with tab_src:
         st.markdown("**ESPN kapsamı**")
         league_choices = list(espn.LEAGUES)
         default_leagues = espn_cfg.get("leagues", league_choices)
+        def _set_espn_leagues(codes: list[str]) -> None:
+            config.save_local("espn.leagues", codes)
+            st.session_state["espn_leagues"] = list(codes)
+            st.session_state["_pending_toast"] = f"ESPN kapsamı güncellendi ({len(codes)} lig)"
+
         ep1, ep2, ep3, ep4 = st.columns(4)
-        if ep1.button("İlk 6 lig", key="espn_p6", width="stretch"):
-            saved("espn.leagues", ["tur.1", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1"])
-        if ep2.button("İlk 8 (+Avrupa)", key="espn_p8", width="stretch"):
-            saved(
-                "espn.leagues",
-                ["tur.1", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "uefa.champions", "uefa.europa"],
-            )
-        if ep3.button("İlk 12 lig", key="espn_p12", width="stretch"):
-            saved(
-                "espn.leagues",
+        ep1.button(
+            "İlk 6 lig",
+            key="espn_p6",
+            width="stretch",
+            on_click=_set_espn_leagues,
+            args=(["tur.1", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1"],),
+        )
+        ep2.button(
+            "İlk 8 (+Avrupa)",
+            key="espn_p8",
+            width="stretch",
+            on_click=_set_espn_leagues,
+            args=(["tur.1", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "uefa.champions", "uefa.europa"],),
+        )
+        ep3.button(
+            "İlk 12 lig",
+            key="espn_p12",
+            width="stretch",
+            on_click=_set_espn_leagues,
+            args=(
                 [
                     "tur.1", "tur.2", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1",
                     "ned.1", "por.1", "bel.1", "uefa.champions", "uefa.europa",
                 ],
-            )
-        if ep4.button(f"Tümü ({len(league_choices)})", key="espn_pall", width="stretch"):
-            saved("espn.leagues", league_choices)
+            ),
+        )
+        ep4.button(
+            f"Tümü ({len(league_choices)})",
+            key="espn_pall",
+            width="stretch",
+            on_click=_set_espn_leagues,
+            args=(league_choices,),
+        )
         selected_leagues = st.multiselect(
             "ESPN ligleri ve Avrupa kupaları",
             league_choices,
@@ -232,13 +264,7 @@ with tab_src:
         )
         if selected_leagues != default_leagues:
             saved("espn.leagues", selected_leagues)
-        windows = [
-            "Son 7 gün + gelecek fikstür",
-            "Son 30 gün + gelecek fikstür",
-            "Son 90 gün",
-            "Tüm aktif sezon",
-            "Özel gün aralığı",
-        ]
+        windows = list(espn.WINDOW_OPTIONS)
         current_window = espn_cfg.get("window", windows[1])
         window = st.selectbox(
             "ESPN zaman aralığı",
@@ -270,7 +296,12 @@ with tab_src:
             500,
             int(espn_cfg.get("batch_limit", 20)),
             key="espn_batch_limit",
-            help="Yalnızca yerel diskte önbelleği bulunmayan yeni ağ istekleri için geçerlidir.",
+            help=(
+                "Bir veri güncellemesi başlattığınızda yerel diskte önbelleği bulunmayan en fazla kaç "
+                "yeni maçın ayrıntılı kadro/istatistiğinin indirileceğini sınırlar. Daha önce indirilmiş "
+                "maçlar bu sınıra sayılmaz; biten maçların skorları ise bu sınıra takılmadan her zaman "
+                "güncellenir."
+            ),
         )
         if batch != espn_cfg.get("batch_limit", 20):
             saved("espn.batch_limit", int(batch))
@@ -407,18 +438,42 @@ with tab_src:
                     saved("soccerdata.browser_path", picked_browser)
             league_info = soccerdata_adapter.league_info()
             default_browser = sd_cfg.get("browser_leagues", [203, 39, 140, 78, 135, 61, 2, 3])
+            def _set_browser_leagues(ids: list[int]) -> None:
+                config.save_local("soccerdata.browser_leagues", ids)
+                st.session_state["browser_leagues"] = [
+                    k for k, info in league_info.items() if info["id"] in ids
+                ]
+                st.session_state["_pending_toast"] = f"Tarayıcı ligleri güncellendi ({len(ids)} lig)"
+
             bp1, bp2, bp3, bp4 = st.columns(4)
-            if bp1.button("Süper Lig + Büyük 5", key="br_p6", width="stretch"):
-                saved("soccerdata.browser_leagues", [203, 39, 140, 78, 135, 61])
-            if bp2.button("İlk 8 (+ŞL/AL)", key="br_p8", width="stretch"):
-                saved("soccerdata.browser_leagues", [203, 39, 140, 78, 135, 61, 2, 3])
-            if bp3.button("İlk 15 lig", key="br_p15", width="stretch"):
-                saved(
-                    "soccerdata.browser_leagues",
-                    [203, 204, 39, 40, 140, 135, 78, 61, 88, 94, 144, 179, 2, 3, 848],
-                )
-            if bp4.button(f"Tümü ({len(league_info)})", key="br_pall", width="stretch"):
-                saved("soccerdata.browser_leagues", [info["id"] for info in league_info.values()])
+            bp1.button(
+                "Süper Lig + Büyük 5",
+                key="br_p6",
+                width="stretch",
+                on_click=_set_browser_leagues,
+                args=([203, 39, 140, 78, 135, 61],),
+            )
+            bp2.button(
+                "İlk 8 (+ŞL/AL)",
+                key="br_p8",
+                width="stretch",
+                on_click=_set_browser_leagues,
+                args=([203, 39, 140, 78, 135, 61, 2, 3],),
+            )
+            bp3.button(
+                "İlk 15 lig",
+                key="br_p15",
+                width="stretch",
+                on_click=_set_browser_leagues,
+                args=([203, 204, 39, 40, 140, 135, 78, 61, 88, 94, 144, 179, 2, 3, 848],),
+            )
+            bp4.button(
+                f"Tümü ({len(league_info)})",
+                key="br_pall",
+                width="stretch",
+                on_click=_set_browser_leagues,
+                args=([info["id"] for info in league_info.values()],),
+            )
             browser_leagues = st.multiselect(
                 "Tarayıcıyla taranacak ligler",
                 list(league_info),
@@ -502,15 +557,27 @@ with tab_src:
     @st.fragment(run_every=_poll_sec)
     def _free_update_panel() -> None:
         job = scheduler.free_job_status()
+        opt1, opt2 = st.columns(2)
+        force_full = opt1.checkbox(
+            "Tam yeniden tara (kısa süre önce çekilen arşivleri de kontrol et)",
+            value=False,
+            key="chk_force_full_upd",
+            disabled=job["running"],
+        )
+        show_logs = opt2.toggle(
+            "📋 Güncelleme günlüklerini (log) göster",
+            value=False,
+            key="cfg_show_upd_logs",
+        )
         start_col, stop_col = st.columns(2)
         if start_col.button(
             "Verileri şimdi güncelle", disabled=job["running"], type="primary", key="btn_start_free_upd"
         ):
-            scheduler.start_free_job()
+            scheduler.start_free_job(force_full=force_full)
             st.rerun()
         if stop_col.button(
             "Güncellemeyi durdur",
-            disabled=(not job["running"]) or bool(job.get("stopping")),
+            disabled=(not job["running"]) or bool(job.get("stopping")) or bool(job.get("external")),
             key="btn_stop_free_upd",
         ):
             scheduler.stop_free_job()
@@ -525,7 +592,10 @@ with tab_src:
                 idx = int(job.get("step_index") or 0)
                 tot = max(1, int(job.get("step_total") or 14))
                 step = job.get("step") or "Hazırlanıyor…"
-                st.progress(min(1.0, idx / tot), text=f"Güncelleniyor ({idx}/{tot}): {step}")
+                prefix = "Arka plan güncellemesi" if job.get("external") else "Güncelleniyor"
+                st.progress(min(1.0, idx / tot), text=f"{prefix} ({idx}/{tot}): {step}")
+            if show_logs and job.get("logs"):
+                st.code("\n".join(job["logs"][-40:]), language="text")
             return
         if _poll_sec is not None:
             st.rerun()
@@ -550,6 +620,8 @@ with tab_src:
             done_steps = [k for k in rep if k not in failed and k != "stopped"]
             if done_steps:
                 st.success(f"Güncellendi: {', '.join(done_steps)}")
+        if show_logs and job.get("logs"):
+            st.code("\n".join(job["logs"][-60:]), language="text")
 
     _free_update_panel()
 

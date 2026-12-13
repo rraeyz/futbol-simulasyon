@@ -33,16 +33,12 @@ fav_teams = set((config.settings().get("favorites") or {}).get("teams") or [])
 player_ids = [r["id"] for r in players]
 
 
-def _default_player_index() -> int:
-    # 1. Favori takimlardan puani veya gol+asist katkisi olan en cok sure alan oyuncu
+def _default_player_index() -> int | None:
+    # Yalnizca kullanicinin favori takimi varsa o takimdan en cok sure alan oyuncuyu ac
     for i, r in enumerate(players):
         if r["team_id"] in fav_teams and (r["has_rating"] or r["ga"] > 0):
             return i
-    # 2. Genel olarak puani veya gol+asisti bulunan en cok sure alan aktif oyuncu
-    for i, r in enumerate(players):
-        if r["has_rating"] or r["ga"] > 0:
-            return i
-    return 0
+    return None
 
 
 labels = {
@@ -57,8 +53,15 @@ pid = st.selectbox(
     player_ids,
     index=_default_player_index(),
     format_func=labels.get,
+    placeholder="Oyuncu adı veya takım yazarak arayın…",
     key="player_page_pick",
 )
+if pid is None:
+    st.info(
+        "İncelemek istediğiniz oyuncuyu yukarıdan arayıp seçin. Takım profilinde bir takımı "
+        "⭐ Favorilere eklerseniz o takımın oyuncusu varsayılan olarak gelir."
+    )
+    st.stop()
 picked = next(r for r in players if r["id"] == pid)
 
 rows = explore.player_matches(conn, pid, explore.Filter())
@@ -78,7 +81,13 @@ c1.html(ui.stat_card("Maç", ui.fmt_int(len(df))))
 c2.html(ui.stat_card("Dakika", ui.fmt_int(total_min)))
 c3.html(ui.stat_card("Gol / Asist", f"{total_goals} / {total_assists}"))
 c4.html(ui.stat_card("Ortalama puan", ui.fmt_num(avg_rating, 2)))
-c5.html(ui.stat_card("Toplam xG", ui.fmt_num(total_xg, 2)))
+c5.html(
+    ui.stat_card(
+        "Toplam xG",
+        ui.fmt_num(total_xg, 2),
+        "" if total_xg is not None else "FBref açıkken dolar",
+    )
+)
 
 st.subheader("Sezon grafiği")
 df["Tarih"] = pd.to_datetime(df["kickoff_utc"]).dt.strftime("%d.%m.%Y")
