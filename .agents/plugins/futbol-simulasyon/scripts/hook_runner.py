@@ -26,17 +26,16 @@ def _workspace_root(payload: dict) -> Path:
     return Path.cwd().resolve()
 
 
-def _run_checks(root: Path) -> tuple[bool, str]:
+def _run_checks(root: Path, include_pytest: bool = True) -> tuple[bool, str]:
     ruff_bin = root / ".venv" / "bin" / "ruff"
     pytest_bin = root / ".venv" / "bin" / "pytest"
     if os.name == "nt":
         ruff_bin = root / ".venv" / "Scripts" / "ruff.exe"
         pytest_bin = root / ".venv" / "Scripts" / "pytest.exe"
 
-    commands = [
-        ("ruff", [str(ruff_bin), "check", "."]),
-        ("pytest", [str(pytest_bin), "-q"]),
-    ]
+    commands = [("ruff", [str(ruff_bin), "check", "."])]
+    if include_pytest:
+        commands.append(("pytest", [str(pytest_bin), "-q"]))
     failures: list[str] = []
     for label, cmd in commands:
         if not Path(cmd[0]).exists():
@@ -91,13 +90,13 @@ def _handle_post_edit(payload: dict) -> dict:
     raw_path = str(args.get("Path") or args.get("path") or "").strip()
     if not _is_workspace_code_file(root, raw_path):
         return {}
-    ok, details = _run_checks(root)
+    ok, details = _run_checks(root, include_pytest=False)
     if ok:
         return {}
     return {
         "overwriteResult": (
-            "Dosya güncellendi ANCAK zorunlu doğrulama (.venv/bin/ruff check . ve "
-            ".venv/bin/pytest) başarısız oldu. Lütfen hataları düzeltin:\n\n" + details
+            "Dosya güncellendi ANCAK zorunlu lint doğrulaması (.venv/bin/ruff check .) "
+            "başarısız oldu. Lütfen hataları düzeltin:\n\n" + details
         )
     }
 
@@ -110,7 +109,7 @@ def _handle_stop(payload: dict) -> dict:
     if payload.get("continuationActive") and exec_num >= 3:
         return {}
     root = _workspace_root(payload)
-    ok, details = _run_checks(root)
+    ok, details = _run_checks(root, include_pytest=True)
     if ok:
         return {}
     return {

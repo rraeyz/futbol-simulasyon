@@ -601,27 +601,51 @@ def _resolve_team(
     candidates: list[int] | None = None,
     source: str = "odds_api",
     fuzzy: bool = True,
+    country: str | None = None,
 ) -> int | None:
     """Var olan takima bagla; emin olunamazsa None (yeni takim acilmaz, eslesmeyen listelenir).
 
     fuzzy=False: yalnizca kesin esleme (kaynak adi, baska kaynakta ayni ad, elle esleme, ayni yazilis).
+    Bulanik/_contains asamasinda ayni kaynakta zaten takma adi olan takima ve farkli ulkeye baglanmaz.
     """
     team_id = aliases.lookup(conn, source, name)
     if team_id is not None:
         return team_id
-    same = {r[0] for r in conn.execute("SELECT team_id FROM team_aliases WHERE source_key = ?", (name,))}
+    same_rows = conn.execute(
+        "SELECT DISTINCT t.id, t.country FROM team_aliases a JOIN teams t ON t.id = a.team_id"
+        " WHERE a.source_key = ?",
+        (name,),
+    ).fetchall()
+    if country:
+        same_rows = [r for r in same_rows if r["country"] is None or r["country"] == country]
+    same = {r["id"] for r in same_rows}
     if len(same) == 1 and (not candidates or same <= set(candidates)):  # baska kaynakta ayni ad, tek takim
         aliases.add(conn, same.pop(), source, name)
         return aliases.lookup(conn, source, name)
-    source_name, name = name, aliases._manual_name(source, name) or name
-    where = f"id IN ({','.join('?' * len(candidates))})" if candidates else "national = 0"
-    rows = conn.execute(f"SELECT id, name FROM teams WHERE {where}", tuple(candidates or ())).fetchall()
-    keys: dict[str, list[int]] = {}
-    for r in rows:
-        keys.setdefault(aliases._key(r["name"]), []).append(r["id"])
-    target = aliases._key(name)
-    hit = keys.get(target) or keys.get(aliases._key(source_name), [])  # elle esleme bu veritabaninda yoksa
+    source_name = name
+    name = aliases._manual_name(source, name) or name
+    where = f"t.id IN ({','.join('?' * len(candidates))})" if candidates else "t.national = 0"
+    rows = conn.execute(
+        "SELECT t.id, t.name, t.country,"
+        " EXISTS (SELECT 1 FROM team_aliases a WHERE a.team_id = t.id AND a.source = ?) AS has_source"
+        f" FROM teams t WHERE {where}",
+        (source, *(candidates or ())),
+    ).fetchall()
+    target_keys = aliases._equivalent_keys(source_name, source) | aliases._equivalent_keys(name, source)
+    exact_rows = [r for r in rows if aliases._key(r["name"]) in target_keys]
+    if country:
+        exact_rows = [r for r in exact_rows if r["country"] is None or r["country"] == country]
+    hit = [r["id"] for r in exact_rows]
     if not hit and fuzzy:
+        fuzzy_rows = [
+            r
+            for r in rows
+            if not r["has_source"] and (not country or r["country"] is None or r["country"] == country)
+        ]
+        keys: dict[str, list[int]] = {}
+        for r in fuzzy_rows:
+            keys.setdefault(aliases._key(r["name"]), []).append(r["id"])
+        target = aliases._key(name)
         close = difflib.get_close_matches(target, list(keys), n=2, cutoff=0.88)
         if len(close) != 1:
             close = [k for k in keys if aliases._contains(target, k)]
@@ -823,19 +847,30 @@ def _beyondelo_team(conn: sqlite3.Connection, name: str, ratings: dict, candidat
     """
     # bulanik esleme yalnizca turnuvanin bilinen takimlari arasinda: tum kulupler arasinda yanlis kulube
     # baglayabiliyordu ("U. Craiova" -> "U Craiova 1948")
+    country = UEFA_COUNTRIES.get(ratings[name][0]) if name in ratings else None
     team_id = (
-        _resolve_team(conn, name, candidates, source="beyondelo") if candidates else None
-    ) or _resolve_team(conn, name, source="beyondelo", fuzzy=False)
+        _resolve_team(conn, name, candidates, source="beyondelo", country=country) if candidates else None
+    ) or _resolve_team(conn, name, source="beyondelo", fuzzy=False, country=country)
     if team_id is not None or name not in ratings:
         return team_id
-    country = UEFA_COUNTRIES.get(ratings[name][0])
     if not country:
         return None
-    # ayni ulkede benzer adli takim varsa yeni takim acilmaz (yinelenen takim olmasin; elle eslenir)
+    # ayni ulkede benzer adli takim varsa yeni takim acilmaz (yinelenen takim olmasin; elle eslenir).
+    # ilk anlamli koku farkli olan kulupler ('sparta praha' vs 'slavia praha') veya ayirt edici kulup
+    # niteligi tasiyanlar ('dundee' vs 'dundee utd') 0.75 orani yuzunden engellenmez.
     target = aliases._key(name)
+    target_words = target.split()
+    target_first = target_words[0] if target_words else ""
     for (other,) in conn.execute("SELECT name FROM teams WHERE country = ? AND national = 0", (country,)):
         key = aliases._key(other)
-        if difflib.SequenceMatcher(None, target, key).ratio() >= 0.75 or aliases._contains(target, key):
+        key_words = key.split()
+        key_first = key_words[0] if key_words else ""
+        diff = set(target_words) ^ set(key_words)
+        if diff and (diff & aliases.DISTINCT_CLUB_TOKENS):
+            continue
+        ratio = difflib.SequenceMatcher(None, target, key).ratio()
+        same_first = bool(target_first and target_first == key_first)
+        if ratio >= 0.90 or (same_first and ratio >= 0.75) or aliases._contains(target, key):
             return None
     return aliases.find_or_create(conn, "beyondelo", name, name, country)
 

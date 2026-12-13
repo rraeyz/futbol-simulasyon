@@ -1,0 +1,47 @@
+{
+  "env-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "read_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ../../.agents/plugins/futbol-simulasyon/scripts/hook_runner.py pre_read",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "ruff-pytest-gate": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ../../.agents/plugins/futbol-simulasyon/scripts/hook_runner.py post_edit",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ../../.agents/plugins/futbol-simulasyon/scripts/hook_runner.py post_edit",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ../../.agents/plugins/futbol-simulasyon/scripts/hook_runner.py stop",
+        "timeout": 180
+      }
+    ]
+  }
+}

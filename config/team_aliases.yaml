@@ -83,15 +83,55 @@ espn:                        # ESPN adi -> kanonik ad (kisa kok 'amed'/'rize' ot
   Amed SFK: Amed
   Caykur Rizespor: Rizespor
 
-team_variants:               # ayni kulubun ad varyantlari; normalize edilmis isimle birlestirilir
+team_variants:               # ayni kulubun ad varyantlari; tum kaynaklarda cift yonlu eslestirilir
   Real Madrid CF: Real Madrid
   FC Barcelona: Barcelona
   Manchester City FC: Manchester City
   Aston Villa FC: Aston Villa
-  Club Atlético de Madrid: Atlético Madrid
-  1. FC Köln: FC Cologne
+  Club Atlético de Madrid: Atletico Madrid
+  Atlético Madrid: Atletico Madrid
+  1. FC Köln: 1. FC Köln
+  FC Cologne: 1. FC Köln
+  FC Koln: 1. FC Köln
   FC Bayern München: Bayern Munich
-  Sparta Praha: Sparta Prague
+  Bayern München: Bayern Munich
+  Sparta Prague: Sparta Praha
+  AC Sparta Praha: Sparta Praha
+  AC Sparta Prague: Sparta Praha
   Brighton and Hove Albion: Brighton
+  Brighton & Hove Albion: Brighton
   Hapoel Be'er Sheva: H. Beer-Sheva
+  Hapoel Be'er: H. Beer-Sheva
+  Hapoel Beer Sheva: H. Beer-Sheva
+  H. Be'er Sheva: H. Beer-Sheva
   Inter Club d'Escaldes: Inter Escaldes
+  Inter D'Escaldes: Inter Escaldes
+  Internazionale: Inter
+  Stade Rennais: Rennes
+  Deportivo: La Coruna
+  Deportivo La Coruña: La Coruna
+  Deportivo de La Coruña: La Coruna
+  Hull City: Hull
+  Hull City AFC: Hull
+  Ajax Amsterdam: Ajax
+  KAA Gent: Gent
+  Racing Genk: Genk
+  KRC Genk: Genk
+  Royal Charleroi SC: Charleroi
+  Charleroi SC: Charleroi
+  Sint-Truidense: St. Truiden
+  Sint-Truidense VV: St. Truiden
+  Slavia Prague: SK Slavia Praha
+  Slavia Praha: SK Slavia Praha
+  Omonia Nicosia: Omonia
+  Omonoia FC: Omonia
+  F.C. København: FC Copenhagen
+  København: FC Copenhagen
+  FC Kobenhavn: FC Copenhagen
+  AGF: Aarhus
+  AGF Aarhus: Aarhus
+  Borac Banja Luka: Borac Banja Luka
+  FK Borac Banja Luka: Borac Banja Luka
+  Iberia 1999: Iberia 1999
+  FC Iberia 1999: Iberia 1999
+  Dundee United: Dundee Utd

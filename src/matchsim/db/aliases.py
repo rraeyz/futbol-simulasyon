@@ -8,9 +8,54 @@ from pathlib import Path
 
 import yaml
 
-TR_MAP = str.maketrans("ıİşŞğĞçÇöÖüÜ", "iIsSgGcCoOuU")
+CHAR_MAP = str.maketrans(
+    {
+        "ı": "i",
+        "İ": "I",
+        "ş": "s",
+        "Ş": "S",
+        "ğ": "g",
+        "Ğ": "G",
+        "ç": "c",
+        "Ç": "C",
+        "ö": "o",
+        "Ö": "O",
+        "ü": "u",
+        "Ü": "U",
+        "ø": "o",
+        "Ø": "O",
+        "ł": "l",
+        "Ł": "L",
+        "đ": "d",
+        "Đ": "D",
+        "ß": "ss",
+        "æ": "ae",
+        "Æ": "AE",
+        "œ": "oe",
+        "Œ": "OE",
+    }
+)
+TR_MAP = CHAR_MAP
+APOSTROPHE_RE = re.compile(r"(?<=[^\W_])['’`](?=[^\W_])")
 # Kulup adlarinda ayirt edici olmayan ekler.
-NOISE = re.compile(r"\b(1|fk|sk|jk|as|ac|fc|cf|afc|club|de|spor kulubu|kulubu)\b")
+NOISE = re.compile(r"\b(1|fk|sk|jk|as|ac|fc|cf|afc|club|de|and|spor kulubu|kulubu)\b")
+# Alt-dizi eslesmesinde farkli kulupleri ayiran nitelik kelimeleri.
+DISTINCT_CLUB_TOKENS = frozenset(
+    {
+        "united",
+        "utd",
+        "city",
+        "verdy",
+        "ouchy",
+        "rivadavia",
+        "escaldes",
+        "turku",
+        "kauno",
+        "1948",
+        "b",
+        "ii",
+    }
+)
 
 
 class UnmatchedTeamsError(LookupError):
@@ -24,8 +69,10 @@ class UnmatchedTeamsError(LookupError):
 
 
 def normalize(name: str) -> str:
-    s = unicodedata.normalize("NFKD", name.translate(TR_MAP)).encode("ascii", "ignore").decode()
-    s = NOISE.sub(" ", s.lower().replace(".", ""))
+    s = APOSTROPHE_RE.sub("", name)
+    s = unicodedata.normalize("NFKD", s.translate(CHAR_MAP)).encode("ascii", "ignore").decode()
+    s = s.lower().replace("&", " ").replace(".", "")
+    s = NOISE.sub(" ", s)
     return " ".join(re.sub(r"[^a-z0-9 ]", " ", s).split())
 
 
@@ -52,6 +99,7 @@ EQUIV = {
     "ir iran": "iran",
     "czechia": "czech republic",
     "cote d ivoire": "ivory coast",
+    "cote divoire": "ivory coast",
     "bosnia herzegovina": "bosnia and herzegovina",
     "china pr": "china",
     "cape verde islands": "cape verde",
@@ -71,10 +119,13 @@ def _contains(a: str, b: str) -> bool:
     """Kisa adin tum kelimeleri uzun adda var mi ('karagumruk' ~ 'fatih karagumruk').
 
     En fazla bir kelime fark: 'lincoln' ~ 'lincoln red imps' (Ingiliz Lincoln City ile Cebelitarik'in
-    Lincoln Red Imps'i) eslesmesin.
+    Lincoln Red Imps'i) eslesmesin. Fark kelimesi ayirt edici bir kulup niteligi ise otomatik alt-dizi
+    eslesmesi reddedilir.
     """
     sa, sb = set(a.split()), set(b.split())
-    return len(min(a, b, key=len)) >= 5 and (sa <= sb or sb <= sa) and abs(len(sa) - len(sb)) <= 1
+    if len(min(a, b, key=len)) < 5 or not (sa <= sb or sb <= sa) or abs(len(sa) - len(sb)) > 1:
+        return False
+    return not ((sa ^ sb) & DISTINCT_CLUB_TOKENS)
 
 
 def drop_loose_aliases(conn: sqlite3.Connection) -> int:
@@ -107,13 +158,99 @@ def drop_loose_aliases(conn: sqlite3.Connection) -> int:
     return len(bad)
 
 
-def _manual_name(source: str, key: str) -> str | None:
-    """config/team_aliases.yaml icindeki {kaynak: {ad: kanonik ad}} eslemesi."""
+_MANUAL_CACHE: tuple[Path, int, int, dict, dict[str, frozenset[str]]] | None = None
+
+
+def _build_variant_groups(data: dict) -> dict[str, frozenset[str]]:
+    parent: dict[str, str] = {}
+
+    def root(k: str) -> str:
+        while parent.get(k, k) != k:
+            k = parent[k]
+        return k
+
+    variants = data.get("team_variants") or {}
+    for k, v in variants.items():
+        if not isinstance(v, str):
+            continue
+        ka, kb = _key(str(k)), _key(v)
+        if not ka or not kb:
+            continue
+        ra, rb = root(ka), root(kb)
+        if ra != rb:
+            parent[ra] = rb
+        else:
+            parent.setdefault(ka, ra)
+            parent.setdefault(kb, rb)
+
+    buckets: dict[str, set[str]] = {}
+    for node in set(parent) | set(parent.values()):
+        buckets.setdefault(root(node), set()).add(node)
+    groups: dict[str, frozenset[str]] = {}
+    for members in buckets.values():
+        frozen = frozenset(members)
+        for node in members:
+            groups[node] = frozen
+    return groups
+
+
+def _manual_loaded() -> tuple[dict, dict[str, frozenset[str]]]:
+    global _MANUAL_CACHE
     if not MANUAL_NAMES.exists():
-        return None
+        return {}, {}
+    st = MANUAL_NAMES.stat()
+    if _MANUAL_CACHE and _MANUAL_CACHE[:3] == (MANUAL_NAMES, st.st_mtime_ns, st.st_size):
+        return _MANUAL_CACHE[3], _MANUAL_CACHE[4]
     data = yaml.safe_load(MANUAL_NAMES.read_text(encoding="utf-8")) or {}
-    value = (data.get(source) or {}).get(key)
-    return value if isinstance(value, str) else None
+    groups = _build_variant_groups(data)
+    _MANUAL_CACHE = (MANUAL_NAMES, st.st_mtime_ns, st.st_size, data, groups)
+    return data, groups
+
+
+def _manual_data() -> dict:
+    return _manual_loaded()[0]
+
+
+def _manual_name(source: str, key: str) -> str | None:
+    """config/team_aliases.yaml icindeki {kaynak: {ad: kanonik ad}} ve team_variants cift yonlu eslemesi."""
+    data = _manual_data()
+    if not data:
+        return None
+    target = _key(key)
+    source_map = data.get(source) or {}
+    value = source_map.get(key)
+    if isinstance(value, str):
+        return value
+    if target:
+        for k, v in source_map.items():
+            if isinstance(v, str) and _key(str(k)) == target:
+                return v
+    variants = data.get("team_variants") or {}
+    value = variants.get(key)
+    if isinstance(value, str):
+        return value
+    if target:
+        for k, v in variants.items():
+            if isinstance(v, str) and _key(str(k)) == target:
+                return v
+        for v in variants.values():
+            if isinstance(v, str) and (v == key or _key(v) == target):
+                return v
+    return None
+
+
+def _equivalent_keys(name: str, source: str | None = None) -> set[str]:
+    """Bir kulup adinin team_variants ve kaynak eslemesi uzerinden tum esdeger _key() kumesi."""
+    _, groups = _manual_loaded()
+    base = _key(name)
+    out = set(groups.get(base, (base,))) if base else set()
+    if source:
+        mapped = _manual_name(source, name)
+        if mapped:
+            mk = _key(mapped)
+            if mk:
+                out.update(groups.get(mk, (mk,)))
+    return out
 
 
 def find_or_create(
@@ -134,7 +271,9 @@ def find_or_create(
         if country and not national:  # Avrupa macindan ulkesiz gelen takim yerel ligle tamamlanir
             conn.execute("UPDATE teams SET country = coalesce(country, ?) WHERE id = ?", (country, team_id))
         return team_id
-    name = _manual_name(source, str(key)) or name
+    mapped = _manual_name(source, str(key))
+    name = mapped or name
+    target_keys = _equivalent_keys(name, source)
     where, args = "t.national = ?", [int(national)]
     if country and not national:  # UEFA macindan ulkesiz gelmis takimlar da aday
         where += " AND (t.country = ? OR t.country IS NULL)"
@@ -145,12 +284,11 @@ def find_or_create(
         (*args, source),
     ).fetchall()
     if not country and not national:  # ulkesiz (UEFA) takim: yalnizca tek ve tam ad eslesmesi
-        target = _key(name)
-        exact = [r["id"] for r in rows if _key(r["name"]) == target]
+        exact = [r["id"] for r in rows if _key(r["name"]) in target_keys]
         team_id = exact[0] if len(exact) == 1 else None
     if country or national:
         target = _key(name)
-        exact = [r["id"] for r in rows if _key(r["name"]) == target]
+        exact = [r["id"] for r in rows if _key(r["name"]) in target_keys]
         if len(exact) == 1:
             team_id = exact[0]
         elif not exact:
@@ -251,9 +389,7 @@ def merge(conn: sqlite3.Connection, keep: int, drop: int) -> None:
 
 def _manual_pairs() -> list[tuple[str, str]]:
     """config/team_aliases.yaml'daki butun ad -> kanonik ad eslemeleri (kaynak fark etmez)."""
-    if not MANUAL_NAMES.exists():
-        return []
-    data = yaml.safe_load(MANUAL_NAMES.read_text(encoding="utf-8")) or {}
+    data = _manual_data()
     return [(k, v) for m in data.values() for k, v in (m or {}).items() if isinstance(v, str)]
 
 
