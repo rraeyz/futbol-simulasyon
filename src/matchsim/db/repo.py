@@ -1,6 +1,7 @@
 """SQLite baglantisi, sema kurulumu ve kota sayaci."""
 
 import sqlite3
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -15,20 +16,47 @@ _READY: set[str] = set()  # bu surecte semasi kurulmus veritabanlari
 def connect(path: Path | None = None) -> sqlite3.Connection:
     path = path or config.DB_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
-    # arka plandaki toplayici yazarken sayfa acilisi kilide takilmasin: bekleme 30 sn, okuma WAL ile
-    conn = sqlite3.connect(path, timeout=30, check_same_thread=False)  # zamanlayici tek iscide kullanir
+    # arka plandaki toplayici yazarken sayfa acilisi kilide takilmasin: bekleme 60 sn, okuma WAL ile
+    conn = sqlite3.connect(path, timeout=60, check_same_thread=False)  # zamanlayici tek iscide kullanir
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout = 30000")
+    conn.execute("PRAGMA busy_timeout = 60000")
+    conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA foreign_keys = ON")
     if str(path) not in _READY:  # sema ve gocler yazma ister: surec basina bir kez
-        try:
-            conn.execute("PRAGMA journal_mode = WAL")
-        except sqlite3.OperationalError:  # baska baglanti mesgulse sonraki acilista
-            pass
+        wal_ok = False
+        for attempt in range(3):
+            try:
+                mode = conn.execute("PRAGMA journal_mode = WAL").fetchone()
+                wal_ok = bool(mode and str(mode[0]).lower() == "wal")
+                break
+            except sqlite3.OperationalError:  # baska baglanti mesgulse kisa bekleyip tekrar dene
+                time.sleep(0.2 * (attempt + 1))
         conn.executescript(SCHEMA.read_text(encoding="utf-8"))
         migrate(conn)
-        _READY.add(str(path))
+        if wal_ok:
+            _READY.add(str(path))
     return conn
+
+
+def write_retry(conn: sqlite3.Connection, fn, retries: int = 6):
+    """Kisa SQLite yazma kilitlerinde (WAL snapshot / mesgul) rollback + artan beklemeyle yeniden dener."""
+    delays = (0.15, 0.3, 0.6, 1.0, 1.5, 2.5)
+    for i in range(max(1, retries)):
+        try:
+            if conn.in_transaction:
+                conn.rollback()
+            out = fn()
+            conn.commit()
+            return out
+        except sqlite3.OperationalError as e:
+            msg = str(e).lower()
+            if ("locked" not in msg and "busy" not in msg) or i >= retries - 1:
+                raise
+            try:
+                conn.rollback()
+            except sqlite3.Error:
+                pass
+            time.sleep(delays[min(i, len(delays) - 1)])
 
 
 # Eski veritabanlarina sonradan eklenen sutunlar (tablo cikarilmaz, sutun eklenir).

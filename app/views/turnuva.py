@@ -5,9 +5,8 @@ import streamlit as st
 import ui
 
 from matchsim import service
-from matchsim.db import repo
 
-conn = repo.connect()
+conn = ui.conn()
 ui.css()
 st.title("🌍 Avrupa kupaları")
 st.caption(

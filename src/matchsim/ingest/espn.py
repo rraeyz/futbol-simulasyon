@@ -359,6 +359,7 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
                         )
                         if cur.rowcount:
                             out["skor"] += 1
+                            conn.commit()
                 wanted = backup.wanted(conn, match_id, (ids["home"], ids["away"]), "espn")
                 if not details or not completed or not wanted:
                     continue
@@ -368,6 +369,8 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
                 out["tarayilan_mac"] += 1
                 if not summary_cached:
                     out["ag_istegi"] += 1
+                if conn.in_transaction:
+                    conn.commit()  # ag istegi beklenirken SQLite yazma kilidi tutulmasin
                 try:
                     summary = json.loads(
                         _request(
@@ -392,8 +395,7 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
                     team_id = ids.get(roster.get("homeAway"))
                     if team_id is not None:
                         _store_side(conn, match_id, team_id, roster, out)
-                if out["tarayilan_mac"] % 10 == 0:
-                    conn.commit()
+                conn.commit()
         conn.commit()
     conn.commit()
     out["sure_sn"] = round(time.monotonic() - started, 2)

@@ -5,10 +5,9 @@ import streamlit as st
 import ui
 
 from matchsim import config, keystore, preview, updater
-from matchsim.db import repo
 from matchsim.ingest import connection, espn, free_sources, keypool, router, scheduler, soccerdata_adapter
 
-conn = repo.connect()
+conn = ui.conn()
 ui.css()
 cfg = config.settings()
 st.title("Ayarlar")

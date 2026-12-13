@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 import numpy as np
 
 from matchsim import config
-from matchsim.db import aliases
+from matchsim.db import aliases, repo
 from matchsim.eval import calibration, review
 from matchsim.features.typical_xi import lineup_for
 from matchsim.model import lineup_adjust
@@ -366,41 +366,46 @@ def run(
     }
     res = _jsonable(res)
     if save:
-        existing = (
-            conn.execute(
-                "SELECT id, fingerprint FROM simulations WHERE match_id = ? AND retrospective = ?"
-                " ORDER BY id DESC LIMIT 1",
-                (match_id, retrospective),
-            ).fetchone()
-            if match_id is not None
-            else None
-        )
-        if existing is not None and existing["fingerprint"] == fp:
-            res["id"] = existing["id"]
-            res["updated_existing"] = True
-            conn.execute(
-                "UPDATE simulations SET created_at_utc = ?, result_json = ?, fingerprint = ? WHERE id = ?",
-                (res["created_at_utc"], json.dumps(res), fp, existing["id"]),
+        def _save_simulation():
+            existing = (
+                conn.execute(
+                    "SELECT id, fingerprint FROM simulations WHERE match_id = ? AND retrospective = ?"
+                    " ORDER BY id DESC LIMIT 1",
+                    (match_id, retrospective),
+                ).fetchone()
+                if match_id is not None
+                else None
             )
-        else:
-            res["id"] = conn.execute(
-                "INSERT INTO simulations (created_at_utc, home_team_id, away_team_id, match_id,"
-                " kickoff_utc, match_type, result_json, retrospective, fingerprint)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    res["created_at_utc"],
-                    home_id,
-                    away_id,
-                    match_id,
-                    kickoff_utc,
-                    match_type,
-                    json.dumps(res),
-                    retrospective,
-                    fp,
-                ),
-            ).lastrowid
-            conn.execute("UPDATE simulations SET result_json = ? WHERE id = ?", (json.dumps(res), res["id"]))
-        conn.commit()
+            if existing is not None and existing["fingerprint"] == fp:
+                res["id"] = existing["id"]
+                res["updated_existing"] = True
+                conn.execute(
+                    "UPDATE simulations SET created_at_utc = ?, result_json = ?, fingerprint = ?"
+                    " WHERE id = ?",
+                    (res["created_at_utc"], json.dumps(res), fp, existing["id"]),
+                )
+            else:
+                res["id"] = conn.execute(
+                    "INSERT INTO simulations (created_at_utc, home_team_id, away_team_id, match_id,"
+                    " kickoff_utc, match_type, result_json, retrospective, fingerprint)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        res["created_at_utc"],
+                        home_id,
+                        away_id,
+                        match_id,
+                        kickoff_utc,
+                        match_type,
+                        json.dumps(res),
+                        retrospective,
+                        fp,
+                    ),
+                ).lastrowid
+                conn.execute(
+                    "UPDATE simulations SET result_json = ? WHERE id = ?", (json.dumps(res), res["id"])
+                )
+
+        repo.write_retry(conn, _save_simulation)
     return res
 
 

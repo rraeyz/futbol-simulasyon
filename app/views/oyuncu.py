@@ -6,23 +6,23 @@ import streamlit as st
 import ui
 
 from matchsim import config, explore
-from matchsim.db import repo
+from matchsim.db import aliases
 from matchsim.features import player_value
 
-conn = repo.connect()
+conn = ui.conn()
 ui.css()
 
 st.title("🏃 Oyuncu profili")
 a, b = player_value.ws_to_api(conn)
-players = conn.execute(
+all_players = conn.execute(
     "SELECT p.id, p.name, p.position, t.id AS team_id, t.name AS team, sum(s.minutes) AS minutes,"
     " sum(coalesce(s.goals, 0) + coalesce(s.assists, 0)) AS ga,"
     " max(CASE WHEN s.rating IS NOT NULL OR s.rating_ws IS NOT NULL THEN 1 ELSE 0 END) AS has_rating"
     " FROM players p JOIN player_match_stats s ON s.player_id = p.id"
     " LEFT JOIN teams t ON t.id = coalesce(s.team_id, p.team_id)"
-    " WHERE s.minutes > 0 GROUP BY p.id ORDER BY minutes DESC LIMIT 2000"
+    " WHERE s.minutes > 0 GROUP BY p.id ORDER BY minutes DESC"
 ).fetchall()
-if not players:
+if not all_players:
     st.info(
         "Henüz oyuncu istatistiği yok. Oyuncu verileri kadro kaynaklarından (API-Football, ESPN, "
         "WhoScored, FBref) geldikçe burada görünür."
@@ -30,10 +30,37 @@ if not players:
     st.stop()
 
 fav_teams = set((config.settings().get("favorites") or {}).get("teams") or [])
+c_search, c_pick = st.columns([1.2, 2.2])
+search_raw = c_search.text_input(
+    "Oyuncu veya takım ara",
+    placeholder=f"{ui.fmt_int(len(all_players))} oyuncu içinde ara…",
+    key="player_page_search",
+)
+search_norm = aliases.normalize(search_raw) if search_raw.strip() else ""
+if search_norm:
+    players = [
+        r
+        for r in all_players
+        if search_norm in aliases.normalize(r["name"] or "")
+        or search_norm in aliases.normalize(r["team"] or "")
+    ]
+    if not players:
+        st.info(f"'{search_raw.strip()}' ile eşleşen oyuncu bulunamadı.")
+        st.stop()
+else:
+    players = all_players[:2000]
+    if fav_teams:
+        seen = {r["id"] for r in players}
+        players = list(players) + [
+            r for r in all_players[2000:] if r["team_id"] in fav_teams and r["id"] not in seen
+        ]
+
 player_ids = [r["id"] for r in players]
 
 
 def _default_player_index() -> int | None:
+    if search_norm:
+        return 0
     # Yalnizca kullanicinin favori takimi varsa o takimdan en cok sure alan oyuncuyu ac
     for i, r in enumerate(players):
         if r["team_id"] in fav_teams and (r["has_rating"] or r["ga"] > 0):
@@ -48,12 +75,12 @@ labels = {
     )
     for r in players
 }
-pid = st.selectbox(
+pid = c_pick.selectbox(
     "Oyuncu seçin",
     player_ids,
     index=_default_player_index(),
     format_func=labels.get,
-    placeholder="Oyuncu adı veya takım yazarak arayın…",
+    placeholder="Oyuncu adı veya takım seçin…",
     key="player_page_pick",
 )
 if pid is None:

@@ -10,10 +10,9 @@ import streamlit as st
 import ui
 
 from matchsim import config, live
-from matchsim.db import repo
 from matchsim.ingest import espn
 
-conn = repo.connect()
+conn = ui.conn()
 ui.css()
 
 

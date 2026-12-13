@@ -3,6 +3,7 @@
 import html
 import math
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import altair as alt
@@ -165,8 +166,15 @@ def soccerdata_league_label(key: str, fallback: str | None = None) -> str:
 
 
 @st.cache_resource
+def _conn_for(db_path: str):
+    return repo.connect(Path(db_path))
+
+
 def conn():
-    return repo.connect()
+    return _conn_for(str(config.DB_PATH))
+
+
+conn.clear = _conn_for.clear  # type: ignore[attr-defined]
 
 
 def dark() -> bool:

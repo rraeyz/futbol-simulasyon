@@ -5,11 +5,10 @@ import streamlit as st
 import ui
 
 from matchsim import export, service
-from matchsim.db import repo
 from matchsim.eval import backtest, calibration, lineup_calibration, metrics, self_learn
 from matchsim.features import context
 
-conn = repo.connect()
+conn = ui.conn()
 ui.css()
 
 

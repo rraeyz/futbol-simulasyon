@@ -1,5 +1,6 @@
 import html
 import json
+import sqlite3
 from datetime import UTC, datetime, timedelta
 
 import pandas as pd
@@ -287,15 +288,27 @@ def home_screen():
                     open_sim(sim_hit[0])
                     st.rerun()
                 if b2.button("Yenile", key=f"up_{m['id']}", width="stretch"):
+                    try:
+                        with st.spinner("Hesaplanıyor…"):
+                            res = service.run_fixture(conn, m)
+                        open_sim(res["id"])
+                        st.rerun()
+                    except sqlite3.OperationalError:
+                        st.warning(
+                            "Veritabanı şu an arka plan güncellemesi tarafından kullanılıyor; "
+                            "birkaç saniye sonra tekrar deneyin."
+                        )
+            elif st.button("Simüle et", key=f"up_{m['id']}", width="stretch"):
+                try:
                     with st.spinner("Hesaplanıyor…"):
                         res = service.run_fixture(conn, m)
                     open_sim(res["id"])
                     st.rerun()
-            elif st.button("Simüle et", key=f"up_{m['id']}", width="stretch"):
-                with st.spinner("Hesaplanıyor…"):
-                    res = service.run_fixture(conn, m)
-                open_sim(res["id"])
-                st.rerun()
+                except sqlite3.OperationalError:
+                    st.warning(
+                        "Veritabanı şu an arka plan güncellemesi tarafından kullanılıyor; "
+                        "birkaç saniye sonra tekrar deneyin."
+                    )
     if len(up) > shown and st.button(f"Daha fazla göster ({len(up) - shown} maç daha)"):
         st.session_state["up_n"] = shown + 24
         st.rerun()

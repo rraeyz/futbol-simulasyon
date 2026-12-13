@@ -6,11 +6,11 @@ import streamlit as st
 import ui
 
 from matchsim import config, service
-from matchsim.db import aliases, repo
+from matchsim.db import aliases
 from matchsim.eval import lineup_calibration, odds_freshness
 from matchsim.ingest import scheduler
 
-conn = repo.connect()
+conn = ui.conn()
 ui.css()
 tz = ZoneInfo(config.settings()["timezone"])
 st.title("📊 Veri durumu")

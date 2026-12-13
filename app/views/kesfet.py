@@ -7,9 +7,8 @@ import streamlit as st
 import ui
 
 from matchsim import explore, service
-from matchsim.db import repo
 
-conn = repo.connect()
+conn = ui.conn()
 ui.css()
 POS = ui.POS_LONG
 

@@ -4,9 +4,8 @@ import streamlit as st
 import ui
 
 from matchsim import export, service
-from matchsim.db import repo
 
-conn = repo.connect()
+conn = ui.conn()
 ui.css()
 st.title("🏆 Sezon simülasyonu")
 st.caption(

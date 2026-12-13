@@ -6,11 +6,11 @@ import streamlit as st
 import ui
 
 from matchsim import config, service
-from matchsim.db import aliases, repo
+from matchsim.db import aliases
 from matchsim.features import lineup_editor as le
 from matchsim.features import player_value
 
-conn = repo.connect()
+conn = ui.conn()
 ui.css()
 
 st.title("🛡️ Takım profili")
