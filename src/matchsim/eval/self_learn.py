@@ -71,7 +71,7 @@ def active_sup_scale(default: float = dixon_coles.SUP_SCALE) -> float:
 def _league_rows(conn: sqlite3.Connection, comp_id: int) -> list:
     return conn.execute(
         """SELECT id, kickoff_utc, home_team_id, away_team_id, home_goals, away_goals,
-                  home_xg, away_xg, home_sot, away_sot, xg_source
+                  home_xg, away_xg, home_sot, away_sot, xg_source, coalesce(neutral, 0) AS neutral
            FROM matches
            WHERE competition = ? AND home_goals IS NOT NULL AND away_goals IS NOT NULL
            ORDER BY kickoff_utc, id""",
@@ -176,13 +176,20 @@ def fit_model_params(
         rows = _league_rows(conn, cid)
         if len(rows) < min_matches:
             continue
-        elo_map = elo.walk_forward(rows)
         n = len(rows)
         win = min(eval_window, max(60, n - 80))
         start = max(60, n - win)
         cut = start + (n - start) * 2 // 3
         if cut <= start + 15 or n <= cut + 10:
             continue
+        _, diffs = elo.run(
+            [
+                (r["home_team_id"], r["away_team_id"], r["home_goals"], r["away_goals"], bool(r["neutral"]))
+                for r in rows
+            ]
+        )
+        per_100 = elo.fit_per_100(diffs[:cut], [r["home_goals"] - r["away_goals"] for r in rows[:cut]])
+        elo_map = {rows[i]["id"]: elo.to_goal_supremacy(diffs[i], per_100) for i in range(n)}
         league_slices.append((cid, rows, elo_map, start, cut, n))
 
     if not league_slices:

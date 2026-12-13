@@ -597,6 +597,37 @@ def deep_tab(res: dict):
         st.markdown("**Skor olasılıkları**")
         st.altair_chart(ui.heatmap(res["matrix"], h, a), width="stretch")
     with c2:
+        top3 = list(k["top_scores"])[:3]
+        if top3:
+            t3_lbl = " / ".join(f"{i}-{j}" for i, j, _ in top3)
+            t3_p = sum(float(p) for _, _, p in top3)
+            mat = res.get("matrix") or k.get("matrix")
+            b01 = b23 = b4p = 0.0
+            if mat:
+                for i, row in enumerate(mat):
+                    for j, pv in enumerate(row):
+                        tot_g = i + j
+                        if tot_g <= 1:
+                            b01 += float(pv)
+                        elif tot_g <= 3:
+                            b23 += float(pv)
+                        else:
+                            b4p += float(pv)
+            sc1, sc2 = st.columns(2)
+            sc1.html(
+                ui.stat_card(
+                    "En olası 3 skor toplamı",
+                    ui.pct(t3_p),
+                    f"{t3_lbl} · adil oran {ui.odds(t3_p)}",
+                )
+            )
+            sc2.html(
+                ui.stat_card(
+                    "Toplam gol bandı",
+                    f"2-3 gol {ui.pct(b23)}",
+                    f"0-1 gol {ui.pct(b01)} · 4+ gol {ui.pct(b4p)}",
+                )
+            )
         st.markdown("**En olası 10 skor**")
         st.dataframe(
             pd.DataFrame(

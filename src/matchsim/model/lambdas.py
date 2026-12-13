@@ -90,7 +90,11 @@ def _cached(conn, name: str, *args):
     if key not in _CACHE:
         if len(_CACHE) > 256:
             _CACHE.clear()
-        _CACHE[key] = {"league": _league_model, "elo": _elo_state}[name](conn, *args)
+        _CACHE[key] = {
+            "league": _league_model,
+            "league_elo": _league_elo_state,
+            "elo": _elo_state,
+        }[name](conn, *args)
     return _CACHE[key]
 
 
@@ -104,6 +108,16 @@ def _league_model(conn, league: int, day: str):
     cols = list(zip(*rows, strict=True))
     hg, ag = dixon_coles.targets(cols[2], cols[3], cols[7], cols[8], cols[9], cols[10], xg_src=cols[11])
     return dixon_coles.fit(cols[0], cols[1], hg, ag, days, cols[4], goals=(cols[2], cols[3]))
+
+
+def _league_elo_state(conn, league: int, day: str):
+    """Yalniz yerel lig maclarindan Elo (Avrupa kupasi yenilgileri yerel lig gucunu kirletmesin)."""
+    rows = _finished(conn, day, "competition = ?", (league,))
+    if len(rows) < 100:
+        return None
+    ratings, diffs = elo.run([(r[0], r[1], r[2], r[3], bool(r[4])) for r in rows])
+    per_100 = elo.fit_per_100(diffs, [r[2] - r[3] for r in rows]) or 0.25
+    return ratings, per_100
 
 
 def _elo_state(conn, day: str):
@@ -229,6 +243,13 @@ def predict(
     sup = elo.to_goal_supremacy(diff, per_100)
 
     if model and all(model.n_matches.get(t, 0) >= MIN_TEAM_MATCHES for t in (home_id, away_id)):
+        # Lig ici macta yalnizca yerel lig maclarindan Elo (n=596 gorulmemis test: RPS 0,19862 -> 0,19848)
+        dom_elo = _cached(conn, "league_elo", leagues[home_id], day)
+        if dom_elo is not None:
+            dom_r, dom_p100 = dom_elo
+            dom_diff = dom_r.get(home_id, elo.START) - dom_r.get(away_id, elo.START) + hfa
+            sup = elo.to_goal_supremacy(dom_diff, dom_p100)
+            src = "yerel lig Elo'su"
         h, a = model.index(home_id), model.index(away_id)
         g = 0.0 if neutral else model.home
         base = float(np.exp(model.mu))

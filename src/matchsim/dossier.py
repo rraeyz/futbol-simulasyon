@@ -74,15 +74,40 @@ def form(conn, team_id: int, before: str) -> dict:
             "gol_atamadigi_mac": sum(gf == 0 for _, gf, *_ in rows),
         },
     }
-    if len(xg) >= 3:  # gercek gol ile xG farki: sans mi kalite mi
-        gfx = [gf for _, gf, _, xf, xa in rows if xf is not None and xa is not None]
-        gax = [ga for _, _, ga, xf, xa in rows if xf is not None and xa is not None]
+    if len(xg) >= 3:  # gercek gol ile xG farki: yalnizca xG'si olan ayni maclardan (Avrupa/lig karismaz)
+        xg_rows = [
+            (r[7], gf, ga, xf, xa)
+            for r, (_, gf, ga, xf, xa) in zip(games, rows, strict=True)
+            if xf is not None and xa is not None
+        ]
+        gfx = [gf for _, gf, _, _, _ in xg_rows]
+        gax = [ga for _, _, ga, _, _ in xg_rows]
+        x_for = [xf for _, _, _, xf, _ in xg_rows]
+        x_ag = [xa for _, _, _, _, xa in xg_rows]
+        n_x = len(xg_rows)
         out["xg"] = {
-            "mac": len(xg),
-            "xg_ort": _r(sum(x for x, _ in xg) / len(xg)),
-            "rakip_xg_ort": _r(sum(y for _, y in xg) / len(xg)),
-            "gol_eksi_xg": _r(sum(gfx) - sum(x for x, _ in xg), 1),
-            "yenilen_eksi_rakip_xg": _r(sum(gax) - sum(y for _, y in xg), 1),
+            "mac": n_x,
+            "turnuvalar": sorted({t for t, *_ in xg_rows if t}),
+            "ayni_maclarda_attigi_gol_ort": _r(sum(gfx) / n_x),
+            "ayni_maclarda_yedigi_gol_ort": _r(sum(gax) / n_x),
+            "xg_ort": _r(sum(x_for) / n_x),
+            "rakip_xg_ort": _r(sum(x_ag) / n_x),
+            "gol_eksi_xg": _r(sum(gfx) - sum(x_for), 1),
+            "yenilen_eksi_rakip_xg": _r(sum(gax) - sum(x_ag), 1),
+        }
+    comp_set = {r[7] for r in games if r[7]}
+    if len(comp_set) > 1:
+        # Avrupa + yerel lig karisiyorsa ayri turnuva dagilimini acikca belirt
+        by_t: dict[str, list] = {}
+        for r, (_, gf, ga, *_) in zip(games, rows, strict=True):
+            by_t.setdefault(r[7] or "Diğer", []).append((gf, ga))
+        out["turnuva_dagilimi"] = {
+            tname: {
+                "mac": len(vals),
+                "attigi_gol_ort": _r(sum(a for a, _ in vals) / len(vals)),
+                "yedigi_gol_ort": _r(sum(b for _, b in vals) / len(vals)),
+            }
+            for tname, vals in by_t.items()
         }
     out["dinlenme_gun"] = (datetime.fromisoformat(before) - datetime.fromisoformat(games[0][0])).days
     return out
@@ -197,6 +222,18 @@ def team(conn, res: dict, side: str) -> dict:
                 "asist": s.get("asist", 0),
             }
         )
+    since_unav = (datetime.fromisoformat(before) - timedelta(days=14)).isoformat()
+    has_unav_data = bool(
+        conn.execute(
+            "SELECT 1 FROM unavailable WHERE match_id = ? OR (team_id = ? AND fetched_at_utc >= ?) LIMIT 1",
+            (res.get("match_id") or -1, tid, since_unav),
+        ).fetchone()
+    )
+    eksik_durumu = (
+        "bildirildi"
+        if missing
+        else ("bildirilen_eksik_yok" if has_unav_data else "sakatlik_verisi_cekilmedi_bilinmiyor")
+    )
     return {
         "takim": t["name"],
         "veri_kademesi": (res.get("tiers") or {}).get(side, [None])[0],
@@ -206,21 +243,27 @@ def team(conn, res: dict, side: str) -> dict:
         "kadro_kaynagi": (lu.get("sources") or {}).get(side),
         "ilk_11": [names.get(p) for p in xi if names.get(p)],
         "eksikler": missing,
+        "eksik_durumu": eksik_durumu,
         "kilit_oyuncular": key_players(stats, set(xi)),
     }
 
 
 def build(conn: sqlite3.Connection, res: dict) -> dict:
+    from matchsim.features import context
     from matchsim.service import market_probs
 
-    d = {"ev_sahibi": team(conn, res, "home"), "deplasman": team(conn, res, "away")}
+    d = {
+        "ev_sahibi": team(conn, res, "home"),
+        "deplasman": team(conn, res, "away"),
+        "baglam_modele_dahil": bool(context.saved_status().get("enabled")),
+    }
     m = market_probs(conn, res.get("match_id"))
     if m:
         k = res["markets"]["1x2"]
         d["piyasa"] = {
             "kaynak": m["bookmaker"],
-            "piyasa_1x2": [_r(x, 3) for x in m["1x2"]],
-            "model_1x2": [_r(k[o], 3) for o in ("1", "X", "2")],
+            "piyasa_1x2": {"1": _r(m["1x2"][0], 2), "X": _r(m["1x2"][1], 2), "2": _r(m["1x2"][2], 2)},
+            "model_1x2": {"1": _r(k["1"], 2), "X": _r(k["X"], 2), "2": _r(k["2"], 2)},
         }
     return d
 

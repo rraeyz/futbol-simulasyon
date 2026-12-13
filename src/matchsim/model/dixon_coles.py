@@ -10,8 +10,8 @@ import numpy as np
 from scipy.optimize import minimize, minimize_scalar
 from scipy.special import gammaln
 
-# 10 ligin 2024-25 kayan pencere testiyle ayarlandi, 2025-26 ayri sezonda dogrulandi (RPS 0,2045 -> 0,2037).
-XI = 0.003  # gunluk zaman sonumu (~230 gun yari omur)
+# 6 buyuk ligde 2025-26 kayan pencere testiyle dogrulandi (n=596 gorulmemis test: RPS 0,19894 -> 0,19848).
+XI = 0.002  # gunluk zaman sonumu (~346 gun yari omur; kisa form gurultusune asiri uyum onlenir)
 L2 = 5.0  # ridge cezasi; az maci olan takimi ortalamaya ceker
 W_DC = 0.8  # lig icinde gol farkinin DC payi; kalani Elo (karma model)
 # Karma gol farki fazla ortalamaya cekiliyordu (favoriler %65-69 denip %70-84 kazaniyordu): 6 lig 2024-25'te

@@ -148,6 +148,8 @@ def _analysis(res: dict) -> str:
                 )
                 + "."
             )
+        elif t.get("eksik_durumu") == "sakatlik_verisi_cekilmedi_bilinmiyor":
+            squad.append(f"{t['takim']} için sakat/cezalı verisi çekilmedi (bilinmiyor).")
         elif t["eksikler"]:
             squad.append(f"{t['takim']} tarafında eksikler var ama düzenli ilk 11 oyuncusu değiller.")
         stars = [k["ad"] for k in t["kilit_oyuncular"] if k["bugunku_11de"]]
@@ -163,12 +165,19 @@ def _analysis(res: dict) -> str:
     rest = [t["form"].get("dinlenme_gun") for t in (h, a)]
     if None not in rest and abs(rest[0] - rest[1]) >= 2 and max(rest) <= 30:  # eski veride anlamsiz
         fresh = h if rest[0] > rest[1] else a
+        ctx_note = (
+            " (modele dahil)"
+            if d.get("baglam_modele_dahil")
+            else " (açıklayıcı bilgi; modele dahil değil)"
+        )
         watch.append(
             f"Dinlenme farkı: {h['takim']} {rest[0]} gün, {a['takim']} {rest[1]} gün; "
-            f"{fresh['takim']} daha dinç."
+            f"{fresh['takim']} daha dinç{ctx_note}."
         )
     if d.get("piyasa"):
-        m, k = d["piyasa"]["piyasa_1x2"], d["piyasa"]["model_1x2"]
+        m_raw, k_raw = d["piyasa"]["piyasa_1x2"], d["piyasa"]["model_1x2"]
+        m = [m_raw[o] for o in ("1", "X", "2")] if isinstance(m_raw, dict) else list(m_raw)
+        k = [k_raw[o] for o in ("1", "X", "2")] if isinstance(k_raw, dict) else list(k_raw)
         gap = max(range(3), key=lambda i: abs(m[i] - k[i]))
         if abs(m[gap] - k[gap]) >= 0.05:
             label = ("ev sahibi galibiyeti", "beraberlik", "deplasman galibiyeti")[gap]
@@ -186,40 +195,105 @@ def _analysis(res: dict) -> str:
 
 
 def _risk_profiles(res: dict) -> dict[str, list[dict]]:
-    """Modelin kesin olasiliklarindan 3 risk profili (Temkinli, Dengeli, Riskli) cikarir."""
+    """Modelin kesin olasiliklarindan birbiriyle celismeyen 3 risk profili uretir.
+
+    Temkinli ve Dengeli profiller ana yonu verir; Yuksek Getirili/Riskli profil Dengeli'nin
+    tam ziddini degil, ana senaryoyla tutarli yuksek oranli secenekleri (2+ fark, kombine,
+    ilk 3 skor kumesi, 3.5 Ust/1.5 Alt) sunar.
+    """
     k = res["markets"]
     h, a = res["home"]["name"], res["away"]["name"]
-    cands = [
-        (f"MS 1 ({h})", float(k["1x2"]["1"])),
-        ("MS X (Beraberlik)", float(k["1x2"]["X"])),
-        (f"MS 2 ({a})", float(k["1x2"]["2"])),
-        ("Çifte Şans 1X", float(k["double_chance"]["1X"])),
+    p1, px, p2 = float(k["1x2"]["1"]), float(k["1x2"]["X"]), float(k["1x2"]["2"])
+    fav_side = "1" if p1 >= p2 else "2"
+    fav_name = h if fav_side == "1" else a
+    ou25_u = float(k["over_under"]["2.5"]["ust"])
+    ou25_a = float(k["over_under"]["2.5"]["alt"])
+    btts_v = float(k["btts"]["var"])
+    btts_y = float(k["btts"]["yok"])
+
+    # Birbiriyle celismemesi icin her cift pazardan yalniz baskin yon secilir
+    dominant = [
+        (f"MS {fav_side} ({fav_name})", p1 if fav_side == "1" else p2),
+        (
+            "Çifte Şans 1X" if fav_side == "1" else "Çifte Şans X2",
+            float(k["double_chance"]["1X" if fav_side == "1" else "X2"]),
+        ),
         ("Çifte Şans 12", float(k["double_chance"]["12"])),
-        ("Çifte Şans X2", float(k["double_chance"]["X2"])),
         ("1,5 Üst", float(k["over_under"]["1.5"]["ust"])),
-        ("2,5 Üst", float(k["over_under"]["2.5"]["ust"])),
-        ("2,5 Alt", float(k["over_under"]["2.5"]["alt"])),
-        ("3,5 Alt", float(k["over_under"]["3.5"]["alt"])),
-        ("KG Var", float(k["btts"]["var"])),
-        ("KG Yok", float(k["btts"]["yok"])),
+        ("2,5 Üst" if ou25_u >= ou25_a else "2,5 Alt", max(ou25_u, ou25_a)),
+        ("3,5 Alt" if ou25_a >= 0.45 else "3,5 Üst", float(
+            k["over_under"]["3.5"]["alt"] if ou25_a >= 0.45 else k["over_under"]["3.5"]["ust"]
+        )),
+        ("KG Var" if btts_v >= btts_y else "KG Yok", max(btts_v, btts_y)),
     ]
-    cands.sort(key=lambda t: -t[1])
+    dominant.sort(key=lambda t: -t[1])
 
     def _fmt(items: list[tuple[str, float]]) -> list[dict]:
-        return [
-            {
-                "pazar": name,
-                "olasilik": round(p, 3),
-                "adil_oran": round(1.0 / p, 2) if p > 0.01 else None,
-            }
-            for name, p in items[:3]
-        ]
+        out, seen = [], set()
+        for name, p in items:
+            if name in seen or p <= 0.02:
+                continue
+            seen.add(name)
+            out.append(
+                {
+                    "pazar": name,
+                    "olasilik": round(float(p), 2),
+                    "adil_oran": round(1.0 / float(p), 2),
+                }
+            )
+            if len(out) >= 3:
+                break
+        return out
 
-    return {
-        "temkinli": _fmt([(n, p) for n, p in cands if 0.68 <= p <= 0.92]),
-        "dengeli": _fmt([(n, p) for n, p in cands if 0.52 <= p < 0.68]),
-        "riskli": _fmt([(n, p) for n, p in cands if 0.30 <= p < 0.52]),
-    }
+    temkinli = _fmt([(n, p) for n, p in dominant if 0.68 <= p <= 0.94])
+    dengeli = _fmt([(n, p) for n, p in dominant if 0.50 <= p < 0.68])
+
+    # Yuksek getirili / riskli: ana senaryoyla tutarli yuksek oranli turetilmis pazarlar
+    riskli_cands: list[tuple[str, float]] = []
+    mat = res.get("matrix") or k.get("matrix")
+    if mat:
+        p_hcap = 0.0
+        p_combo = 0.0
+        p_cs_win = 0.0
+        for i, row in enumerate(mat):
+            for j, prob in enumerate(row):
+                pv = float(prob)
+                if fav_side == "1":
+                    if i - j >= 2:
+                        p_hcap += pv
+                    if i > j and (i + j) >= 3:
+                        p_combo += pv
+                    if i > j and j == 0:
+                        p_cs_win += pv
+                else:
+                    if j - i >= 2:
+                        p_hcap += pv
+                    if j > i and (i + j) >= 3:
+                        p_combo += pv
+                    if j > i and i == 0:
+                        p_cs_win += pv
+        if 0.15 <= p_combo <= 0.50:
+            riskli_cands.append((f"MS {fav_side} ({fav_name}) ve 2,5 Üst", p_combo))
+        if 0.15 <= p_hcap <= 0.50:
+            riskli_cands.append((f"{fav_name} 2+ farkla kazanır (-1,5 Handikap)", p_hcap))
+        if 0.15 <= p_cs_win <= 0.50:
+            riskli_cands.append((f"{fav_name} gol yemeden kazanır", p_cs_win))
+    top3 = list(k.get("top_scores") or [])[:3]
+    if top3:
+        top3_lbl = " / ".join(f"{i}-{j}" for i, j, _ in top3)
+        top3_p = sum(float(p) for _, _, p in top3)
+        if 0.15 <= top3_p <= 0.55:
+            riskli_cands.append((f"En olası 3 skor kümesi ({top3_lbl})", top3_p))
+    # Baski yone uygun 3.5 Ust veya MS X ekle (celismeden)
+    if ou25_u >= ou25_a:
+        p35 = float(k["over_under"]["3.5"]["ust"])
+        if 0.18 <= p35 <= 0.48:
+            riskli_cands.append(("3,5 Üst", p35))
+    elif 0.18 <= px <= 0.45:
+        riskli_cands.append(("MS X (Beraberlik)", px))
+    riskli_cands.sort(key=lambda t: -t[1])
+    riskli = _fmt(riskli_cands)
+    return {"temkinli": temkinli, "dengeli": dengeli, "riskli": riskli}
 
 
 def _allowed(res: dict) -> tuple[list[float], list[float], set[float]]:
@@ -293,34 +367,42 @@ def check(text: str, res: dict) -> list[str]:
 
 SYSTEM = (
     "Sen deneyimli, net ve sistematik bir futbol analistisin. Sana bir maç simülasyon motorunun kesin "
-    "olasılık çıktısı, 3 risk profilindeki öne çıkan pazarlar (risk_profilleri) ve takım analiz dosyası "
-    "(form, xG, dinlenme günü, lig sırası, ilk 11, sakat/cezalılar, kilit oyuncular, piyasa oranları ve "
-    "maç bitmişse mac_sonucu) verilecek.\n"
+    "olasılık çıktısı, birbiriyle tutarlı 3 risk profilindeki öne çıkan pazarlar (risk_profilleri) ve "
+    "takım analiz dosyası (form, xG, turnuva dağılımı, dinlenme günü, baglam_modele_dahil, lig sırası, "
+    "ilk 11, eksik_durumu, sakat/cezalılar, kilit oyuncular, piyasa oranları ve maç bitmişse mac_sonucu) "
+    "verilecek.\n"
     "Dağınık uzun paragraflar yazma; aşağıdaki kısa, net ve taranabilir Markdown başlıklarını kullan:\n"
     "### ⚡ Tek Bakışta Özet\n"
-    "2-3 cümlede maçın ana hikayesini, modelin yönünü ve piyasayla uyumunu/farkını özetle.\n"
+    "2-3 cümlede maçın ana hikayesini, modelin yönünü ve varsa piyasayla farkını netçe özetle (model "
+    "oranlarıyla piyasa oranlarını birbirine karıştırmadan ayrı ayrı belirt).\n"
     "### 📊 Form, xG ve Oyun Dinamiği\n"
-    "İki takımın son formunu, gol-xG sapmasını (bitiricilik mi şans mı?) ve savunma direncini 3-4 kısa "
-    "maddeyle özetle.\n"
+    "İki takımın son formunu, xG sapmasını ve savunma direncini 3-4 kısa maddeyle yaz. xG kıyasını "
+    "YALNIZCA `xg` bloğundaki aynı maçların gol ortalamasıyla yap (`ayni_maclarda_attigi_gol_ort` / "
+    "`ayni_maclarda_yedigi_gol_ort`); eğer `turnuva_dagilimi` varsa Avrupa ve lig maçlarını birbirine "
+    "karıştırmadan ayrı belirt.\n"
     "### 🧩 Kadro ve Eşleşme\n"
-    "İlk 11'in resmi mi tahmini mi olduğunu, önemli eksikleri, dinlenme farkını ve kilit eşleşmeyi yaz.\n"
+    "İlk 11'in resmi mi tahmini mi olduğunu yaz. `eksik_durumu` 'sakatlik_verisi_cekilmedi_bilinmiyor' ise "
+    "açıkça 'sakat/cezalı verisi bu maç için çekilmedi (bilinmiyor)' de; asla 'bildirilen eksik yok' yazma. "
+    "Tahmini 11'de görünmeyen bir kilit oyuncu için kesin sakat/yok deme, 'son maç ilk 11'inde olmadığı için "
+    "tahmini 11'de yer almadı' diye belirt. Dinlenme farkını yazarken `baglam_modele_dahil` false ise "
+    "bunun modele dahil olmadığını (yalnızca açıklayıcı bilgi olduğunu) açıkça söyle.\n"
     "### 🎯 Öne Çıkan Pazarlar ve Risk Profilleri\n"
     "Yalnızca `risk_profilleri` içindeki kesin model olasılıklarını ve adil oranlarını kullanarak:\n"
-    "- **Temkinli profil** (yüksek olasılıklı seçenekler)\n"
-    "- **Dengeli profil** (orta risk / orta getiri)\n"
-    "- **Riskli / Yüksek getirili profil** (sürpriz/değer adayı)\n"
-    "başlıklarında hangi pazarların matematiksel olarak öne çıktığını açıkla (oynanması gereken bahis "
-    "tavsiyesi değil, model olasılıklarının senaryo ve kupon adayı özetidir).\n"
+    "- **Temkinli profil** (yüksek olasılıklı ana yön)\n"
+    "- **Dengeli profil** (orta risk / uyumlu yön)\n"
+    "- **Yüksek getirili / Riskli profil** (ana senaryoyla tutarlı yüksek oranlı seçenekler)\n"
+    "başlıklarında hangi pazarların matematiksel olarak öne çıktığını özetle (bahis tavsiyesi değil, "
+    "model olasılıklarının senaryo ve kupon adayı özetidir).\n"
     "### ⚠️ Modelin Eleştirisi ve Riskler\n"
-    "Veri kademesi, kadro belirsizliği veya xG sapmasına göre modelin hangi senaryoda yanılabileceğini "
-    "açıkça söyle. Eğer girdide `mac_sonucu` varsa son olarak `### 🏁 Maç Sonu Değerlendirmesi` başlığı "
-    "altında modelin ön-tahmini ile gerçek skoru kıyaslayıp neden tuttuğunu veya yanıldığını "
-    "2-3 cümlede yaz.\n"
+    "Veri kademesi, kadro/sakatlık belirsizliği, xG sapması veya piyasayla farka göre modelin hangi "
+    "senaryoda yanılabileceğini dürüstçe söyle. Eğer girdide `mac_sonucu` varsa son olarak "
+    "`### 🏁 Maç Sonu Değerlendirmesi` başlığı altında modelin ön-tahmini ile gerçek skoru kıyasla.\n"
     "Kurallar:\n"
     "- Veride olmayan olgu, sakatlık, transfer, teknik direktör veya taktik uydurma.\n"
     "- Sayı kullanırsan YALNIZCA girdide geçen sayıyı kullan; yeni sayı toplama/çıkarma/uydurma yapma. "
     "Girdide 'onceki_taslakta_reddedilen' varsa o sayıları kullanmadan yeniden yaz. "
-    "Olasılığı yüzde ve tam sayı (örnek: %57), ondalığı virgülle (örnek: 1,85) yaz.\n"
+    "Olasılığı yüzde ve tam sayı (örnek: %57), ondalıkları en fazla 2 basamak ve "
+    "virgülle (örnek: 1,85) yaz.\n"
     "- Tarihleri GG.AA.YYYY, maç saatini kickoff_local gibi yaz.\n"
     "- 'garanti', 'kesin', 'banko' gibi ifadeleri ASLA kullanma.\n"
     "- 280-450 kelime, akıcı ve net Türkçe.\n"
@@ -369,12 +451,12 @@ def _payload(res: dict) -> str:
 
 
 def _round(v):
-    """Modele giden sayilar 3 ondaliga: 0,0000005 gibi anlamsiz basamaklar yaziya tasinmasin."""
+    """Modele giden sayilar 2 ondaliga: 1,848 gibi makine basamaklari yaziya tasinmasin."""
     if isinstance(v, dict):
         return {k: _round(x) for k, x in v.items()}
     if isinstance(v, list | tuple):
         return [_round(x) for x in v]
-    return round(v, 3) if isinstance(v, float) else v
+    return round(v, 2) if isinstance(v, float) else v
 
 
 def _anthropic(model: str, key: str, res: dict) -> tuple[str | None, int, int]:

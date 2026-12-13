@@ -1,29 +1,23 @@
-## Futbol Maç Simülasyonu v0.12.0
+## Futbol Maç Simülasyonu v0.13.0
 
 > **Bu bir bahis tavsiyesi değildir.** Program olasılık ve senaryo hesaplar; hiçbir spor sonucu önceden bilinemez.
 
-### Öne Çıkan Yenilikler ve Kritik Düzeltmeler
+### Model, Veri Kalitesi ve Analiz İyileştirmeleri
 
-- **API-Football 0/100 kota hatası çözüldü:** `router.Routed` sınıfında eksik olan `raw_dir`, `match()` ve `injuries()` metodları eklendi; `api_football` adımının ilk çağrıda `AttributeError` ile düşmesi giderildi. Artık açık ve anahtar kayıtlıyken dünkü/bugünkü biten maç skorları, fikstür ve kadrolar gerçekten çekiliyor.
-- **Hızlı artımlı güncelleme + paylaşılan süreç durumu + isteğe bağlı canlı loglar:**
-  - Kısa süre önce başarıyla çekilen arşiv kaynakları ayar değişmediği sürece yeniden okunmadan atlanır; yeni lig veya daha geniş zaman aralığı seçildiğinde imza değiştiği için tam tarama otomatik yapılır (eski verinizi tamamlamanız engellenmez). İstenirse **"Tam yeniden tara"** kutucuğuyla zorla tarama yapılabilir.
-  - ESPN zaten skoru ve 2 takım kadrosu tamamlanmış eski günleri SQL'de atlar; biten maçın eksik skorunu kadro veya maç sınırına takılmadan her zaman yazar.
-  - Arka plan toplayıcı çalışsa bile arayüz aktif adımı ve ilerleme çubuğunu gösterir; istenirse **"📋 Güncelleme günlüklerini (log) göster"** anahtarıyla adım adım canlı loglar izlenebilir.
-- **Ayarlar hızlı seçim & VPN Modu düğmeleri düzeltildi:**
-  - **VPN Kapalı / VPN Açık Modu**, ESPN (**İlk 6 lig / İlk 8 / İlk 12 / Tümü**) ve tarayıcı lig preset düğmelerindeki Streamlit `session_state` senkronizasyon hatası `on_click` geri çağırımlarıyla kesin olarak giderildi.
-  - ESPN zaman aralığına **`Son 1 yıl`**, **`Son 2 yıl`** ve **`Son 3 yıl`** eklendi; yaygın 16 ESPN kulübü (Wolves, QPR, West Brom, St Etienne vb.) yerleşik alias listesine eklendi.
-- **Canlı takip yenilendi:**
-  - Canlı taramadan gelen **biten maç skorları veritabanına otomatik yazılır** (çekilen veri boşa gitmez; Maçlar ekranındaki "Sonuç bekleniyor / Oynanıyor" kartları anında güncellenir).
-  - Canlı maç detay görünümüne **Çifte Şans (`1X, 12, X2`)**, **KG Var/Yok**, **Alt/Üst (`0.5–4.5`) + adil oranlar**, ayrı **Olasılık değişimi grafiği** ve **🎫 Canlı kupona ekle** eklendi.
-  - Maç içi senaryodaki `0-0` bug'ı maça özel anahtarlarla giderildi; tek tık **"⚽ Gol atarsa / 🟥 Kırmızı kart"** düğmeleri ve **Şu an vs. Senaryo fark tablosu** eklendi.
-  - **"← Canlı maç listesine dön"** hayalet kart ve zorla yeniden tarama sorunu çözüldü.
-- **Takım/Oyuncu profilleri, oyuncu bazlı xG ve biten maç ekranı:**
-  - Favori takımınız yoksa **Takım** ve **Oyuncu** profilleri artık rastgele takım/oyuncu açmadan temiz seçim ekranıyla başlar; favori eklerseniz doğrudan favoriniz açılır.
-  - `player_match_stats.xg` (FBref) mevcut olduğunda kadro gücü endeksindeki hücum katkısına (`0.5·gol + 0.5·xG + asist + 0.2·isabetli şut`) otomatik katılır.
-  - Biten maç simülasyon ekranının en üstünde büyük **Gerçek Skor (`✅ Maç Bitti`)** ve altında model ön-tahmini gösterilir; beraberlik maçında `RPS 0,122` gibi güçlü bir skora *"kötü"* diyen yanıltıcı metin düzeltildi.
-- **Performans sayfası sadeleştirildi & Yapay Zeka analizi güçlendirildi:**
-  - **Performans** sayfası üstte *"Hepsi gece otomatik çalışır; sizin bir şey yapmanız gerekmez"* rehberiyle **3 düzenli sekmeye** (`📊 Başarı Özeti`, `🧠 Otomatik Öğrenme ve Katmanlar`, `🔬 Geçmiş Testler ve Arşiv`) ayrıldı.
-  - **Yapay Zeka (LLM) Maç Analizi** dağınık paragraflar yerine kısa, taranabilir başlıklar, modelin kesin olasılıklarından **3 risk profili (Temkinli / Dengeli / Riskli)**, model eleştirisi ve biten maçlar için **Maç Sonu Değerlendirmesi** üretecek şekilde yenilendi (sayı doğrulaması ve *"Bu bir bahis tavsiyesi değildir."* kuralı korunur).
+- **Bilimsel walk-forward ablasyonuyla model doğruluğu artırıldı:**
+  - 6 büyük ligde (1.182 ayar / 596 görülmemiş test maçı) zaman sönümü (`XI`) ve `L2` ablasyonu yapıldı: `XI = 0,002` ile kısa form gürültüsüne aşırı uyum önlenerek görülmemiş test RPS'i **`0,19894 → 0,19848` (`-0,00047`)** iyileşti.
+  - **Yerel lig-içi Elo ayrımı:** Lig içi maçlarda yalnızca yerel lig maçlarından hesaplanan Elo kullanılarak Avrupa kupalarındaki ağır yenilgilerin yerel lig tahminlerini kirletmesi engellendi (görülmemiş 596 lig maçında RPS **`0,19862 → 0,19848`**, `-0,00014`).
+  - `self_learn.fit_model_params` içindeki `elo.walk_forward` hatası `elo.run` ile giderildi.
+- **Lig / Avrupa xG pencere tutarlılığı (`dossier.py`):**
+  - xG kıyaslaması artık **yalnızca xG'si bulunan aynı maçların gol ortalamasıyla** (`ayni_maclarda_attigi_gol_ort` / `ayni_maclarda_yedigi_gol_ort`) yapılır; Avrupa kupası maçları yerel lig xG'siyle karıştırılmaz ve `turnuva_dagilimi` ile ayrı özetlenir.
+- **Çelişkisiz ve gerçek yüksek getirili Risk Profilleri (`preview.py`):**
+  - **Dengeli** profilde önerilen bir pazarın (ör. `2,5 Üst`, `KG Var`) tam zıddı (`2,5 Alt`, `KG Yok`) artık **Riskli** profilde listelenmez.
+  - **Yüksek Getirili / Riskli profil** artık skor matrisinden ana senaryoyla tutarlı yüksek oranlı seçenekler (`MS + 2,5 Üst`, `2+ farkla kazanır (-1,5 Handikap)`, `Gol yemeden kazanır`, `En olası 3 skor kümesi`) üretir.
+- **Dürüst sakatlık durumu, bağlam netliği ve 2 ondalıklı sayılar:**
+  - Sakat/cezalı verisi çekilmemiş maçlarda artık *"bildirilen eksik yok"* yerine açıkça **"sakat/cezalı verisi bu maç için çekilmedi (bilinmiyor)"** bilgisi verilir.
+  - Dinlenme farkının modele dahil olup olmadığı (`baglam_modele_dahil`) açıkça belirtilir; `1,848` gibi 3 ondalıklı makine sayıları 2 ondalığa (`1,85`) yuvarlanır.
+- **Derin analiz sekmesine Skor Kümesi kartları eklendi:**
+  - Tek skorun doğası gereği düşük olasılık vermesi nedeniyle **En olası 3 skor toplamı** (ör. `0-2 / 1-2 / 0-3` ve adil oranı) ve **Toplam gol bandı** (`0–1 gol / 2–3 gol / 4+ gol`) kartları eklendi.
 
 ---
 
@@ -43,5 +37,5 @@ Kaldırmak için: `sh install.sh --uninstall`.
 ---
 
 ### Doğrulama
-- `ruff check .` temiz, `pytest` (268 geçti, 6 ağ testi anahtar yoksa atlandı).
-- GitHub Actions `CI` (`ubuntu-latest` + `windows-latest`) ve canlı etkileşimli tarayıcı doğrulaması tamamlandı.
+- `ruff check .` temiz, `pytest` (273 geçti, 6 ağ testi anahtar yoksa atlandı).
+- GitHub Actions `CI` (`ubuntu-latest` + `windows-latest`) ve canlı tarayıcı doğrulaması tamamlandı.
