@@ -68,6 +68,7 @@ Bu dosya projenin **ana kural ve plan dosyasıdır**. Her oturumun başında tam
 - **Dil: kullanıcıyla her zaman Türkçe konuşulur.** Ara durum mesajları, kısa notlar, rapor, sorular ve **çalıştırılan komutların/araçların açıklama satırları** dahil kullanıcının gördüğü her metin Türkçedir; tek bir İngilizce cümle bile yazılmaz. (Kod, değişken ve fonksiyon adları İngilizce kalır; Bölüm 0.3.)
 - Fazlar sırayla ilerler. Bir fazın **kapısı ölçülüp geçilmeden ve kullanıcı onaylamadan** sonraki faza geçilmez.
 - İş küçük commitlerle yapılır. Her committen önce `ruff check` ve `pytest` geçer.
+- **Push sonrası CI doğrulama (kalıcı kural):** Her `git push` işleminden sonra görevi bitirmeden önce `gh run watch` veya ~2 dakika bekleyip `gh run list` ile GitHub Actions `CI` sonucunu doğrula; kırmızıya düşen iş akışı varsa `gh run view --log-failed` ile hatayı çözüp yeniden pushla.
 - Bir görev bitince bu dosyadaki kutusunu işaretle (`- [x]`) ve aynı committe güncelle.
 - Her oturumun sonunda kullanıcıya kısa rapor ver: ne yapıldı, hangi testler geçti, kota kullanımı, açık sorular.
 - Bu dosyadaki bir kararı değiştirmen gerekirse önce kullanıcıya sor; onaylanırsa Bölüm 12'deki karar günlüğüne tarih ve gerekçeyle yaz.
