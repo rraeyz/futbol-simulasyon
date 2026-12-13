@@ -352,8 +352,12 @@ def test_failed_image_download_is_not_retried_every_render(tmp_path, monkeypatch
         raise requests.ConnectionError("engelli")
 
     monkeypatch.setattr(media.requests, "get", boom)
+    # UI render (varsayilan allow_network=False) hic ag istegi atmadan yer tutucu doner
     assert media.data_uri("players", 5) == media.SILHOUETTE
-    assert media.data_uri("players", 5) == media.SILHOUETTE
+    assert calls == []
+    # Arka plan/acik ag istegi basarisiz olunca .yok dosyasi olusur ve bir gun boyunca tekrar denenmez
+    assert media.data_uri("players", 5, allow_network=True) == media.SILHOUETTE
+    assert media.data_uri("players", 5, allow_network=True) == media.SILHOUETTE
     assert calls == [1]
 
 

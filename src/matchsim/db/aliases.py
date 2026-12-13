@@ -380,11 +380,391 @@ def merge(conn: sqlite3.Connection, keep: int, drop: int) -> None:
         "UPDATE teams SET country = coalesce(country, (SELECT country FROM teams WHERE id = ?)) WHERE id = ?",
         (drop, keep),
     )
-    conn.execute("DELETE FROM team_aliases WHERE team_id = ?", (drop,))
-    for table in ("standings_base", "elo"):  # keep'in ayni turnuva / ayni gun satiri kalir
+    for table in ("team_aliases", "standings_base", "elo", "lineups", "player_match_stats", "unavailable"):
         conn.execute(f"DELETE FROM {table} WHERE team_id = ?", (drop,))
     conn.execute("DELETE FROM teams WHERE id = ?", (drop,))
     conn.commit()
+
+
+_COUNTRY_CANON = {
+    "DEU": "Germany",
+    "GER": "Germany",
+    "ITA": "Italy",
+    "ESP": "Spain",
+    "FRA": "France",
+    "ENG": "England",
+    "SCO": "Scotland",
+    "TUR": "Turkey",
+    "CZE": "Czech Republic",
+    "AND": "Andorra",
+    "FIN": "Finland",
+    "JPN": "Japan",
+    "ARG": "Argentina",
+    "ROU": "Romania",
+    "SUI": "Switzerland",
+    "LTU": "Lithuania",
+    "NED": "Netherlands",
+    "BEL": "Belgium",
+    "POR": "Portugal",
+    "AUT": "Austria",
+    "GRE": "Greece",
+    "DEN": "Denmark",
+    "NOR": "Norway",
+    "SWE": "Sweden",
+    "POL": "Poland",
+    "CRO": "Croatia",
+    "SRB": "Serbia",
+    "UKR": "Ukraine",
+    "ISR": "Israel",
+    "CYP": "Cyprus",
+    "BIH": "Bosnia and Herzegovina",
+    "GEO": "Georgia",
+}
+
+
+def _norm_country(country: str | None) -> str | None:
+    if not country:
+        return None
+    return _COUNTRY_CANON.get(country.strip(), country.strip())
+
+
+def _ensure_team(conn: sqlite3.Connection, name: str, country: str) -> int:
+    """Kanonik takimi bulur (yoksa olusturur) ve ulke bilgisini tamamlar."""
+    keys = _equivalent_keys(name)
+    norm_c = _norm_country(country)
+    rows = conn.execute("SELECT id, name, country FROM teams WHERE national = 0 ORDER BY id").fetchall()
+    matches = [
+        r
+        for r in rows
+        if _key(r["name"]) in keys and (_norm_country(r["country"]) in (norm_c, None))
+    ]
+    if matches:
+        chosen = sorted(matches, key=lambda r: (r["country"] is None, r["id"]))[0]
+        if chosen["country"] is None:
+            conn.execute("UPDATE teams SET country = ? WHERE id = ?", (norm_c, chosen["id"]))
+        return chosen["id"]
+    return conn.execute(
+        "INSERT INTO teams (name, country, national) VALUES (?, ?, 0)",
+        (name, norm_c),
+    ).lastrowid
+
+
+def _move_alias(conn: sqlite3.Connection, source: str, source_key: str, target_team_id: int) -> None:
+    conn.execute(
+        "UPDATE team_aliases SET team_id = ? WHERE source = ? AND source_key = ?",
+        (target_team_id, source, source_key),
+    )
+
+
+def _move_comp_matches(
+    conn: sqlite3.Connection, competition: int, from_team_id: int, to_team_id: int
+) -> int:
+    """Belirli turnuvadaki yanlis takima baglanmis maclari dogru takima tasir."""
+    if from_team_id == to_team_id:
+        return 0
+    rows = conn.execute(
+        "SELECT id, home_team_id, away_team_id FROM matches"
+        " WHERE competition = ? AND (home_team_id = ? OR away_team_id = ?)",
+        (competition, from_team_id, from_team_id),
+    ).fetchall()
+    if not rows:
+        return 0
+    for r in rows:
+        mid = r["id"]
+        if r["home_team_id"] == from_team_id:
+            conn.execute("UPDATE matches SET home_team_id = ? WHERE id = ?", (to_team_id, mid))
+        if r["away_team_id"] == from_team_id:
+            conn.execute("UPDATE matches SET away_team_id = ? WHERE id = ?", (to_team_id, mid))
+        for table in ("lineups", "player_match_stats", "unavailable"):
+            conn.execute(
+                f"UPDATE OR IGNORE {table} SET team_id = ? WHERE match_id = ? AND team_id = ?",
+                (to_team_id, mid, from_team_id),
+            )
+            conn.execute(f"DELETE FROM {table} WHERE match_id = ? AND team_id = ?", (mid, from_team_id))
+        conn.execute(
+            "UPDATE simulations SET home_team_id = ? WHERE match_id = ? AND home_team_id = ?",
+            (to_team_id, mid, from_team_id),
+        )
+        conn.execute(
+            "UPDATE simulations SET away_team_id = ? WHERE match_id = ? AND away_team_id = ?",
+            (to_team_id, mid, from_team_id),
+        )
+    _dedupe_matches(conn, to_team_id)
+    return len(rows)
+
+
+def repair_corrupted_merges(
+    conn: sqlite3.Connection, ensure_sparta: bool | None = None
+) -> dict[str, int]:
+    """Eski gevsek esleme nedeniyle bozulmus takim takma adlarini ve UEFA maclarini onarir."""
+    stats = {"moved_aliases": 0, "moved_matches": 0, "created_teams": 0}
+    teams_before = conn.execute("SELECT count(*) FROM teams").fetchone()[0]
+
+    # 1. Italyan Inter uzerine yanlis gomulmus Inter Escaldes (Andorra) ve Inter Turku (Finlandiya)
+    inter_rows = conn.execute(
+        "SELECT id, name, country FROM teams WHERE national = 0"
+        " AND lower(name) IN ('inter', 'internazionale', 'inter milan')"
+    ).fetchall()
+    for inter in inter_rows:
+        if _norm_country(inter["country"]) not in ("Italy", None):
+            continue
+        inter_id = inter["id"]
+        alias_rows = conn.execute(
+            "SELECT source, source_key FROM team_aliases WHERE team_id = ?", (inter_id,)
+        ).fetchall()
+        for a in alias_rows:
+            k = _key(a["source_key"])
+            if "escaldes" in k or "descaldes" in k:
+                esc_id = _ensure_team(conn, "Inter Escaldes", "Andorra")
+                _move_alias(conn, a["source"], a["source_key"], esc_id)
+                stats["moved_aliases"] += 1
+            elif "turku" in k:
+                turku_id = _ensure_team(conn, "Inter Turku", "Finland")
+                _move_alias(conn, a["source"], a["source_key"], turku_id)
+                stats["moved_aliases"] += 1
+        has_uecl = conn.execute(
+            "SELECT 1 FROM matches WHERE competition = 848 AND ? IN (home_team_id, away_team_id) LIMIT 1",
+            (inter_id,),
+        ).fetchone()
+        if has_uecl:
+            esc_id = _ensure_team(conn, "Inter Escaldes", "Andorra")
+            stats["moved_matches"] += _move_comp_matches(conn, 848, inter_id, esc_id)
+
+    # 2. Bilinen capraz / yanlis kulup aliaslari
+    split_rules: list[tuple[set[str], set[str], str, str, int | None]] = [
+        ({"dundee"}, {"dundee utd", "dundee united"}, "Dundee Utd", "Scotland", None),
+        ({"dundee utd", "dundee united"}, {"dundee"}, "Dundee", "Scotland", None),
+        ({"tokyo verdy"}, {"tokyo"}, "FC Tokyo", "Japan", None),
+        ({"independiente"}, {"independiente rivadavia"}, "Independiente Rivadavia", "Argentina", None),
+        (
+            {"u craiova 1948", "craiova 1948"},
+            {"u craiova", "univ craiova", "universitatea craiova"},
+            "Univ. Craiova",
+            "Romania",
+            848,
+        ),
+        (
+            {"lausanne", "lausanne sport"},
+            {"lausanne ouchy", "stade lausanne ouchy"},
+            "Lausanne Ouchy",
+            "Switzerland",
+            None,
+        ),
+        ({"kauno zalgiris"}, {"zalgiris", "zalgiris vilnius"}, "Žalgiris", "Lithuania", None),
+    ]
+    all_teams = conn.execute("SELECT id, name, country FROM teams WHERE national = 0").fetchall()
+    for host_keys, bad_alias_keys, target_name, target_country, comp_to_move in split_rules:
+        hosts = [t for t in all_teams if _key(t["name"]) in host_keys]
+        for host in hosts:
+            host_id = host["id"]
+            moved_any = False
+            for a in conn.execute(
+                "SELECT source, source_key FROM team_aliases WHERE team_id = ?", (host_id,)
+            ).fetchall():
+                if _key(a["source_key"]) in bad_alias_keys:
+                    target_id = _ensure_team(conn, target_name, target_country)
+                    if target_id != host_id:
+                        _move_alias(conn, a["source"], a["source_key"], target_id)
+                        stats["moved_aliases"] += 1
+                        moved_any = True
+            if comp_to_move is not None:
+                has_comp = conn.execute(
+                    "SELECT 1 FROM matches WHERE competition = ?"
+                    " AND ? IN (home_team_id, away_team_id) LIMIT 1",
+                    (comp_to_move, host_id),
+                ).fetchone()
+                if has_comp or moved_any:
+                    target_id = _ensure_team(conn, target_name, target_country)
+                    if target_id != host_id:
+                        stats["moved_matches"] += _move_comp_matches(conn, comp_to_move, host_id, target_id)
+
+    # 3. Sparta Praha (Cekya) ana kaydini guvenceye al (UEFA veya Cekya verisi varsa)
+    if ensure_sparta is None:
+        ensure_sparta = bool(
+            conn.execute(
+                "SELECT 1 FROM matches WHERE competition IN (2, 3, 848) LIMIT 1"
+            ).fetchone()
+            or conn.execute(
+                "SELECT 1 FROM teams WHERE country IN ('Czech Republic', 'CZE') LIMIT 1"
+            ).fetchone()
+        )
+    if ensure_sparta:
+        _ensure_team(conn, "Sparta Praha", "Czech Republic")
+
+    teams_after = conn.execute("SELECT count(*) FROM teams").fetchone()[0]
+    stats["created_teams"] = max(0, teams_after - teams_before)
+    conn.commit()
+    return stats
+
+
+_POS_MAP = {
+    "GK": "GK",
+    "G": "GK",
+    "GOALKEEPER": "GK",
+    "KALECI": "GK",
+    "KL": "GK",
+    "DF": "DF",
+    "D": "DF",
+    "DEF": "DF",
+    "DEFENDER": "DF",
+    "DEFANS": "DF",
+    "CB": "DF",
+    "LB": "DF",
+    "RB": "DF",
+    "WB": "DF",
+    "LWB": "DF",
+    "RWB": "DF",
+    "DC": "DF",
+    "DL": "DF",
+    "DR": "DF",
+    "MF": "MF",
+    "M": "MF",
+    "MID": "MF",
+    "MIDFIELDER": "MF",
+    "ORTA SAHA": "MF",
+    "OS": "MF",
+    "CM": "MF",
+    "CDM": "MF",
+    "CAM": "MF",
+    "DM": "MF",
+    "AM": "MF",
+    "LM": "MF",
+    "RM": "MF",
+    "MC": "MF",
+    "ML": "MF",
+    "MR": "MF",
+    "AMC": "MF",
+    "DMC": "MF",
+    "FW": "FW",
+    "F": "FW",
+    "FWD": "FW",
+    "FORWARD": "FW",
+    "ATT": "FW",
+    "ATTACKER": "FW",
+    "STRIKER": "FW",
+    "FORVET": "FW",
+    "FV": "FW",
+    "ST": "FW",
+    "CF": "FW",
+    "LW": "FW",
+    "RW": "FW",
+    "SS": "FW",
+    "AML": "FW",
+    "AMR": "FW",
+}
+
+
+def _norm_pos(pos: str | None) -> str | None:
+    if not pos:
+        return None
+    token = str(pos).strip().upper()
+    if token in _POS_MAP:
+        return _POS_MAP[token]
+    first = token.split(",")[0].split("/")[0].split("-")[0].strip()
+    return _POS_MAP.get(first)
+
+
+def repair_duplicate_players(conn: sqlite3.Connection) -> dict[str, int]:
+    """Ayni takimdaki mukerrer oyunculari birlestirir ve bos position alanlarini doldurur."""
+    rows = conn.execute(
+        "SELECT p.id, p.api_id, p.team_id, p.name, p.position,"
+        " coalesce(s.n, 0) AS stat_n, coalesce(l.n, 0) AS lineup_n"
+        " FROM players p"
+        " LEFT JOIN (SELECT player_id, count(*) AS n FROM player_match_stats GROUP BY player_id) s"
+        "   ON s.player_id = p.id"
+        " LEFT JOIN (SELECT player_id, count(*) AS n FROM lineups GROUP BY player_id) l"
+        "   ON l.player_id = p.id"
+        " WHERE p.team_id IS NOT NULL"
+    ).fetchall()
+    groups: dict[tuple[int, str], list[sqlite3.Row]] = {}
+    for r in rows:
+        nk = normalize(r["name"])
+        if nk:
+            groups.setdefault((r["team_id"], nk), []).append(r)
+
+    pms_cols = [
+        c[1]
+        for c in conn.execute("PRAGMA table_info(player_match_stats)")
+        if c[1] not in ("match_id", "player_id")
+    ]
+    merged = 0
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        members_sorted = sorted(
+            members,
+            key=lambda r: (
+                r["api_id"] is not None,
+                r["position"] is not None,
+                r["stat_n"],
+                r["lineup_n"],
+                -r["id"],
+            ),
+            reverse=True,
+        )
+        keep = members_sorted[0]
+        keep_id = keep["id"]
+        keep_api = keep["api_id"]
+        keep_pos = keep["position"]
+        for drop in members_sorted[1:]:
+            drop_id = drop["id"]
+            if keep_api is None and drop["api_id"] is not None:
+                conn.execute("UPDATE players SET api_id = NULL WHERE id = ?", (drop_id,))
+                conn.execute("UPDATE players SET api_id = ? WHERE id = ?", (drop["api_id"], keep_id))
+                keep_api = drop["api_id"]
+            if keep_pos is None and drop["position"] is not None:
+                conn.execute("UPDATE players SET position = ? WHERE id = ?", (drop["position"], keep_id))
+                keep_pos = drop["position"]
+
+            # Cakisan (match_id, keep_id) satirlarinda eksik istatistik sutunlarini drop'tan tamamla
+            overlap = conn.execute(
+                "SELECT a.match_id FROM player_match_stats a"
+                " JOIN player_match_stats b ON b.match_id = a.match_id"
+                " WHERE a.player_id = ? AND b.player_id = ?",
+                (keep_id, drop_id),
+            ).fetchall()
+            for (mid,) in overlap:
+                k_row = conn.execute(
+                    "SELECT * FROM player_match_stats WHERE match_id = ? AND player_id = ?", (mid, keep_id)
+                ).fetchone()
+                d_row = conn.execute(
+                    "SELECT * FROM player_match_stats WHERE match_id = ? AND player_id = ?", (mid, drop_id)
+                ).fetchone()
+                updates = {c: d_row[c] for c in pms_cols if k_row[c] is None and d_row[c] is not None}
+                if updates:
+                    sets = ", ".join(f"{c} = ?" for c in updates)
+                    conn.execute(
+                        f"UPDATE player_match_stats SET {sets} WHERE match_id = ? AND player_id = ?",
+                        (*updates.values(), mid, keep_id),
+                    )
+            for table in ("player_match_stats", "lineups", "unavailable"):
+                conn.execute(
+                    f"UPDATE OR IGNORE {table} SET player_id = ? WHERE player_id = ?", (keep_id, drop_id)
+                )
+                conn.execute(f"DELETE FROM {table} WHERE player_id = ?", (drop_id,))
+            conn.execute("DELETE FROM players WHERE id = ?", (drop_id,))
+            merged += 1
+
+    # Bos players.position alanlarini lineups.position ve player_match_stats.position uzerinden tamamla
+    filled_pos = 0
+    missing = conn.execute("SELECT id FROM players WHERE position IS NULL").fetchall()
+    for (pid,) in missing:
+        counts: dict[str, int] = {}
+        for (raw_pos,) in conn.execute(
+            "SELECT position FROM lineups WHERE player_id = ? AND position IS NOT NULL"
+            " UNION ALL SELECT position FROM player_match_stats WHERE player_id = ? AND position IS NOT NULL",
+            (pid, pid),
+        ):
+            np_val = _norm_pos(raw_pos)
+            if np_val:
+                counts[np_val] = counts.get(np_val, 0) + 1
+        if counts:
+            best = max(counts.items(), key=lambda kv: kv[1])[0]
+            conn.execute("UPDATE players SET position = ? WHERE id = ?", (best, pid))
+            filled_pos += 1
+
+    conn.commit()
+    return {"merged_players": merged, "filled_positions": filled_pos}
 
 
 def _manual_pairs() -> list[tuple[str, str]]:
@@ -420,9 +800,13 @@ def merge_duplicates(conn: sqlite3.Connection) -> int:
         groups.setdefault(root(_key(r["name"])), []).append(r)
     merged = 0
     for rows in groups.values():
-        countries = {r["country"] for r in rows if r["country"]}
+        countries = {_norm_country(r["country"]) for r in rows if r["country"]}
         for c in countries:
-            same = [r for r in rows if r["country"] == c or (r["country"] is None and len(countries) == 1)]
+            same = [
+                r
+                for r in rows
+                if _norm_country(r["country"]) == c or (r["country"] is None and len(countries) == 1)
+            ]
             if len(same) < 2:
                 continue
             keep = max(same, key=lambda r: (r["n"], -r["id"]))["id"]

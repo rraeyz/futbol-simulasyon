@@ -118,8 +118,18 @@ def test_understat_embedded_json_reader(monkeypatch, tmp_path):
 
     import requests
 
+    class FakeSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, *args, **kwargs):
+            return Response()
+
     monkeypatch.setattr(config, "RAW_DIR", tmp_path)
-    monkeypatch.setattr(requests, "get", lambda *args, **kwargs: Response())
+    monkeypatch.setattr(requests, "Session", FakeSession)
     assert sda._understat_embedded("ENG-Premier League", 2026)[0]["home_team"] == "Arsenal"
 
 
@@ -128,7 +138,10 @@ def test_disabled_or_missing_library_does_nothing(conn, monkeypatch):
     assert sda.load_understat_xg(conn) == {} and sda.read("ESPN", "read_schedule") is None
     monkeypatch.setattr(config, "settings", lambda: {"soccerdata": {"enabled": True}})
     monkeypatch.setattr(sda, "installed", lambda: False)
-    assert sda.load_understat_xg(conn) == {}
+    # soccerdata kurulu degilse bile enabled=True oldugu icin Understat yedek HTTP okuyucusuna duser
+    monkeypatch.setattr(sda, "_understat_embedded", lambda *_: [])
+    rep = sda.load_understat_xg(conn)
+    assert "hatalar" in rep
 
 
 def test_unknown_reader_refused_and_each_source_has_own_switch(monkeypatch):

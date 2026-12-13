@@ -37,7 +37,7 @@ def team_options() -> list[tuple[int, str]]:
     def label(r):
         if r["national"]:
             return f"{r['name']} · milli takım"
-        return r["name"] + (f" · {r['country']}" if r["country"] else "")
+        return r["name"] + (f" · {ui.country_tr(r['country'])}" if r["country"] else "")
 
     return [(r["id"], label(r)) for r in rows]
 
@@ -150,12 +150,17 @@ def started_box(sel: dict):
     only_pred = st.toggle("Yalnızca tahmini olanlar", value=only_default, key="started_pred")
     if only_pred:
         games = [g for g in games if g["pred"]]
+    visible_started = games[:30]
+    tmap_started = service.teams_info_bulk(
+        conn, [t for g in visible_started for t in (g["home_team_id"], g["away_team_id"])]
+    )
     cols = st.columns(3)
-    for i, g in enumerate(games[:30]):
-        h, a = service.team_info(conn, g["home_team_id"]), service.team_info(conn, g["away_team_id"])
+    for i, g in enumerate(visible_started):
+        h = tmap_started.get(g["home_team_id"], {"id": g["home_team_id"], "name": ""})
+        a = tmap_started.get(g["away_team_id"], {"id": g["away_team_id"], "name": ""})
         score = f"{g['home_goals']} – {g['away_goals']}" if g["home_goals"] is not None else "–"
         body = (
-            f'<div class="ms-card"><div class="ms-muted">{html.escape(g["league"] or "")} · '
+            f'<div class="ms-muted">{html.escape(ui.comp_label(g.get("competition"), g.get("league")))} · '
             f"{ui.local_time(g['kickoff_utc'])} · <b>{g['state']}</b></div>"
             f'{ui.team_html(h)}{ui.team_html(a)}<div style="font-size:1.4rem;text-align:center">{score}</div>'
         )
@@ -164,8 +169,8 @@ def started_box(sel: dict):
             body += ui.prob_bar(k["1"], k["X"], k["2"]) + f'<div class="ms-muted">{g["pred"]["source"]}</div>'
         if g["review"]:
             body += f'<div class="ms-muted">{review_tag(g["review"])}</div>'
-        with cols[i % 3]:
-            st.html(body + "</div>")
+        with cols[i % 3], st.container(border=True):
+            st.html(body)
             if g["review"]:
                 with st.popover("Karşılaştırma", width="stretch"):
                     for line in g["review"]["lines"]:
@@ -293,23 +298,59 @@ def home_screen():
                 f"({rep['retrospective']} geriye dönük)."
             )
     coupon_suggestion(fx)
+    visible_up = up[:shown]
+    tmap_up = service.teams_info_bulk(
+        conn, [t for m in visible_up for t in (m["home_team_id"], m["away_team_id"])]
+    )
+    sim_by_match: dict[int, tuple[int, dict]] = {}
+    if visible_up:
+        mids = [int(m["id"]) for m in visible_up]
+        ph = ",".join("?" * len(mids))
+        for sr in conn.execute(
+            f"SELECT id, match_id, result_json FROM simulations WHERE match_id IN ({ph}) ORDER BY id DESC",
+            mids,
+        ):
+            if sr["match_id"] not in sim_by_match:
+                try:
+                    sim_by_match[sr["match_id"]] = (sr["id"], json.loads(sr["result_json"]))
+                except ValueError:
+                    pass
     cols = st.columns(3)
-    for i, m in enumerate(up[:shown]):
-        h, a = service.team_info(conn, m["home_team_id"]), service.team_info(conn, m["away_team_id"])
+    for i, m in enumerate(visible_up):
+        h = tmap_up.get(m["home_team_id"], {"id": m["home_team_id"], "name": m.get("home", "")})
+        a = tmap_up.get(m["away_team_id"], {"id": m["away_team_id"], "name": m.get("away", "")})
         is_fav = (
             m["competition"] in fav_leagues
             or m["home_team_id"] in fav_teams
             or m["away_team_id"] in fav_teams
         )
         star = "⭐ " if is_fav else ""
-        with cols[i % 3]:
-            st.html(
-                f'<div class="ms-card"><div class="ms-muted">{star}'
-                f'{html.escape(m["league"] or "")} · '
-                f"{ui.local_time(m['kickoff_utc'])}</div>"
-                f"{ui.team_html(h)}{ui.team_html(a)}</div>"
+        sim_hit = sim_by_match.get(m["id"])
+        pill = ""
+        if sim_hit:
+            sk = sim_hit[1]["markets"]["1x2"]
+            pill = (
+                f'<div class="ms-sim-pill">Simüle edildi · '
+                f"{ui.pct(sk['1'], 0)} - {ui.pct(sk['X'], 0)} - {ui.pct(sk['2'], 0)}</div>"
             )
-            if st.button("Simüle et", key=f"up_{m['id']}", width="stretch"):
+        with cols[i % 3], st.container(border=True):
+            st.html(
+                f'<div class="ms-muted">{star}'
+                f'{html.escape(ui.comp_label(m.get("competition"), m.get("league")))} · '
+                f"{ui.local_time(m['kickoff_utc'])}</div>"
+                f"{ui.team_html(h)}{ui.team_html(a)}{pill}"
+            )
+            if sim_hit:
+                b1, b2 = st.columns(2)
+                if b1.button("Aç", key=f"up_open_{m['id']}", type="primary", width="stretch"):
+                    open_sim(sim_hit[0])
+                    st.rerun()
+                if b2.button("Yenile", key=f"up_{m['id']}", width="stretch"):
+                    with st.spinner("Hesaplanıyor…"):
+                        res = service.run_fixture(conn, m)
+                    open_sim(res["id"])
+                    st.rerun()
+            elif st.button("Simüle et", key=f"up_{m['id']}", width="stretch"):
                 with st.spinner("Hesaplanıyor…"):
                     res = service.run_fixture(conn, m)
                 open_sim(res["id"])
@@ -346,9 +387,45 @@ def home_screen():
 
 
 # ---------------------------------------------------------------------------------------------
+def _hydrate_xi(
+    saved_pairs: list, current_lu: dict, team_id: int
+) -> list[dict]:
+    """Simulasyonda dondurulmus (player_id, position) listesini saha cizimi icin oyuncu kartina cevirir."""
+    if not saved_pairs:
+        return current_lu.get("starters") or []
+    by_id = {
+        r["player_id"]: dict(r)
+        for r in (current_lu.get("starters") or []) + (current_lu.get("subs") or [])
+    }
+    missing_ids = [int(x[0]) for x in saved_pairs if int(x[0]) not in by_id]
+    if missing_ids:
+        ph = ",".join("?" * len(missing_ids))
+        for r in conn.execute(
+            f"SELECT id, api_id, name, position FROM players WHERE id IN ({ph})", missing_ids
+        ):
+            by_id[r["id"]] = {
+                "player_id": r["id"],
+                "api_id": r["api_id"],
+                "name": r["name"],
+                "position": r["position"],
+                "grid": None,
+                "number": None,
+            }
+    out = []
+    for pair in saved_pairs:
+        pid, pos = int(pair[0]), pair[1]
+        base = by_id.get(pid, {"player_id": pid, "api_id": None, "name": f"Oyuncu {pid}"})
+        out.append({**base, "position": pos or base.get("position")})
+    return out
+
+
 def lineups(res: dict):
     before = res["kickoff_utc"]
     xi = {}
+    saved_lu = res.get("lineup") or {}
+    saved_xi = saved_lu.get("xi") or {}
+    saved_sources = saved_lu.get("sources") or {}
+    stale_lineup = False
     for side in ("home", "away"):
         team = res[side]
         lu = lineup_for(conn, team["id"], before, res.get("match_id"))
@@ -359,7 +436,35 @@ def lineups(res: dict):
                 got = fetch_recent_lineup(conn, ApiFootball(conn), team["id"], before)
             if got:
                 lu = lineup_for(conn, team["id"], before, res.get("match_id"))
+        if saved_xi.get(side):
+            cur_ids = [r["player_id"] for r in lu.get("starters") or []]
+            sav_ids = [int(x[0]) for x in saved_xi[side]]
+            if cur_ids and set(cur_ids) != set(sav_ids) and saved_sources.get(side) != "Seçilen 11":
+                stale_lineup = True
+            lu = {
+                **lu,
+                "starters": _hydrate_xi(saved_xi[side], lu, team["id"]),
+                "source": saved_sources.get(side) or lu["source"],
+            }
         xi[side] = lu
+    if stale_lineup:
+        r1, r2 = st.columns([5, 2], vertical_alignment="center")
+        r1.info(
+            "Veritabanında bu maç için daha güncel bir ilk 11 var; saha ve model şeffaflığı bu "
+            "simülasyonun üretildiği 11'i tutarlı biçimde gösteriyor."
+        )
+        if r2.button("Güncel kadroyla yenile", key=f"refresh_lu_{res.get('id')}", width="stretch"):
+            with st.spinner("Güncel kadroyla yeniden hesaplanıyor…"):
+                fresh = service.run(
+                    conn,
+                    res["home"]["id"],
+                    res["away"]["id"],
+                    res["match_type"],
+                    res["kickoff_utc"],
+                    res.get("match_id"),
+                )
+            open_sim(fresh["id"])
+            st.rerun()
     c1, c2 = st.columns(2)
     for col, side in ((c1, "home"), (c2, "away")):
         lu = xi[side]
@@ -619,19 +724,18 @@ def summary_tab(res: dict):
     for col, key, name in zip(
         c, ("1", "X", "2"), (res["home"]["name"], "Beraberlik", res["away"]["name"]), strict=True
     ):
-        col.metric(name, ui.pct(x[key]), f"adil oran {ui.odds(x[key])}", delta_color="off")
+        col.html(ui.stat_card(name, ui.pct(x[key]), f"adil oran {ui.odds(x[key])}"))
     c = st.columns(3)
-    c[0].metric(
-        "2.5 Üst",
-        ui.pct(k["over_under"]["2.5"]["ust"]),
-        f"adil oran {ui.odds(k['over_under']['2.5']['ust'])}",
-        delta_color="off",
+    c[0].html(
+        ui.stat_card(
+            "2.5 Üst",
+            ui.pct(k["over_under"]["2.5"]["ust"]),
+            f"adil oran {ui.odds(k['over_under']['2.5']['ust'])}",
+        )
     )
-    c[1].metric(
-        "KG Var", ui.pct(k["btts"]["var"]), f"adil oran {ui.odds(k['btts']['var'])}", delta_color="off"
-    )
+    c[1].html(ui.stat_card("KG Var", ui.pct(k["btts"]["var"]), f"adil oran {ui.odds(k['btts']['var'])}"))
     eh, ea = k["exp_goals"]
-    c[2].metric("Beklenen skor", f"{eh:.2f} – {ea:.2f}".replace(".", ","))
+    c[2].html(ui.stat_card("Beklenen skor", f"{eh:.2f} – {ea:.2f}".replace(".", ","), "beklenen gol"))
     rg = ranges(json.dumps({k: res[k] for k in ("lambda_home", "lambda_away", "rho", "seed", "tiers")}))
     labels = (("1", "1"), ("X", "X"), ("2", "2"), ("ust25", "2.5 Üst"), ("kg", "KG Var"))
     st.caption(
@@ -651,7 +755,7 @@ def summary_tab(res: dict):
     top = k["top_scores"][:5]
     cols = st.columns(len(top))
     for col, (i, j, p) in zip(cols, top, strict=True):
-        col.metric(f"{i}-{j}", ui.pct(p), f"adil oran {ui.odds(p)}", delta_color="off")
+        col.html(ui.stat_card(f"{i}-{j}", ui.pct(p), f"adil oran {ui.odds(p)}"))
     st.caption(
         "Tek bir skorun olasılığı düşüktür: en olası skor bile genellikle 10 maçtan yalnızca 1'inde çıkar. "
         "Bütün skorlar *Derin analiz* sekmesinde."
@@ -771,7 +875,7 @@ def transparency_tab(res: dict):
                         [
                             {
                                 "Oyuncu": r["name"],
-                                "Mevki": r["position"],
+                                "Mevki": ui.pos_label(r["position"]),
                                 "Puan": r["rating"],
                                 "Mevki farkı": r["diff_pos"],
                                 "λ katkısı": r["impact"],
@@ -781,6 +885,11 @@ def transparency_tab(res: dict):
                     ),
                     hide_index=True,
                     width="stretch",
+                    column_config={
+                        "Puan": st.column_config.NumberColumn(format="%.2f"),
+                        "Mevki farkı": st.column_config.NumberColumn(format="%+.2f"),
+                        "λ katkısı": st.column_config.NumberColumn(format="%+.3f"),
+                    },
                 )
     if res["notes"]:
         st.markdown("**Eksik veri ve nedenleri**")
@@ -791,8 +900,8 @@ def transparency_tab(res: dict):
 def dynamic_tab(res: dict):
     n = config.settings()["simulation"]["n_match"]
     st.write(
-        f"Dakika dakika {n:,} maç oynatılır: skor durumu (geride olan baskı kurar), kırmızı kart ve "
-        "veri kademesine göre beklenen gol belirsizliği dahil.".replace(",", ".")
+        f"Dakika dakika {ui.fmt_int(n)} maç oynatılır: skor durumu (geride olan takım baskı kurar). "
+        "Kırmızı kart ve veri kademesine göre beklenen gol belirsizliği de simülasyona dahildir."
     )
     if st.button("Dinamik simülasyonu çalıştır", type="primary"):
         bar = st.progress(0.0, text="Simüle ediliyor…")
@@ -870,19 +979,24 @@ def coupon_options(res: dict) -> dict[str, dict]:
 
 
 def coupon_box(res: dict):
-    """Ayni mactaki secenekler skor matrisinden ortak hesaplanir; farkli maclar carpilir."""
+    """Ayni mactaki secenekler skor matrisinden ortak hesaplanir; farkli maclar carpilir (mac bazli tekil)."""
     import numpy as np
 
     m = np.array(res["matrix"])
     groups = coupon_options(res)
     masks = {k: v for g in groups.values() for k, v in g.items()}
     coupon = st.session_state.setdefault("coupon", {})
-    saved = coupon.get(res["id"], {}).get("picks", [])
+    mkey = service.coupon_match_key(res)
+    # Eski sim_id anahtarli giris varsa kanonik mac anahtarina tasi (ayni mac kendisiyle carpilmasin)
+    if res["id"] in coupon and mkey not in coupon:
+        coupon[mkey] = coupon.pop(res["id"])
+    saved = coupon.get(mkey, {}).get("picks", [])
     label = f"{res['home']['name']} – {res['away']['name']}"
     with st.expander("🎫 Kupon olasılığı hesapla", expanded=bool(coupon)):
         st.caption(
             f"Bu maçtan ({label}) seçenek ekleyin; her seçeneğin yanında modelin olasılığı yazar. "
-            "MS 1 ev sahibi, MS 2 deplasman takımıdır."
+            "MS 1 ev sahibi, MS 2 deplasman takımıdır. Aynı maça yeni seçim eklendiğinde önceki seçim "
+            "güncellenir (kendisiyle çarpılmaz)."
         )
         picks = []
         for g, opts in groups.items():
@@ -892,13 +1006,20 @@ def coupon_box(res: dict):
                 format_func=lambda k: f"{k} · {ui.pct(float(m[masks[k]].sum()), 0)}",
                 selection_mode="multi",
                 default=[k for k in saved if k in opts],
-                key=f"cp_{res['id']}_{g}",
+                key=f"cp_{mkey}_{g}",
             )
         if picks:
             mask = np.logical_and.reduce([masks[k] for k in picks])
-            coupon[res["id"]] = {"picks": picks, "p": float(m[mask].sum()), "label": label}
+            coupon[mkey] = {
+                "match_key": mkey,
+                "match_id": res.get("match_id"),
+                "sim_id": res.get("id"),
+                "picks": picks,
+                "p": float(m[mask].sum()),
+                "label": label,
+            }
         else:
-            coupon.pop(res["id"], None)
+            coupon.pop(mkey, None)
         if not coupon:
             return
         st.divider()
@@ -906,8 +1027,10 @@ def coupon_box(res: dict):
         total = 1.0
         for sid, v in list(coupon.items()):
             c1, c2, c3 = st.columns([6, 2, 1], vertical_alignment="center")
-            c1.markdown(f"**{html.escape(v['label'])}**  \n{', '.join(v['picks'])}")
-            c2.markdown(f"{ui.pct(v['p'])} · oran {ui.odds(v['p'])}")
+            v_lbl = v.get("label") or v.get("match") or "Maç"
+            v_picks = ", ".join(v.get("picks") or ([v["pick"]] if v.get("pick") else []))
+            c1.markdown(f"**{html.escape(v_lbl)}**  \n{v_picks}")
+            c2.markdown(f"{ui.pct(v['p'])} · adil oran {ui.odds(v['p'])}")
             if c3.button("✕", key=f"cp_del_{sid}", help="Bu maçı kupondan çıkar"):
                 coupon.pop(sid)
                 for g in COUPON_GROUPS.keys() | {"Kesin skor"}:
@@ -917,16 +1040,16 @@ def coupon_box(res: dict):
         if any(v["p"] < 1e-9 for v in coupon.values()):
             st.warning("Bir maçtaki seçenekler birlikte gerçekleşemez (ör. MS 1 ve MS 2); olasılık sıfır.")
         c1, c2, c3 = st.columns(3)
-        c1.metric("Maç sayısı", len(coupon))
-        c2.metric("Hepsinin tutma olasılığı", ui.pct(total))
-        c3.metric("Adil kupon oranı", ui.odds(total))
+        c1.html(ui.stat_card("Maç sayısı", ui.fmt_int(len(coupon)), "tekil maç"))
+        c2.html(ui.stat_card("Hepsinin tutma olasılığı", ui.pct(total), "bağımsız bileşik"))
+        c3.html(ui.stat_card("Adil kupon oranı", ui.odds(total), "marjsız karşılık"))
         st.caption(
             "Aynı maçtaki seçenekler skor dağılımından birlikte hesaplanır (bağımsız sayılıp çarpılmaz); "
             "farklı maçlar bağımsız kabul edilip çarpılır. Örnek: dört tane %75'lik seçeneğin hepsinin "
             "tutma olasılığı yaklaşık %32'dir. Başka maç eklemek için o maçı açın. " + ui.DISCLAIMER
         )
         if st.button("Kuponu temizle"):
-            for sid in coupon:
+            for sid in list(coupon):
                 for g in COUPON_GROUPS.keys() | {"Kesin skor"}:
                     st.session_state.pop(f"cp_{sid}_{g}", None)
             coupon.clear()

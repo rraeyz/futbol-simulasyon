@@ -3,29 +3,35 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
+import ui
 
 from matchsim import config, service
 from matchsim.db import repo
-from matchsim.eval import odds_freshness
+from matchsim.eval import lineup_calibration, odds_freshness
 from matchsim.ingest import scheduler
 
 conn = repo.connect()
+ui.css()
 tz = ZoneInfo(config.settings()["timezone"])
-st.title("Veri durumu")
+st.title("📊 Veri durumu")
 
-LABELS = {
-    "matches": "Maç",
-    "teams": "Takım",
-    "players": "Oyuncu",
-    "lineups": "Kadro satırı",
-    "player_match_stats": "Oyuncu istatistiği",
-    "odds": "Oran satırı",
-    "elo": "Elo kaydı",
-}
-counts = {label: conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t, label in LABELS.items()}
-cols = st.columns(len(counts))
-for col, (t, n) in zip(cols, counts.items(), strict=True):
-    col.metric(t, n)
+LABELS = [
+    ("matches", "Maç"),
+    ("teams", "Takım"),
+    ("players", "Oyuncu"),
+    ("lineups", "Kadro satırı"),
+    ("player_match_stats", "Oyuncu istatistiği"),
+    ("odds", "Oran satırı"),
+    ("elo", "Elo kaydı"),
+]
+counts = [(label, conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0]) for t, label in LABELS]
+# 4 + 3 iki satirli izgarada binlik noktali oksuz kartlar (tek harfe kirpilma yok)
+row1 = st.columns(4)
+for col, (lbl, n) in zip(row1, counts[:4], strict=True):
+    col.html(ui.stat_card(lbl, ui.fmt_int(n)))
+row2 = st.columns(3)
+for col, (lbl, n) in zip(row2, counts[4:], strict=True):
+    col.html(ui.stat_card(lbl, ui.fmt_int(n)))
 
 SOURCES = {
     "football_data_uk": "Kulüp ligleri (football-data.co.uk)",
@@ -48,6 +54,23 @@ if not by_source.get("football_data_uk"):
         "Kulüp ligi sonuçları yok: takım güçleri ve sezon simülasyonu bu veriyle çalışır. Bilgisayarınızdan "
         "football-data.co.uk sitesine ulaşılamıyor olabilir; aşağıdaki son güncelleme raporuna bakın."
     )
+
+
+def _error_hint(msg: str) -> str:
+    low = msg.lower()
+    if "sofascore" in low and ("403" in low or "forbidden" in low or "httperror" in low):
+        return (
+            " · Çözüm ipucu: Sofascore bu ağdan 403 erişim engeli döndürdü; sistem diğer ligleri "
+            "denemeden anında durdu. Ayarlar → Veri kaynakları altından Sofascore'u kapatabilirsiniz."
+        )
+    if "understat" in low:
+        return (
+            " · Çözüm ipucu: Understat yanıtı geçersiz veya geçici bakım sayfası döndürdü; bozuk yanıt "
+            "önbelleğe yazılmadı ve bir sonraki güncellemede yeniden denenecektir."
+        )
+    return ""
+
+
 last = scheduler.LAST_FREE_JOB
 if last.exists():
     info = json.loads(last.read_text(encoding="utf-8"))
@@ -55,7 +78,21 @@ if last.exists():
     st.subheader(f"Son veri güncellemesi · {when}")
     errors, warnings = scheduler.problems(info["report"])
     for e in errors:
-        st.error(e)
+        st.error(e + _error_hint(e))
+    unmatched = info.get("eslesmeyen_takimlar") or scheduler.unmatched_teams(info["report"])
+    if unmatched:
+        with st.expander(f"Eşleşmeyen takım adlarının tamamını gör ({len(unmatched)})"):
+            st.caption(
+                "Bu isimler config/team_aliases.yaml içindeki team_variants veya kaynak eşlemesine "
+                "eklenerek kanonik kulüplere bağlanabilir."
+            )
+            st.dataframe(
+                pd.DataFrame(unmatched).rename(
+                    columns={"kaynak": "Kaynak", "takim_adi": "Eşleşmeyen takım adı"}
+                ),
+                hide_index=True,
+                width="stretch",
+            )
     if warnings:
         with st.expander(f"Uyarılar ve notlar ({len(warnings)})"):
             for w in warnings:
@@ -65,7 +102,11 @@ if last.exists():
         if step in failed or (isinstance(result, str) and result.startswith("HATA")):
             continue
         n = sum(v for v in result.values() if isinstance(v, int)) if isinstance(result, dict) else result
-        st.caption(f"✅ {step}: {n} yeni kayıt" if result else f"⚪ {step}: kapalı ya da yeni veri yok")
+        st.caption(
+            f"✅ {step}: {ui.fmt_int(n) if isinstance(n, int) else n} yeni kayıt"
+            if result
+            else f"⚪ {step}: kapalı ya da yeni veri yok"
+        )
 
 st.subheader("Kaynak bazında ayrıntılı kayıtlar")
 source_names = {
@@ -130,11 +171,28 @@ source_rows = [
         "Kadro satırı": lineup_counts.get(source, 0),
         "Oyuncu istatistiği": pms_counts.get(source, 0),
         "xG": xg_counts.get(source, 0),
-        "scanned_empty": empty_counts.get(source, 0),
+        "Boş tarama": empty_counts.get(source, 0),
     }
     for source in sorted(source_keys, key=lambda value: source_names.get(value, value).casefold())
 ]
 st.dataframe(pd.DataFrame(source_rows).set_index("Kaynak"), width="stretch")
+
+# Kadro katmani ablasyonu ozeti (YAPILACAKLAR 7.1)
+lc = lineup_calibration.status(conn)
+if lc["leagues"]:
+    st.subheader("Kadro katmanı ablasyon durumu")
+    ready_txt = (
+        ", ".join(
+            f"{ui.comp_label(lg['competition'], lg['name'])} ({lg['matches']})"
+            for lg in lc["ready_leagues"]
+        )
+        if lc["ready_leagues"]
+        else "henüz yok"
+    )
+    st.caption(
+        f"Eşiği ({lc['min_matches']} çift kadrolu maç) aşan ligler: **{ready_txt}** · "
+        f"Durum: **{'Aktif' if lc['enabled'] else 'Kapalı'}** (ayrıntı: Performans sayfası)."
+    )
 
 st.subheader("Tahmin günlüğü (son 14 gün)")
 health = service.prediction_log_health(conn)
@@ -156,27 +214,35 @@ else:
     )
 
 st.subheader("Oran tazeliği (API-Football)")
-fresh = odds_freshness.measure(conn)
-if not fresh["n"]:
+if not config.env("API_FOOTBALL_KEY"):
     st.caption(
-        "Henüz ölçüm yok: toplayıcı maçtan 45 dakika önce API-Football oranını kaydettikçe, oranın kaynakta "
-        "ne kadar önce güncellendiği buradan ölçülür."
+        "API-Football anahtarı etkin değil; sistem ücretsiz kaynaklarla çalışıyor. Anahtar eklendiğinde "
+        "maç öncesi oran tazeliği burada ölçülür."
     )
 else:
-    txt = (
-        f"{fresh['n']} kayıtta oranın yaşı: ortanca {fresh['age_median']:.0f} dk, "
-        f"%90'ı {fresh['age_p90']:.0f} dk'dan genç."
-    )
-    if fresh.get("interval_median") is not None:
-        txt += (
-            f" Güncellemeler arası ortanca {fresh['interval_median']:.0f} dk ({fresh['n_interval']} aralık)."
+    fresh = odds_freshness.measure(conn)
+    if not fresh["n"]:
+        st.caption(
+            "Henüz ölçüm yok: toplayıcı maçtan 45 dakika önce API-Football oranını kaydettikçe, oranın "
+            "kaynakta ne kadar önce güncellendiği buradan ölçülür."
         )
-    st.caption(txt + " Yaş büyükse kaydedilen değer 'son mevcut oran'dır, gerçek kapanış değil.")
+    else:
+        txt = (
+            f"{fresh['n']} kayıtta oranın yaşı: ortanca {fresh['age_median']:.0f} dk, "
+            f"%90'ı {fresh['age_p90']:.0f} dk'dan genç."
+        )
+        if fresh.get("interval_median") is not None:
+            txt += (
+                f" Güncellemeler arası ortanca {fresh['interval_median']:.0f} dk "
+                f"({fresh['n_interval']} aralık)."
+            )
+        st.caption(txt + " Yaş büyükse kaydedilen değer 'son mevcut oran'dır, gerçek kapanış değil.")
 
 st.subheader("Toplanan maçlar")
 df = pd.read_sql_query(
-    """SELECT m.kickoff_utc, l.name AS lig, h.name AS ev, a.name AS deplasman, m.status AS durum,
-              coalesce(m.home_goals || '-' || m.away_goals, '–') AS skor,
+    """SELECT m.kickoff_utc, m.competition, l.name AS lig, h.name AS ev, a.name AS deplasman,
+              m.status AS durum,
+              coalesce(m.home_goals || '-' || m.away_goals, '—') AS skor,
               (SELECT count(*) FROM odds o WHERE o.match_id = m.id AND o.missing = 0) AS "oran",
               CASE WHEN EXISTS (SELECT 1 FROM odds o WHERE o.match_id = m.id AND o.missing = 1)
                    THEN 'kaçtı' ELSE '' END AS "oran durumu",
@@ -193,5 +259,7 @@ if df.empty:
         "Ayarlar → Veri kaynakları → 'Verileri şimdi güncelle'."
     )
 else:
+    df["lig"] = [ui.comp_label(c, n) for c, n in zip(df.pop("competition"), df["lig"], strict=True)]
+    df["durum"] = df["durum"].fillna("—")
     df["saat (İstanbul)"] = pd.to_datetime(df.pop("kickoff_utc")).dt.tz_convert(tz).dt.strftime("%d.%m %H:%M")
     st.dataframe(df.set_index("saat (İstanbul)"), width="stretch")

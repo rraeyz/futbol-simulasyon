@@ -176,3 +176,48 @@ def auto(conn: sqlite3.Connection) -> dict:
         encoding="utf-8",
     )
     return body
+
+
+def status(conn: sqlite3.Connection, run_if_missing: bool = False) -> dict:
+    """Lig bazli cift kadrolu mac birikimi ve son kadro ablasyon olcum ozeti."""
+    rows = conn.execute(
+        "SELECT m.competition, coalesce(l.name, cast(m.competition AS TEXT)) AS name, count(*) AS n"
+        " FROM matches m LEFT JOIN leagues l ON l.id = m.competition"
+        " WHERE m.home_goals IS NOT NULL AND"
+        " (SELECT count(DISTINCT team_id) FROM lineups lu WHERE lu.match_id = m.id AND lu.is_starter = 1) = 2"
+        " GROUP BY m.competition ORDER BY n DESC"
+    ).fetchall()
+    leagues = [
+        {
+            "competition": r["competition"],
+            "name": r["name"],
+            "matches": int(r["n"]),
+            "ready": int(r["n"]) >= MIN_MATCHES,
+        }
+        for r in rows
+    ]
+    ready = [lg for lg in leagues if lg["ready"]]
+    auto_file = lineup_adjust.auto_path()
+    if run_if_missing and ready and not auto_file.exists():
+        auto(conn)
+    saved = None
+    source_path = None
+    for p in (auto_file, lineup_adjust.COEF_PATH):
+        if p.exists():
+            try:
+                saved = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+                source_path = str(p)
+                break
+            except Exception:
+                continue
+    return {
+        "min_matches": MIN_MATCHES,
+        "leagues": leagues,
+        "ready_leagues": ready,
+        "has_auto_file": auto_file.exists(),
+        "enabled": bool(saved and saved.get("enabled")),
+        "method": (saved or {}).get("method", "rating"),
+        "olcum": (saved or {}).get("olcum") or {},
+        "beta": (saved or {}).get("beta") or {},
+        "source_path": source_path,
+    }

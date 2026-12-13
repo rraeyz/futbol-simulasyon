@@ -1,12 +1,15 @@
+import sys
 from zoneinfo import available_timezones
 
 import streamlit as st
+import ui
 
 from matchsim import config, keystore, preview, updater
 from matchsim.db import repo
 from matchsim.ingest import connection, espn, keypool, router, scheduler, soccerdata_adapter
 
 conn = repo.connect()
+ui.css()
 cfg = config.settings()
 st.title("Ayarlar")
 
@@ -21,6 +24,16 @@ def model_list(provider: str) -> list:
         return preview.models(provider, config.env(preview.CALLERS[provider][1]))
     except Exception:  # ag/anahtar hatasi: elle yazilir
         return []
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _data_dir_size_mb(root_str: str) -> float:
+    from pathlib import Path
+
+    root = Path(root_str)
+    if not root.exists():
+        return 0.0
+    return sum(f.stat().st_size for f in root.rglob("*") if f.is_file()) / 1e6
 
 
 def saved(path: str, value) -> None:
@@ -174,11 +187,12 @@ with tab_src:
         if detail_value != espn_cfg.get("details", "lineup_stats"):
             saved("espn.details", detail_value)
         batch = st.number_input(
-            "ESPN Batch Limit",
+            "ESPN tek seferlik maç sınırı",
             1,
             500,
             int(espn_cfg.get("batch_limit", 20)),
             key="espn_batch_limit",
+            help="Yalnızca yerel diskte önbelleği bulunmayan yeni ağ istekleri için geçerlidir.",
         )
         if batch != espn_cfg.get("batch_limit", 20):
             saved("espn.batch_limit", int(batch))
@@ -257,14 +271,14 @@ with tab_src:
                 default=[
                     key for key, info in league_info.items() if info["id"] in default_browser
                 ],
-                format_func=lambda key: league_info[key].get("name", key),
+                format_func=lambda key: ui.soccerdata_league_label(key, league_info[key].get("name")),
                 key="browser_leagues",
             )
             browser_ids = [league_info[key]["id"] for key in browser_leagues]
             if browser_ids != default_browser:
                 saved("soccerdata.browser_leagues", browser_ids)
             browser_batch = st.number_input(
-                "Tarayıcı Batch Limit",
+                "Tarayıcı tek seferlik maç sınırı",
                 1,
                 20,
                 min(20, int(sd_cfg.get("browser_batch_limit", 20))),
@@ -272,17 +286,30 @@ with tab_src:
             )
             if browser_batch != sd_cfg.get("browser_batch_limit", 20):
                 saved("soccerdata.browser_batch_limit", int(browser_batch))
-            if st.button("Boş maç önbelleğini sıfırla", key="clear_scanned_empty"):
+            ec1, ec2 = st.columns([3, 2], vertical_alignment="center")
+            empty_cache_on = ec1.toggle(
+                "Boş dönen maçları önbelleğe al ve sonraki taramalarda atla",
+                bool(sd_cfg.get("scanned_empty_cache", True)),
+                key="cfg_scanned_empty_cache",
+            )
+            if empty_cache_on != bool(sd_cfg.get("scanned_empty_cache", True)):
+                saved("soccerdata.scanned_empty_cache", empty_cache_on)
+            if ec2.button("Boş maç önbelleğini sıfırla", key="clear_scanned_empty", width="stretch"):
                 count = conn.execute(
                     "DELETE FROM soccerdata_scans WHERE status = 'scanned_empty'"
                 ).rowcount
                 conn.commit()
                 st.success(f"{count} boş maç işareti silindi.")
             with st.form("browser"):
+                path_placeholder = (
+                    r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"
+                    if sys.platform == "win32"
+                    else "/usr/bin/chromium veya /usr/bin/google-chrome"
+                )
                 path = st.text_input(
                     "Tarayıcı yolu (boş: Chrome, yoksa Brave kendiliğinden bulunur)",
                     sd_cfg.get("browser_path", ""),
-                    placeholder=r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+                    placeholder=path_placeholder,
                 )
                 show = st.toggle(
                     "Tarayıcıyı görünür çalıştır",
@@ -358,13 +385,17 @@ with tab_sim:
         )
         seed = st.number_input("Tohum (aynı tohum = aynı sonuç)", 0, 2**31 - 1, int(sim["seed"]))
         c1, c2 = st.columns(2)
-        high = c1.slider("'Yüksek olasılık' eşiği", 0.60, 0.95, float(tiers["high"]), 0.01)
-        bal = c2.slider("'Dengeli' eşiği", 0.40, 0.75, float(tiers["balanced"]), 0.01)
+        bal_val = min(0.72, max(0.50, float(tiers["balanced"])))
+        high_val = min(0.95, max(bal_val + 0.05, float(tiers["high"])))
+        high = c1.slider("'Yüksek olasılık' eşiği", 0.60, 0.95, high_val, 0.01)
+        bal = c2.slider("'Dengeli' eşiği", 0.50, 0.72, bal_val, 0.01)
         if st.form_submit_button("Kaydet", type="primary"):
             config.save_local("simulation.n_match", int(n))
             config.save_local("simulation.seed", int(seed))
-            config.save_local("probability_tiers.high", high)
-            saved("probability_tiers.balanced", min(bal, high - 0.01))
+            safe_bal = min(0.72, max(0.50, float(bal)))
+            safe_high = max(float(high), safe_bal + 0.05)
+            config.save_local("probability_tiers.high", safe_high)
+            saved("probability_tiers.balanced", safe_bal)
 
 # --- Veri toplama -------------------------------------------------------------------------------
 with tab_collect:
@@ -385,7 +416,7 @@ with tab_collect:
         if st.form_submit_button("Kaydet", type="primary"):
             config.save_local("collector.competitions", comps)
             saved("collector.minutes_before_kickoff", mins)
-    size = sum(f.stat().st_size for f in config.DATA_DIR.rglob("*") if f.is_file()) / 1e6
+    size = _data_dir_size_mb(str(config.DATA_DIR))
     st.caption(f"Veri klasörü: `{config.DATA_DIR}` · {size:.0f} MB")
 
 # --- Analiz yazisi (Faz 5) ---------------------------------------------------------------------
@@ -479,7 +510,7 @@ with tab_text:
 
 # --- Gorunum ------------------------------------------------------------------------------------
 with tab_view:
-    st.markdown("**Gece / gündüz görünümü:** sağ üstteki ⋮ menüsü → *Settings* → *Theme*.")
+    st.markdown("**Gece / gündüz görünümü:** sağ üstteki ⋮ menüsü → *Ayarlar* → *Tema*.")
     zones = sorted(z for z in available_timezones() if "/" in z)
     tz = st.selectbox("Saat dilimi", zones, zones.index(cfg["timezone"]) if cfg["timezone"] in zones else 0)
     if tz != cfg["timezone"]:

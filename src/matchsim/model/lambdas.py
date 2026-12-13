@@ -280,6 +280,75 @@ def predict(
     return Prediction(lh, la, -0.05, f"Elo köprüsü ({src})", tiers, notes, contrib)
 
 
+def predict_league_pairs(
+    conn: sqlite3.Connection,
+    competition: int,
+    teams: list[int],
+    pairs: list[tuple[int, int]],
+    kickoff_utc: str,
+) -> dict[tuple[int, int], tuple[float, float]]:
+    """Sezon simulasyonu icin ligdeki tum (ev, dep) ciftlerinin lambdalarini tek model uyumuyla uretir."""
+    if not pairs:
+        return {}
+    day = kickoff_utc[:10]
+    model = _cached(conn, "league", competition, day)
+    ratings, per_100, _counts, goal_levels, offsets = _cached(conn, "elo", day)
+    placeholders = ",".join("?" * len(teams))
+    tmeta = {
+        r[0]: (r[1], bool(r[2]))
+        for r in conn.execute(
+            f"SELECT id, country, national FROM teams WHERE id IN ({placeholders})", teams
+        )
+    }
+    since = (date.fromisoformat(day) - timedelta(days=60)).isoformat()
+    ext: dict[int, float] = {}
+    for tid, val in conn.execute(
+        f"SELECT team_id, elo FROM elo WHERE team_id IN ({placeholders})"
+        " AND source IN ('beyondelo', 'clubelo') AND date < ? AND date >= ?"
+        " ORDER BY date DESC",
+        (*teams, day, since),
+    ):
+        ext.setdefault(tid, float(val))
+
+    rel: dict[int, tuple[float, float]] = {}
+    for t in teams:
+        idx = model.index(t) if model else None
+        if idx is not None:
+            rel[t] = (float(np.exp(model.att[idx])), float(np.exp(model.defence[idx])))
+        else:
+            rel[t] = (1.0, 1.0)
+
+    out: dict[tuple[int, int], tuple[float, float]] = {}
+    hfa = elo.HOME_ADV
+    for h, a in pairs:
+        ch, nh = tmeta.get(h, (None, False))
+        ca, na = tmeta.get(a, (None, False))
+        national = nh and na
+        goals_eu = goal_levels["national" if national else "club"]
+        ce_h, ce_a = ext.get(h), ext.get(a)
+        if ce_h is not None and ce_a is not None and not national and ch != ca:
+            diff = ce_h - ce_a + hfa
+        else:
+            diff = ratings.get(h, elo.START) - ratings.get(a, elo.START) + hfa
+            if not national and ch != ca:
+                diff += offsets.get(ch, 0.0) - offsets.get(ca, 0.0)
+        sup = elo.to_goal_supremacy(diff, per_100)
+        if (
+            model
+            and model.n_matches.get(h, 0) >= MIN_TEAM_MATCHES
+            and model.n_matches.get(a, 0) >= MIN_TEAM_MATCHES
+        ):
+            dh, da = model.lambdas(h, a, False)
+            lh, la = dixon_coles.blend_with_elo(dh, da, sup)
+        else:
+            rh = (1.0, 1.0) if national else rel[h]
+            ra = (1.0, 1.0) if national else rel[a]
+            total = goals_eu / 2 * (rh[0] / ra[1] + ra[0] / rh[1])
+            lh, la = max((total + sup) / 2, LAMBDA_MIN), max((total - sup) / 2, LAMBDA_MIN)
+        out[(h, a)] = (float(lh), float(la))
+    return out
+
+
 def pair_matrix(conn: sqlite3.Connection, teams: list[int], kickoff_utc: str) -> dict[str, np.ndarray]:
     """Turnuva simulasyonu icin her takim cifti icin lambda (Elo koprusu, vektorize).
 

@@ -1,15 +1,17 @@
 import altair as alt
 import pandas as pd
 import streamlit as st
+import ui
 
 from matchsim import service
 from matchsim.db import repo
 
 conn = repo.connect()
+ui.css()
 st.title("🏆 Sezon simülasyonu")
 st.caption(
     "Ligin kalan bütün maçları bugünkü modelle 10.000 kez oynatılır; puan eşitliği ligin kurallarıyla "
-    "çözülür. Takım güçlerindeki belirsizlik de her sezonda yeniden çekilir. Bu bir bahis tavsiyesi değildir."
+    "çözülür. Takım güçlerindeki belirsizlik de her sezonda yeniden çekilir. " + ui.DISCLAIMER
 )
 
 leagues = conn.execute(
@@ -17,34 +19,31 @@ leagues = conn.execute(
     " AND EXISTS (SELECT 1 FROM matches m WHERE m.competition = l.id AND m.season = l.season"
     " AND m.home_goals IS NOT NULL) ORDER BY l.id != 203, l.name"
 ).fetchall()
-label = {r["id"]: f"{r['name']} · {r['country']}" for r in leagues}
+label = {r["id"]: f"{ui.comp_label(r['id'], r['name'])} · {ui.country_tr(r['country'])}" for r in leagues}
 if not leagues:
     st.info(
         "Henüz lig verisi yok. Program açılışta ücretsiz kaynaklardan sonuçları indirir (ilk açılışta birkaç "
-        "dakika sürer); hemen başlatmak için Ayarlar → Veri kaynakları → 'Ücretsiz kaynaklardan "
-        "verileri şimdi güncelle'."
+        "dakika sürer); hemen başlatmak için Ayarlar → Veri kaynakları → 'Verileri şimdi güncelle'."
     )
     st.stop()
 league = st.selectbox("Lig", list(label), format_func=label.get)
 STANDING = {
-    "rank": "Sıra",
+    "rank": "#",
     "team": "Takım",
     "played": "O",
     "w": "G",
     "d": "B",
     "l": "M",
-    "gf": "AG",
-    "ga": "YG",
     "gd": "AV",
-    "points": "Puan",
-    "xpts": "Beklenen puan",
+    "points": "P",
+    "xpts": "B. Puan",
 }
 LABELS = {
-    "champion": "Şampiyon",
+    "champion": "Şamp.",
     "top2": "İlk 2",
     "top4": "İlk 4",
-    "europe": "Avrupa (ilk 4)",
-    "relegation": "Küme düşme",
+    "europe": "Avrupa",
+    "relegation": "Düşme",
 }
 
 
@@ -96,18 +95,28 @@ if (
         )
     df = pd.DataFrame(r["table"]).sort_values("rank")
     st.caption(
-        "Tablo bugünkü puan durumuna göre dizili; beklenen puan ve olasılıklar sezon sonu içindir. "
+        "Tablo bugünkü puan durumuna göre dizili; B. Puan (beklenen puan) ve olasılıklar sezon sonu içindir. "
         "Başlığa tıklayarak yeniden sıralayabilirsiniz."
     )
     show = df[list(STANDING) + r["places"]].rename(columns={**STANDING, **LABELS})
+    compact_int = st.column_config.NumberColumn(width="small")
     st.dataframe(
         show,
         hide_index=True,
         width="stretch",
         column_config={
-            "Beklenen puan": st.column_config.NumberColumn(format="%.1f"),
+            "#": compact_int,
+            "O": compact_int,
+            "G": compact_int,
+            "B": compact_int,
+            "M": compact_int,
+            "AV": compact_int,
+            "P": compact_int,
+            "B. Puan": st.column_config.NumberColumn("B. Puan", format="%.1f", width="small"),
             **{
-                LABELS[k]: st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1)
+                LABELS[k]: st.column_config.ProgressColumn(
+                    LABELS[k], format="percent", min_value=0, max_value=1, width="small"
+                )
                 for k in r["places"]
             },
         },
@@ -130,6 +139,6 @@ if (
             color=alt.Color("Olasılık:Q", scale=alt.Scale(scheme="greens"), legend=None),
             tooltip=["Takım", "Sıra", alt.Tooltip("Olasılık:Q", format=".1%")],
         )
-        .properties(height=28 * len(teams))
+        .properties(height=28 * len(teams), usermeta={"embedOptions": {"actions": False}})
     )
     st.altair_chart(chart, width="stretch")

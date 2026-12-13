@@ -63,6 +63,9 @@ COLUMNS = {
 }
 
 
+SCHEMA_VERSION = 2
+
+
 def migrate(conn: sqlite3.Connection) -> None:
     sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'team_aliases'").fetchone()[0]
     if "CHECK" in sql:  # eski sema kaynak listesini sabitliyordu; yeni kaynaklar icin kisit kaldirilir
@@ -80,7 +83,9 @@ def migrate(conn: sqlite3.Connection) -> None:
     from matchsim.db import aliases
 
     aliases.drop_loose_aliases(conn)
+    aliases.repair_corrupted_merges(conn)
     aliases.merge_duplicates(conn)
+    aliases.repair_duplicate_players(conn)
     # eski surum canli maclarin anlik skorunu sonuc gibi kaydediyordu (API-Football 'goals' alani)
     conn.execute(
         "UPDATE matches SET home_goals = NULL, away_goals = NULL WHERE source = 'api_football'"
@@ -95,6 +100,12 @@ def migrate(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_simulations_retro ON simulations (match_id, retrospective, id DESC)"
     )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_odds_closing"
+        " ON odds (match_id, bookmaker, market, minutes_before_kickoff)"
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_players_team_pos ON players (team_id, position)")
+    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
 
 

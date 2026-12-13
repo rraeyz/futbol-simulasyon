@@ -1,6 +1,7 @@
-"""Ortak arayuz parcalari: stil, yuzde bicimi, logo, saha cizimi, sonuc paneli."""
+"""Ortak arayuz parcalari: stil, Turkce bicimlendiriciler, logo, saha cizimi, oksuz metrik karti."""
 
 import html
+import math
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -22,6 +23,145 @@ TIER_HELP = {
     "M": "yeterli veri yok",
 }
 
+POS_SHORT = {"GK": "KL", "DF": "DF", "MF": "OS", "FW": "FV"}
+POS_LONG = {"GK": "Kaleci", "DF": "Defans", "MF": "Orta saha", "FW": "Forvet"}
+
+COUNTRY_TR = {
+    "Turkey": "Türkiye",
+    "England": "İngiltere",
+    "Spain": "İspanya",
+    "Germany": "Almanya",
+    "Italy": "İtalya",
+    "France": "Fransa",
+    "Netherlands": "Hollanda",
+    "Portugal": "Portekiz",
+    "Belgium": "Belçika",
+    "Scotland": "İskoçya",
+    "Greece": "Yunanistan",
+    "Austria": "Avusturya",
+    "Switzerland": "İsviçre",
+    "Brazil": "Brezilya",
+    "Argentina": "Arjantin",
+    "USA": "ABD",
+    "Denmark": "Danimarka",
+    "Norway": "Norveç",
+    "Sweden": "İsveç",
+    "Poland": "Polonya",
+    "Czech Republic": "Çekya",
+    "Romania": "Romanya",
+    "Croatia": "Hırvatistan",
+    "Serbia": "Sırbistan",
+    "Ukraine": "Ukrayna",
+    "Russia": "Rusya",
+    "Finland": "Finlandiya",
+    "Ireland": "İrlanda",
+    "Japan": "Japonya",
+    "China": "Çin",
+    "Mexico": "Meksika",
+    "Hungary": "Macaristan",
+    "Slovakia": "Slovakya",
+    "Slovenia": "Slovenya",
+    "Bulgaria": "Bulgaristan",
+    "Israel": "İsrail",
+    "Cyprus": "Kıbrıs",
+    "Andorra": "Andorra",
+    "Lithuania": "Litvanya",
+    "Latvia": "Letonya",
+    "Estonia": "Estonya",
+    "Iceland": "İzlanda",
+    "Wales": "Galler",
+    "Northern Ireland": "Kuzey İrlanda",
+    "Bosnia and Herzegovina": "Bosna-Hersek",
+    "North Macedonia": "Kuzey Makedonya",
+    "Albania": "Arnavutluk",
+    "Georgia": "Gürcistan",
+    "Azerbaijan": "Azerbaycan",
+    "Armenia": "Ermenistan",
+    "Kazakhstan": "Kazakistan",
+    "Saudi Arabia": "Suudi Arabistan",
+    "World": "Uluslararası",
+}
+
+COMP_TR = {
+    1: "Dünya Kupası",
+    2: "Şampiyonlar Ligi",
+    3: "Avrupa Ligi",
+    4: "Avrupa Şampiyonası",
+    5: "UEFA Uluslar Ligi",
+    6: "Afrika Uluslar Kupası",
+    7: "Asya Kupası",
+    9: "Copa América",
+    10: "Hazırlık Maçı",
+    22: "CONCACAF Altın Kupa",
+    32: "Dünya Kupası Elemeleri (Avrupa)",
+    35: "Asya Kupası Elemeleri",
+    36: "Afrika Uluslar Kupası Elemeleri",
+    536: "CONCACAF Uluslar Ligi",
+    848: "Konferans Ligi",
+    960: "Avrupa Şampiyonası Elemeleri",
+    9000: "Diğer Milli Turnuvalar",
+    9001: "Dünya Kupası Elemeleri",
+}
+
+SOCCERDATA_LEAGUE_TR = {
+    "TUR-Süper Lig": "Süper Lig",
+    "TUR-1. Lig": "TFF 1. Lig",
+    "ENG-Premier League": "Premier League",
+    "ENG-Championship": "Championship",
+    "ESP-La Liga": "La Liga",
+    "ESP-La Liga 2": "La Liga 2",
+    "ITA-Serie A": "Serie A",
+    "ITA-Serie B": "Serie B",
+    "GER-Bundesliga": "Bundesliga",
+    "GER-2. Bundesliga": "2. Bundesliga",
+    "FRA-Ligue 1": "Ligue 1",
+    "FRA-Ligue 2": "Ligue 2",
+    "NED-Eredivisie": "Eredivisie",
+    "POR-Primeira Liga": "Primeira Liga",
+    "BEL-Pro League": "Belçika Pro Lig",
+    "SCO-Premiership": "İskoçya Premiership",
+    "GRE-Super League": "Yunanistan Süper Ligi",
+    "BRA-Serie A": "Brasileirão",
+    "USA-Major League Soccer": "MLS",
+    "ARG-Liga Profesional": "Arjantin Primera",
+    "INT-Champions League": "Şampiyonlar Ligi",
+    "INT-Europa League": "Avrupa Ligi",
+    "INT-Conference League": "Konferans Ligi",
+    "INT-World Cup": "Dünya Kupası",
+    "INT-Nations League": "UEFA Uluslar Ligi",
+}
+
+
+def pos_label(pos: str | None, long: bool = False) -> str:
+    if not pos:
+        return "—"
+    key = str(pos).strip().upper()
+    return (POS_LONG if long else POS_SHORT).get(key, key)
+
+
+def country_tr(country: str | None) -> str:
+    if not country:
+        return "—"
+    return COUNTRY_TR.get(str(country), str(country))
+
+
+def comp_label(comp_id: int | None, name: str | None = None) -> str:
+    if name and not str(name).strip().isdigit():
+        return str(name)
+    if comp_id is not None and int(comp_id) in COMP_TR:
+        return COMP_TR[int(comp_id)]
+    if name and str(name).strip().isdigit() and int(str(name).strip()) in COMP_TR:
+        return COMP_TR[int(str(name).strip())]
+    return str(name or (f"Turnuva {comp_id}" if comp_id is not None else "—"))
+
+
+def soccerdata_league_label(key: str, fallback: str | None = None) -> str:
+    if key in SOCCERDATA_LEAGUE_TR:
+        return SOCCERDATA_LEAGUE_TR[key]
+    if fallback:
+        return fallback
+    return key.split("-", 1)[1] if "-" in key else key
+
 
 @st.cache_resource
 def conn():
@@ -37,17 +177,29 @@ def dark() -> bool:
 
 def css():
     d = dark()
-    card, border, muted = ("#18211c", "#2a3a31", "#9fb3a8") if d else ("#ffffff", "#dfe7e2", "#5f7268")
+    card, border, muted, fg = (
+        ("#18211c", "#2a3a31", "#9fb3a8", "#edf5f0") if d else ("#ffffff", "#dfe7e2", "#5f7268", "#17211c")
+    )
     st.html(f"""<style>
     .ms-card {{background:{card};border:1px solid {border};border-radius:14px;padding:14px 16px;
               margin-bottom:6px}}
+    .ms-stat-card {{background:{card};border:1px solid {border};border-radius:12px;padding:12px 14px;
+                   margin-bottom:8px;min-height:86px;display:flex;flex-direction:column;
+                   justify-content:space-between}}
+    .ms-stat-label {{color:{muted};font-size:0.82rem;font-weight:500;white-space:nowrap;
+                    overflow:hidden;text-overflow:ellipsis}}
+    .ms-stat-val {{color:{fg};font-size:1.55rem;font-weight:700;line-height:1.2;margin:2px 0}}
+    .ms-stat-sub {{color:{muted};font-size:0.78rem}}
     .ms-muted {{color:{muted};font-size:0.82rem}}
     .ms-team {{display:flex;align-items:center;gap:10px;font-weight:600;font-size:1.02rem}}
-    .ms-team img {{width:30px;height:30px;object-fit:contain}}
+    .ms-team img {{width:30px;height:30px;object-fit:contain;flex-shrink:0}}
     .ms-big img {{width:64px;height:64px;object-fit:contain}}
     .ms-big {{text-align:center;font-weight:700;font-size:1.25rem}}
     .ms-badge {{display:inline-block;padding:2px 9px;border-radius:999px;font-size:0.75rem;
                font-weight:600;margin:2px 4px 2px 0;border:1px solid {border}}}
+    .ms-sim-pill {{display:inline-block;padding:2px 8px;border-radius:999px;font-size:0.74rem;
+                  font-weight:600;background:rgba(31,138,91,.14);color:#1f8a5b;
+                  border:1px solid rgba(31,138,91,.35);margin-top:6px}}
     .ms-A {{background:#1f8a5b;color:#fff;border:none}} .ms-B {{background:#3c7dd9;color:#fff;border:none}}
     .ms-C {{background:#d99a2b;color:#fff;border:none}} .ms-M {{background:#b5473a;color:#fff;border:none}}
     .ms-bar {{display:flex;height:34px;border-radius:10px;overflow:hidden;font-weight:700;color:#fff;
@@ -59,32 +211,96 @@ def css():
             background:repeating-linear-gradient(90deg,#2f7d4a 0 6.25%,#2a7343 6.25% 12.5%);
             box-shadow:inset 0 0 0 3px rgba(255,255,255,.55)}}
     .pitch .ln {{position:absolute;border:2px solid rgba(255,255,255,.55)}}
-    .pl {{position:absolute;transform:translate(-50%,-50%);text-align:center;width:84px}}
-    .pl img {{width:42px;height:42px;border-radius:50%;object-fit:cover;background:#cfd8d3;
+    .pl {{position:absolute;transform:translate(-50%,-50%);text-align:center;width:90px}}
+    .pl.pl-left {{transform:translate(-18%,-50%)}}
+    .pl.pl-right {{transform:translate(-82%,-50%)}}
+    .pl img {{width:40px;height:40px;border-radius:50%;object-fit:cover;background:#cfd8d3;
              border:3px solid var(--ring)}}
     .pl .no {{position:absolute;top:-4px;left:50%;margin-left:12px;background:var(--ring);color:#fff;
              font-size:10px;font-weight:700;border-radius:8px;padding:0 5px}}
     .pl .nm {{color:#fff;font-size:11px;font-weight:600;text-shadow:0 1px 2px #000;white-space:nowrap;
-             overflow:hidden;text-overflow:ellipsis}}
+             overflow:hidden;text-overflow:ellipsis;max-width:88px;margin:0 auto}}
     </style>""")
 
 
-def pct(p: float, digits: int = 1) -> str:
-    return f"%{100 * p:.{digits}f}".replace(".", ",")
+def stat_card(label: str, value: str, sub: str = "") -> str:
+    """Oksuz metrik karti: st.metric delta okunun yarattigi yaniltici gorunumu onler."""
+    sub_html = f'<div class="ms-stat-sub">{html.escape(sub)}</div>' if sub else ""
+    return (
+        '<div class="ms-stat-card">'
+        f'<div class="ms-stat-label" title="{html.escape(label)}">{html.escape(label)}</div>'
+        f'<div class="ms-stat-val">{html.escape(str(value))}</div>'
+        f"{sub_html}</div>"
+    )
 
 
-def odds(p: float) -> str:
-    return f"{1 / p:.2f}".replace(".", ",") if p > 0.001 else "—"
+def pct(p: float | None, digits: int = 1) -> str:
+    if p is None or (isinstance(p, float) and math.isnan(p)):
+        return "—"
+    return f"%{100 * float(p):.{digits}f}".replace(".", ",")
 
 
-def local_time(iso: str) -> str:
+fmt_pct = pct
+
+
+def pct_locative(p: float | None, digits: int = 1) -> str:
+    """Turkce bulunma eki uyumlu yuzde: '%13,4'ünde', '%12,0'ında', '%15,5'inde'."""
+    s = pct(p, digits)
+    if s == "—":
+        return s
+    last_digit = next((ch for ch in reversed(s) if ch.isdigit()), "0")
+    suffix = {
+        "0": "'ında",
+        "1": "'inde",
+        "2": "'sinde",
+        "3": "'ünde",
+        "4": "'ünde",
+        "5": "'inde",
+        "6": "'sında",
+        "7": "'sinde",
+        "8": "'inde",
+        "9": "'unda",
+    }[last_digit]
+    return f"{s}{suffix}"
+
+
+def odds(p: float | None) -> str:
+    if p is None or (isinstance(p, float) and math.isnan(p)):
+        return "—"
+    return f"{1 / float(p):.2f}".replace(".", ",") if float(p) > 0.001 else "—"
+
+
+fmt_odds = odds
+
+
+def fmt_num(x: float | None, digits: int = 2) -> str:
+    if x is None or (isinstance(x, float) and math.isnan(x)):
+        return "—"
+    return f"{float(x):.{digits}f}".replace(".", ",")
+
+
+def fmt_int(n: int | float | None) -> str:
+    if n is None or (isinstance(n, float) and math.isnan(n)):
+        return "—"
+    return f"{int(round(n)):,}".replace(",", ".")
+
+
+def local_time(iso: str | None) -> str:
+    if not iso:
+        return "—"
     return datetime.fromisoformat(iso).astimezone(TZ).strftime("%d.%m.%Y %H:%M")
 
 
+fmt_dt_tr = local_time
+
+
 def logo(team: dict, cls: str = "") -> str:
+    name = team.get("name")
     if team.get("api_id") is None and team.get("crest_id"):
-        return f'<img class="{cls}" src="{media.data_uri("crests", team["crest_id"])}" alt="">'
-    return f'<img class="{cls}" src="{media.data_uri("teams", team.get("api_id"))}" alt="">'
+        uri = media.data_uri("crests", team["crest_id"], allow_network=False, label=name)
+        return f'<img class="{cls}" src="{uri}" alt="">'
+    uri = media.data_uri("teams", team.get("api_id"), allow_network=False, label=name)
+    return f'<img class="{cls}" src="{uri}" alt="">'
 
 
 def team_html(team: dict) -> str:
@@ -106,7 +322,7 @@ GROUP_ROW = {"GK": 1, "DF": 2, "MF": 3, "FW": 4}
 
 
 def _positions(players: list[dict]) -> list[tuple[dict, float, float]]:
-    """grid 'satir:sutun' -> (x, y) yuzdesi; x = kaleden ileri (0-50), y = yan (0-100)."""
+    """grid 'satir:sutun' -> (x, y) yuzdesi; ev sahibi x: %8..%43, deplasman 100-x: %57..%92."""
     rows: dict[int, list] = {}
     for p in players:
         if p.get("grid") and ":" in p["grid"]:
@@ -117,13 +333,17 @@ def _positions(players: list[dict]) -> list[tuple[dict, float, float]]:
                 len(rows.get(GROUP_ROW.get(p.get("position") or "MF", 3), [])) + 1,
             )
         rows.setdefault(r, []).append((c, p))
-    n_rows = max(rows) if rows else 1
+    ordered_rows = sorted(rows)
+    n_rows = len(ordered_rows)
     out = []
-    for r, items in rows.items():
-        items.sort(key=lambda t: t[0])
+    for row_idx, r in enumerate(ordered_rows):
+        items = sorted(rows[r], key=lambda t: t[0])
+        base_x = 8.0 + row_idx * (35.0 / max(n_rows - 1, 1))
         for k, (_, p) in enumerate(items):
-            x = 5 + (r - 1) * (40 / max(n_rows - 1, 1))
-            y = (k + 1) / (len(items) + 1) * 100
+            # Kalabalik hatlarda (4+ oyuncu) etiket cakismasini onleyen hafif yatay kademe
+            stagger = (-1.6 if k % 2 == 0 else 1.6) if len(items) >= 4 and row_idx > 0 else 0.0
+            x = max(8.0, min(43.5, base_x + stagger))
+            y = (k + 1) / (len(items) + 1) * 100.0
             out.append((p, x, y))
     return out
 
@@ -138,16 +358,18 @@ def pitch(home_xi: list[dict], away_xi: list[dict]) -> str:
         '<div class="ln" style="left:0;top:37%;height:26%;width:5%;border-left:none"></div>'
         '<div class="ln" style="right:0;top:37%;height:26%;width:5%;border-right:none"></div>'
     )
-    media.prefetch("players", [p.get("api_id") for p in home_xi + away_xi])
+    media.prefetch("players", [p.get("api_id") for p in home_xi + away_xi], background=True)
     out = []
     for players, side, ring in ((home_xi, "home", "#1f8a5b"), (away_xi, "away", "#3c7dd9")):
         for p, x, y in _positions(players):
             if side == "away":
-                x, y = 100 - x, 100 - y
+                x, y = 100.0 - x, 100.0 - y
+            edge_cls = " pl-left" if x <= 10.0 else (" pl-right" if x >= 90.0 else "")
             no = f'<span class="no">{p["number"]}</span>' if p.get("number") else ""
+            uri = media.data_uri("players", p.get("api_id"), allow_network=False)
             out.append(
-                f'<div class="pl" style="left:{x:.1f}%;top:{y:.1f}%;--ring:{ring}">'
-                f'<img src="{media.data_uri("players", p.get("api_id"))}" alt="">{no}'
+                f'<div class="pl{edge_cls}" style="left:{x:.1f}%;top:{y:.1f}%;--ring:{ring}">'
+                f'<img src="{uri}" alt="">{no}'
                 f'<div class="nm">{html.escape(p["name"])}</div></div>'
             )
     return f'<div class="pitch">{lines}{"".join(out)}</div>'
@@ -171,18 +393,20 @@ MARKET_ROWS = [
 def layers(k: dict) -> dict[str, list[tuple[str, float]]]:
     """Dort grup; %45-55 arasi 'yazi tura': %50'lik bir secenegi 'dusuk olasilik' saymak yaniltir."""
     th = config.settings()["probability_tiers"]
-    hi, bal, low = th["high"], th["balanced"], 1 - th["balanced"]
-    hi_, bal_, low_ = (round(x * 100) for x in (hi, bal, min(low, bal)))
+    bal = float(th["balanced"])
+    low, high = min(bal, 1.0 - bal), max(bal, 1.0 - bal)
+    hi = max(float(th["high"]), high + 0.05)
+    hi_, high_, low_ = (round(x * 100) for x in (hi, high, low))
     names = [
         f"Yüksek olasılık (≥ %{hi_})",
-        f"Dengeli (%{bal_}–{hi_})",
-        f"Yazı tura (%{low_}–{bal_})",
+        f"Dengeli (%{high_}–{hi_})",
+        f"Yazı tura (%{low_}–{high_})",
         f"Düşük olasılık (< %{low_})",
     ]
     out = {n: [] for n in names}
     for name, f in MARKET_ROWS:
         p = f(k)
-        i = 0 if p >= hi else 1 if p >= bal else 2 if p >= low else 3
+        i = 0 if p >= hi else 1 if p >= high else 2 if p >= low else 3
         out[names[i]].append((name, p))
     return out
 
@@ -206,7 +430,7 @@ def heatmap(matrix: list[list[float]], home: str, away: str):
     text = base.mark_text(fontSize=11).encode(
         text="etiket:N", color=alt.condition("datum.p > 0.06", alt.value("white"), alt.value("#333"))
     )
-    return (rect + text).properties(height=300)
+    return (rect + text).properties(height=300, usermeta={"embedOptions": {"actions": False}})
 
 
 def match_filter(key: str, opts: dict, default_leagues=(), title: str | None = None) -> dict:
@@ -217,25 +441,35 @@ def match_filter(key: str, opts: dict, default_leagues=(), title: str | None = N
     with st.container(border=True):
         if title:
             st.markdown(f"**{title}**")
-        c1, c2, c3 = st.columns([3, 2, 3])
-        countries = c1.multiselect("Ülke", opts["countries"], placeholder="Bütün ülkeler", key=f"{key}_c")
         kind = (
-            c2.segmented_control(
+            st.segmented_control(
                 "Takım türü",
                 ["all", "club", "national"],
                 default="all",
-                format_func={"all": "Hepsi", "club": "Kulüp", "national": "Milli"}.get,
+                format_func={"all": "Tümü", "club": "Kulüp", "national": "Milli"}.get,
                 key=f"{key}_k",
             )
             or "all"
+        )
+        c1, c2 = st.columns(2)
+        countries = c1.multiselect(
+            "Ülke",
+            opts["countries"],
+            format_func=country_tr,
+            placeholder="Bütün ülkeler",
+            key=f"{key}_c",
         )
         lg = [
             x
             for x in opts["leagues"]
             if not countries or x["country"] in countries or x["country"] in (None, "World")
         ]
-        names = {x["id"]: x["name"] + (f" ({x['country']})" if x.get("country") else "") for x in lg}
-        leagues = c3.multiselect(
+        names = {
+            x["id"]: comp_label(x["id"], x.get("name"))
+            + (f" ({country_tr(x['country'])})" if x.get("country") else "")
+            for x in lg
+        }
+        leagues = c2.multiselect(
             "Lig / turnuva",
             list(names),
             default=[x for x in default_leagues if x in names],
@@ -248,10 +482,16 @@ def match_filter(key: str, opts: dict, default_leagues=(), title: str | None = N
             for t in opts["teams"]
             if (not countries or t["country"] in countries)
             and (kind == "all" or bool(t["national"]) == (kind == "national"))
-            and (not leagues or t["comps"] & set(leagues))
+            and (not leagues or bool(t["comps"] & set(leagues)))
         ]
-        tnames = {t["id"]: t["name"] for t in tm}
+        t_names = {
+            t["id"]: t["name"] + (f" · {country_tr(t['country'])}" if t.get("country") else "") for t in tm
+        }
         teams = st.multiselect(
-            "Takım", list(tnames), format_func=tnames.get, placeholder="Bütün takımlar", key=f"{key}_t"
+            "Takım",
+            list(t_names),
+            format_func=t_names.get,
+            placeholder="Bütün takımlar",
+            key=f"{key}_t",
         )
     return {"countries": countries, "kind": kind, "leagues": leagues, "teams": teams}

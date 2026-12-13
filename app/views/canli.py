@@ -15,8 +15,8 @@ ui.css()
 
 st.title("🔴 Canlı maç takibi")
 st.caption(
-    "Maç sırasındaki dakika, skor ve kırmızı kartlara göre kalan süre dakika bazlı Monte Carlo ile "
-    "simüle edilir; canlı oran gerekmez. " + ui.DISCLAIMER
+    "Maç sırasındaki dakika, uzatma süresi, skor ve kırmızı kartlara göre kalan süre dakika bazlı "
+    "Monte Carlo ile simüle edilir; canlı oran gerekmez. " + ui.DISCLAIMER
 )
 
 c_auto1, c_auto2 = st.columns([2, 3])
@@ -33,16 +33,23 @@ interval = c_auto2.selectbox(
 def _render_live_result(res: dict) -> None:
     st.html(ui.prob_bar(res["1x2"]["1"], res["1x2"]["X"], res["1x2"]["2"]))
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric(res["home"]["name"], ui.pct(res["1x2"]["1"]), f"adil oran {ui.odds(res['1x2']['1'])}")
-    m2.metric("Beraberlik", ui.pct(res["1x2"]["X"]), f"adil oran {ui.odds(res['1x2']['X'])}")
-    m3.metric(res["away"]["name"], ui.pct(res["1x2"]["2"]), f"adil oran {ui.odds(res['1x2']['2'])}")
-    m4.metric("2.5 Üst / KG Var", ui.pct(res["over_under"]["2.5"]["ust"]), f"KG {ui.pct(res['btts']['var'])}")
+    p1, px, p2 = res["1x2"]["1"], res["1x2"]["X"], res["1x2"]["2"]
+    m1.html(ui.stat_card(res["home"]["name"], ui.pct(p1), f"adil oran {ui.odds(p1)}"))
+    m2.html(ui.stat_card("Beraberlik", ui.pct(px), f"adil oran {ui.odds(px)}"))
+    m3.html(ui.stat_card(res["away"]["name"], ui.pct(p2), f"adil oran {ui.odds(p2)}"))
+    m4.html(
+        ui.stat_card(
+            "2.5 Üst",
+            ui.pct(res["over_under"]["2.5"]["ust"]),
+            f"KG Var {ui.pct(res['btts']['var'])}",
+        )
+    )
     eh, ea = res["exp_goals"]
+    clk = res.get("clock_label") or f"{res['minute']}'"
     st.caption(
-        f"Dakika {res['minute']}' · Skor {res['home_goals']}-{res['away_goals']} · "
-        f"Beklenen maç sonu skoru: {eh:.2f} – {ea:.2f} · {res['n']:,} simülasyon. "
-        .replace(".", ",")
-        + ui.DISCLAIMER
+        f"Dakika {clk} · Skor {res['home_goals']}-{res['away_goals']} · "
+        f"Beklenen maç sonu skoru: {ui.fmt_num(eh, 2)} – {ui.fmt_num(ea, 2)} · "
+        f"{ui.fmt_int(res['n'])} simülasyon · {ui.DISCLAIMER}"
     )
     if res["top_scores"]:
         top_df = pd.DataFrame(
@@ -72,10 +79,14 @@ def _render_live_result(res: dict) -> None:
                 .encode(
                     x=alt.X("minute:Q", title="Dakika", scale=alt.Scale(domain=[0, 90])),
                     y=alt.Y("Olasılık:Q", axis=alt.Axis(format="%"), scale=alt.Scale(domain=[0, 1])),
-                    color="Sonuç:N",
+                    color=alt.Color("Sonuç:N", legend=alt.Legend(orient="top")),
                     tooltip=["minute", "Sonuç", alt.Tooltip("Olasılık:Q", format=".1%")],
                 )
-                .properties(height=260)
+                .properties(
+                    height=270,
+                    padding={"top": 12, "bottom": 8, "left": 6, "right": 6},
+                    usermeta={"embedOptions": {"actions": False}},
+                )
             )
             st.altair_chart(chart, width="stretch")
 
@@ -102,6 +113,7 @@ def espn_board_panel() -> None:
         state_lbl = {"in": "🔴 Canlı", "pre": "⏳ Başlamadı", "post": "✅ Bitti"}.get(
             ev["state"], ev["state"]
         )
+        clk_lbl = ev.get("clock_label") or f"{ev['minute']}'"
         red = ""
         if ev["home_red"] or ev["away_red"]:
             red = f" · 🟥 {ev['home_red']}-{ev['away_red']}"
@@ -109,7 +121,7 @@ def espn_board_panel() -> None:
             c1, c2, c3 = st.columns([5, 3, 2], vertical_alignment="center")
             c1.markdown(
                 f"**{ev['home_name']} {ev['home_goals']} – {ev['away_goals']} {ev['away_name']}**  \n"
-                f"{ev['league_label']} · {state_lbl} ({ev['minute']}'){red}"
+                f"{ev['league_label']} · {state_lbl} ({clk_lbl}){red}"
             )
             c2.caption(ev["status_text"])
             can_sim = ev["home_team_id"] is not None and ev["away_team_id"] is not None
@@ -126,6 +138,9 @@ def espn_board_panel() -> None:
                     ev["home_red"],
                     ev["away_red"],
                     match_id=ev["match_id"],
+                    state=ev["state"],
+                    added_minute=int(ev.get("added_minute") or 0),
+                    remaining_minutes=ev.get("remaining_minutes"),
                 )
     if st.session_state.get("live_res"):
         _render_live_result(st.session_state["live_res"])
@@ -144,12 +159,13 @@ if len(teams) < 2:
     st.info("Manuel canlı simülasyon için veritabanında en az iki takım bulunmalıdır.")
     st.stop()
 tmap = {r["id"]: r["name"] for r in teams}
-c1, c2, c3 = st.columns([4, 4, 2])
+c1, c2, c3, c4 = st.columns([4, 4, 2, 2])
 home_id = c1.selectbox("Ev sahibi", list(tmap), format_func=tmap.get, key="lv_h")
 away_id = c2.selectbox(
     "Deplasman", [tid for tid in tmap if tid != home_id], format_func=tmap.get, key="lv_a"
 )
 minute = c3.number_input("Dakika", 0, 90, 45, key="lv_min")
+added_min = c4.number_input("Uzatma (+dk)", 0, 15, 0, key="lv_add")
 s1, s2, s3, s4 = st.columns(4)
 hg = s1.number_input("Ev golü", 0, 15, 0, key="lv_hg")
 ag = s2.number_input("Deplasman golü", 0, 15, 0, key="lv_ag")
@@ -168,6 +184,8 @@ if st.button("Canlı durumu simüle et", type="primary", key="lv_manual_btn"):
         int(hr),
         int(ar),
         save_snapshot=False,
+        state="in",
+        added_minute=int(added_min),
     )
 if st.session_state.get("live_manual_res"):
     _render_live_result(st.session_state["live_manual_res"])

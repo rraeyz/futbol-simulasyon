@@ -1,9 +1,15 @@
 """Oyuncu fotograflari ve takim logolari (media.api-sports.io; gunluk kotadan dusmez).
 
-Yerel onbellek: data/media/<tur>/<api_id>.png. Indirilemeyen gorsel icin notr silüet / arma.
+Yerel onbellek: data/media/<tur>/<api_id>.png. UI render sirasinda ag istegi atilmaz
+(allow_network=False varsayilani); eksik logolar icin aninda bas harfli SVG rozet doner,
+diskteki gorseller lru_cache ile bellekte tutulur.
 """
 
 import base64
+import functools
+import hashlib
+import html
+import threading
 import time
 from pathlib import Path
 
@@ -32,20 +38,64 @@ CREST = (
     ).decode()
 )
 
+_BADGE_COLORS = ("#1f8a5b", "#2c6fb8", "#8b5cf6", "#b45309", "#0f766e", "#be123c", "#475569", "#1d4ed8")
+
+
+@functools.lru_cache(maxsize=2048)
+def team_badge_uri(label: str) -> str:
+    """Diskte logosu olmayan takimlar icin bas harfli SVG rozet veri URI'si."""
+    words = [w for w in label.strip().split() if any(ch.isalnum() for ch in w)]
+    if len(words) >= 2:
+        initials = (words[0][0] + words[1][0]).upper()
+    elif words:
+        initials = words[0][:2].upper()
+    else:
+        return CREST
+    digest = hashlib.md5(label.encode("utf-8"), usedforsecurity=False).digest()
+    bg = _BADGE_COLORS[digest[0] % len(_BADGE_COLORS)]
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+        f'<path d="M32 4l24 8v18c0 16-11 26-24 30C19 56 8 46 8 30V12z" fill="{bg}"/>'
+        '<text x="32" y="39" text-anchor="middle" fill="#ffffff" '
+        'font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="700">'
+        f"{html.escape(initials)}</text></svg>"
+    )
+    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode()
+
+
+@functools.lru_cache(maxsize=2048)
+def _read_png_cached(path_str: str, mtime_ns: int) -> str:
+    del mtime_ns  # lru_cache anahtari dosya degisince yenilensin
+    return "data:image/png;base64," + base64.b64encode(Path(path_str).read_bytes()).decode()
+
 
 def _path(kind: str, api_id: int) -> Path:
     return config.DATA_DIR / "media" / kind / f"{api_id}.png"
 
 
-def data_uri(kind: str, api_id: int | None, download: bool = True) -> str:
-    """kind: 'players' veya 'teams'. Gorsel yoksa yer tutucu dondurur, hata yukseltmez."""
-    fallback = SILHOUETTE if kind == "players" else CREST
+def data_uri(
+    kind: str,
+    api_id: int | None,
+    download: bool = False,
+    allow_network: bool | None = None,
+    label: str | None = None,
+) -> str:
+    """kind: 'players', 'teams' veya 'crests'. Varsayilan olarak ag istegi atmaz (UI bloklanmaz)."""
+    fallback = SILHOUETTE if kind == "players" else (team_badge_uri(label) if label else CREST)
     if api_id is None:
         return fallback
     path = _path(kind, api_id)
-    missing = path.with_suffix(".yok")  # indirilemedi: bir gun boyunca her acilista yeniden denenmez
+    try:
+        st = path.stat()
+        return _read_png_cached(str(path), st.st_mtime_ns)
+    except OSError:
+        pass
+    net = download if allow_network is None else bool(allow_network)
+    if not net:
+        return fallback
+    missing = path.with_suffix(".yok")  # indirilemedi: bir gun boyunca yeniden denenmez
     recent_miss = missing.exists() and time.time() - missing.stat().st_mtime < 24 * 3600
-    if not path.exists() and download and not recent_miss:
+    if not recent_miss:
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             url = CREST_URL if kind == "crests" else URL
@@ -57,16 +107,26 @@ def data_uri(kind: str, api_id: int | None, download: bool = True) -> str:
         except requests.RequestException:
             missing.touch()
             return fallback
-    if not path.exists():
+    try:
+        st = path.stat()
+        return _read_png_cached(str(path), st.st_mtime_ns)
+    except OSError:
         return fallback
-    return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode()
 
 
-def prefetch(kind: str, api_ids) -> None:
-    """Ilk gorunumu hizlandirmak icin eksik gorselleri paralel indirir."""
+def prefetch(kind: str, api_ids, background: bool = True) -> None:
+    """Eksik gorselleri onbellege indirir; background=True iken UI is parcasini bloklamaz."""
     from concurrent.futures import ThreadPoolExecutor
 
-    todo = [i for i in api_ids if i is not None and not _path(kind, i).exists()]
-    if todo:
+    todo = list(dict.fromkeys(i for i in api_ids if i is not None and not _path(kind, i).exists()))
+    if not todo:
+        return
+
+    def _run() -> None:
         with ThreadPoolExecutor(8) as ex:
-            list(ex.map(lambda i: data_uri(kind, i), todo))
+            list(ex.map(lambda i: data_uri(kind, i, allow_network=True), todo))
+
+    if background:
+        threading.Thread(target=_run, name=f"media-prefetch-{kind}", daemon=True).start()
+    else:
+        _run()

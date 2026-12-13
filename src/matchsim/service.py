@@ -20,22 +20,48 @@ from matchsim.sim import analytic, montecarlo
 MATCH_TYPES = {"league": "Lig maçı", "cup": "Kupa (tek maç, eleme)", "neutral": "Tarafsız saha"}
 
 
-def team_info(conn: sqlite3.Connection, team_id: int) -> dict:
-    row = conn.execute(
-        "SELECT t.id, t.name, t.country, a.source_key AS api_id,"
-        " (SELECT min(CAST(source_key AS INTEGER)) FROM team_aliases WHERE team_id = t.id"
-        "  AND source = 'football_data_org') AS crest_id"
-        " FROM teams t LEFT JOIN team_aliases a ON a.team_id = t.id AND a.source = 'api_football'"
-        " WHERE t.id = ?",
-        (team_id,),
-    ).fetchone()
+def teams_info_bulk(conn: sqlite3.Connection, team_ids) -> dict[int, dict]:
+    """Birden fazla takimin meta ve arma kimliklerini N+1 sorgu olmadan tek geciste getirir."""
+    ids = sorted({int(t) for t in team_ids if t is not None})
+    if not ids:
+        return {}
+    placeholders = ",".join("?" * len(ids))
+    rows = conn.execute(
+        f"SELECT id, name, country FROM teams WHERE id IN ({placeholders})", ids
+    ).fetchall()
+    api_ids: dict[int, int] = {}
+    crest_ids: dict[int, int] = {}
+    for tid, src, key in conn.execute(
+        f"SELECT team_id, source, source_key FROM team_aliases WHERE team_id IN ({placeholders})"
+        " AND source IN ('api_football', 'football_data_org')",
+        ids,
+    ):
+        try:
+            val = int(key)
+        except (TypeError, ValueError):
+            continue
+        if src == "api_football":
+            api_ids.setdefault(tid, val)
+        elif src == "football_data_org":
+            if tid not in crest_ids or val < crest_ids[tid]:
+                crest_ids[tid] = val
     return {
-        "id": row["id"],
-        "name": row["name"],
-        "country": row["country"],
-        "api_id": int(row["api_id"]) if row["api_id"] else None,
-        "crest_id": row["crest_id"],  # API-Football kimligi yoksa arma football-data.org'dan
+        r["id"]: {
+            "id": r["id"],
+            "name": r["name"],
+            "country": r["country"],
+            "api_id": api_ids.get(r["id"]),
+            "crest_id": crest_ids.get(r["id"]),
+        }
+        for r in rows
     }
+
+
+def team_info(conn: sqlite3.Connection, team_id: int) -> dict:
+    info = teams_info_bulk(conn, [team_id]).get(int(team_id))
+    if info is not None:
+        return info
+    return {"id": int(team_id), "name": "", "country": None, "api_id": None, "crest_id": None}
 
 
 def predict_full(
@@ -141,7 +167,7 @@ def prob_ranges(res: dict, n: int = 300) -> dict[str, tuple[float, float]]:
     x, y = np.meshgrid(analytic.GOALS, analytic.GOALS, indexing="ij")
     vals = {"1": [], "X": [], "2": [], "ust25": [], "kg": []}
     for a, b in zip(lh, la, strict=True):
-        m = analytic.score_matrix(a, b, res["rho"])
+        m = calibration.apply(analytic.score_matrix(a, b, res["rho"]))
         m = m / m.sum()
         for k, mask in (
             ("1", x > y),
@@ -603,12 +629,15 @@ def coupon_candidates(
     """Yaklasan maclar ve her macin olasilik araligina giren secenekleri (pahali kisim: mac basina tahmin).
 
     match_ids verilirse yalniz o maclar (ekrandaki filtre: ulke, takim, kulup/milli)."""
+    rows = [
+        m
+        for m in upcoming(conn, days=days, limit=500)
+        if (not leagues or m["competition"] in leagues)
+        and (match_ids is None or m["id"] in match_ids)
+    ]
+    tmap = teams_info_bulk(conn, [t for m in rows for t in (m["home_team_id"], m["away_team_id"])])
     cands = []
-    for m in upcoming(conn, days=days, limit=500):
-        if leagues and m["competition"] not in leagues:
-            continue
-        if match_ids is not None and m["id"] not in match_ids:
-            continue
+    for m in rows:
         p, _ = predict_full(conn, m["home_team_id"], m["away_team_id"], m["kickoff_utc"], match_id=m["id"])
         k = analytic.markets(calibration.apply(analytic.score_matrix(p.lambda_home, p.lambda_away, p.rho)))
         options = [(name, float(f(k))) for name, f in COUPON_MARKETS if min_prob <= f(k) <= max_prob]
@@ -618,8 +647,8 @@ def coupon_candidates(
                     "match_id": m["id"],
                     "kickoff_utc": m["kickoff_utc"],
                     "league": m["league"],
-                    "home": team_info(conn, m["home_team_id"])["name"],
-                    "away": team_info(conn, m["away_team_id"])["name"],
+                    "home": tmap[m["home_team_id"]]["name"],
+                    "away": tmap[m["away_team_id"]]["name"],
                     "options": options,
                 }
             )
@@ -647,6 +676,55 @@ def pick_coupon(cands: list[dict], picks: int = 3, seed: int | None = None) -> d
     ]
     total = float(np.prod([c["p"] for c in out])) if out else 0.0
     return {"picks": sorted(out, key=lambda c: c["kickoff_utc"]), "p": total, "candidates": len(cands)}
+
+
+def coupon_match_key(res: dict) -> str | int:
+    """Kuponda ayni macin iki farkli simulasyondan kendisiyle carpilmasini onleyen kanonik mac anahtari."""
+    if res.get("match_id") is not None:
+        return f"m:{int(res['match_id'])}"
+    home_id = (res.get("home") or {}).get("id")
+    away_id = (res.get("away") or {}).get("id")
+    if home_id is not None and away_id is not None:
+        day = str(res.get("kickoff_utc") or "")[:10]
+        return f"t:{home_id}:{away_id}:{day}"
+    return res.get("id", "match")
+
+
+def upsert_coupon_pick(coupon: dict, res: dict, label: str, prob: float) -> tuple[str, bool]:
+    """Kupona mac bazli tekil secim ekler; ayni mac zaten varsa uzerine yazar (replaced=True)."""
+    key = coupon_match_key(res)
+    replaced = key in coupon
+    # Eski sim_id anahtarli kalinti varsa ayni maca ait olanlari da temizle
+    old_keys = [
+        k
+        for k, v in list(coupon.items())
+        if k != key and isinstance(v, dict) and v.get("match_key") == key
+    ]
+    for ok in old_keys:
+        del coupon[ok]
+        replaced = True
+    coupon[key] = {
+        "match_key": key,
+        "match_id": res.get("match_id"),
+        "sim_id": res.get("id"),
+        "match": f"{res['home']['name']} – {res['away']['name']}",
+        "pick": label,
+        "p": float(prob),
+    }
+    return key, replaced
+
+
+def coupon_summary(coupon: dict) -> dict:
+    """Kupondaki benzersiz maclarin bagimsiz bilesik olasiligi ve adil toplam orani."""
+    items = [v for v in (coupon or {}).values() if isinstance(v, dict) and "p" in v]
+    if not items:
+        return {"count": 0, "p": 0.0, "fair_odds": None}
+    total_p = float(np.prod([float(v["p"]) for v in items]))
+    return {
+        "count": len(items),
+        "p": total_p,
+        "fair_odds": (1.0 / total_p) if total_p > 1e-6 else None,
+    }
 
 
 def suggest_coupon(
@@ -708,6 +786,7 @@ def season_outlook(
 
     import yaml
 
+    from matchsim.model.lambdas import predict_league_pairs
     from matchsim.sim import season as season_sim
 
     cfg = config.settings()["simulation"]
@@ -724,12 +803,9 @@ def season_outlook(
     teams = sorted({r[0] for r in rows} | {r[1] for r in rows})
     played = [tuple(r[:4]) for r in rows if r[2] is not None and r[4] < now]
     done = {(r[0], r[1]) for r in played}
-    remaining = []
-    for h in teams:
-        for a in teams:
-            if h != a and (h, a) not in done:
-                p = predict(conn, h, a, now)
-                remaining.append((h, a, p.lambda_home, p.lambda_away))
+    rem_pairs = [(h, a) for h in teams for a in teams if h != a and (h, a) not in done]
+    lams = predict_league_pairs(conn, competition, teams, rem_pairs, now)
+    remaining = [(h, a, *lams[(h, a)]) for h, a in rem_pairs]
     rules_path = Path(config.ROOT / "config" / "seasons" / f"super_lig_{year}.yaml")
     rules = yaml.safe_load(rules_path.read_text(encoding="utf-8")) if rules_path.exists() else {}
     if not rules or rules.get("competition") != competition:  # kurali yazilmamis lig: averaj, atilan gol
@@ -742,7 +818,7 @@ def season_outlook(
     res = season_sim.simulate(
         teams, played, remaining, n or cfg["n_season"], cfg["seed"], rules["tiebreakers"], pinned=pins
     )
-    names = {t: team_info(conn, t)["name"] for t in teams}
+    names = {t: info["name"] for t, info in teams_info_bulk(conn, teams).items()}
     upcoming_pairs = [
         (r[0], r[1], r[2])
         for r in conn.execute(
@@ -841,6 +917,7 @@ def prediction_log(conn: sqlite3.Connection) -> list[dict]:
     ).fetchall()
     from matchsim.eval import metrics
 
+    tmap = teams_info_bulk(conn, [t for r in rows for t in (r["home_team_id"], r["away_team_id"])])
     out = []
     for r in rows:
         d = dict(r)
@@ -854,8 +931,8 @@ def prediction_log(conn: sqlite3.Connection) -> list[dict]:
             else "Eleme"
         )
         d["home"], d["away"] = (
-            team_info(conn, r["home_team_id"])["name"],
-            team_info(conn, r["away_team_id"])["name"],
+            tmap[r["home_team_id"]]["name"],
+            tmap[r["away_team_id"]]["name"],
         )
         if r["home_goals"] is not None:
             o = 0 if r["home_goals"] > r["away_goals"] else 1 if r["home_goals"] == r["away_goals"] else 2
@@ -992,20 +1069,35 @@ def tournament_outlook(
         base = {r[0]: tuple(r[1:5]) for r in snap}
         base_games = sum(r[5] for r in snap) // 2
         rows = [r for r in rows if r[4] >= snap[0][6]]
-    teams = sorted({r[0] for r in rows} | {r[1] for r in rows} | set(base))
-    played = [tuple(r[:4]) for r in rows if r[2] is not None and r[4] < as_of]
-    remaining = [(r[0], r[1]) for r in rows if r[2] is None or r[4] >= as_of]
+    all_teams = sorted({r[0] for r in rows} | {r[1] for r in rows} | set(base))
     rules = yaml.safe_load(
         Path(config.ROOT / "config" / "seasons" / "uefa_2026.yaml").read_text(encoding="utf-8")
     )
     lp = rules["league_phase"]
-    if len(teams) < lp["teams"]:  # sonucu olmayan turnuva (ör. AL ucretsiz kaynaklarda): tablo eksik
-        return {"too_few_teams": len(teams), "needed": lp["teams"]}
+    needed = int(lp["teams"])
+    trimmed = 0
+    if len(all_teams) < needed:  # sonucu olmayan turnuva (ör. AL ucretsiz kaynaklarda): tablo eksik
+        return {"too_few_teams": len(all_teams), "needed": needed}
+    if len(all_teams) > needed:
+        counts: dict[int, int] = {t: 0 for t in all_teams}
+        for r in rows:
+            counts[r[0]] = counts.get(r[0], 0) + 1
+            counts[r[1]] = counts.get(r[1], 0) + 1
+        ranked = sorted(all_teams, key=lambda t: (t in base, counts.get(t, 0), -t), reverse=True)
+        teams = sorted(ranked[:needed])
+        keep_set = set(teams)
+        trimmed = len(all_teams) - len(teams)
+        rows = [r for r in rows if r[0] in keep_set and r[1] in keep_set]
+        base = {t: v for t, v in base.items() if t in keep_set}
+    else:
+        teams = all_teams
+    played = [tuple(r[:4]) for r in rows if r[2] is not None and r[4] < as_of]
+    remaining = [(r[0], r[1]) for r in rows if r[2] is None or r[4] >= as_of]
     lam = pair_matrix(conn, teams, as_of)
     lam = {k: (v[0], v[1]) for k, v in lam.items()}
     cfg = config.settings()["simulation"]
     res = tournament.simulate(teams, played, remaining, lam, n or cfg["n_season"], cfg["seed"], rules, base)
-    names = {t: team_info(conn, t)["name"] for t in teams}
+    names = {t: info["name"] for t, info in teams_info_bulk(conn, teams).items()}
     now_table = standings(teams, played, base, {r[0]: r[5] for r in snap} if base else None)
     table = [
         {
@@ -1033,6 +1125,7 @@ def tournament_outlook(
         "as_of": as_of,
         "table": table,
         "complete_teams": len(teams) == rules["league_phase"]["teams"],
+        "trimmed_teams": trimmed,
         "bracket_verified": rules.get("bracket_verified", False),
     }
 

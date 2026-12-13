@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 import ui
 
-from matchsim import explore
+from matchsim import config, explore
 from matchsim.db import repo
 from matchsim.features import player_value
 
@@ -15,7 +15,9 @@ ui.css()
 st.title("🏃 Oyuncu profili")
 a, b = player_value.ws_to_api(conn)
 players = conn.execute(
-    "SELECT p.id, p.name, p.position, t.id AS team_id, t.name AS team, sum(s.minutes) AS minutes"
+    "SELECT p.id, p.name, p.position, t.id AS team_id, t.name AS team, sum(s.minutes) AS minutes,"
+    " sum(coalesce(s.goals, 0) + coalesce(s.assists, 0)) AS ga,"
+    " max(CASE WHEN s.rating IS NOT NULL OR s.rating_ws IS NOT NULL THEN 1 ELSE 0 END) AS has_rating"
     " FROM players p JOIN player_match_stats s ON s.player_id = p.id"
     " LEFT JOIN teams t ON t.id = coalesce(s.team_id, p.team_id)"
     " WHERE s.minutes > 0 GROUP BY p.id ORDER BY minutes DESC LIMIT 2000"
@@ -27,11 +29,36 @@ if not players:
     )
     st.stop()
 
+fav_teams = set((config.settings().get("favorites") or {}).get("teams") or [])
+player_ids = [r["id"] for r in players]
+
+
+def _default_player_index() -> int:
+    # 1. Favori takimlardan puani veya gol+asist katkisi olan en cok sure alan oyuncu
+    for i, r in enumerate(players):
+        if r["team_id"] in fav_teams and (r["has_rating"] or r["ga"] > 0):
+            return i
+    # 2. Genel olarak puani veya gol+asisti bulunan en cok sure alan aktif oyuncu
+    for i, r in enumerate(players):
+        if r["has_rating"] or r["ga"] > 0:
+            return i
+    return 0
+
+
 labels = {
-    r["id"]: f"{r['name']} · {r['team'] or '—'} ({r['position'] or '?'}, {r['minutes']} dk)"
+    r["id"]: (
+        f"{r['name']} · {r['team'] or '—'} "
+        f"({ui.pos_label(r['position'])}, {ui.fmt_int(r['minutes'])} dk)"
+    )
     for r in players
 }
-pid = st.selectbox("Oyuncu seçin", list(labels), format_func=labels.get, key="player_page_pick")
+pid = st.selectbox(
+    "Oyuncu seçin",
+    player_ids,
+    index=_default_player_index(),
+    format_func=labels.get,
+    key="player_page_pick",
+)
 picked = next(r for r in players if r["id"] == pid)
 
 rows = explore.player_matches(conn, pid, explore.Filter())
@@ -43,46 +70,60 @@ df = pd.DataFrame(rows).sort_values("kickoff_utc")
 total_min = int(df["minutes"].fillna(0).sum())
 total_goals = int(df["goals"].fillna(0).sum())
 total_assists = int(df["assists"].fillna(0).sum())
-avg_rating = df["rating"].dropna().mean() if df["rating"].notna().any() else None
-total_xg = df["xg"].dropna().sum() if df["xg"].notna().any() else None
+avg_rating = float(df["rating"].dropna().mean()) if df["rating"].notna().any() else None
+total_xg = float(df["xg"].dropna().sum()) if df["xg"].notna().any() else None
 
 c1, c2, c3, c4, c5 = st.columns(5)
-c1.metric("Maç", len(df))
-c2.metric("Dakika", total_min)
-c3.metric("Gol / Asist", f"{total_goals} / {total_assists}")
-c4.metric("Ortalama puan", "–" if avg_rating is None else f"{avg_rating:.2f}".replace(".", ","))
-c5.metric("Toplam xG", "–" if total_xg is None else f"{total_xg:.2f}".replace(".", ","))
+c1.html(ui.stat_card("Maç", ui.fmt_int(len(df))))
+c2.html(ui.stat_card("Dakika", ui.fmt_int(total_min)))
+c3.html(ui.stat_card("Gol / Asist", f"{total_goals} / {total_assists}"))
+c4.html(ui.stat_card("Ortalama puan", ui.fmt_num(avg_rating, 2)))
+c5.html(ui.stat_card("Toplam xG", ui.fmt_num(total_xg, 2)))
 
 st.subheader("Sezon grafiği")
-df["Tarih"] = pd.to_datetime(df["kickoff_utc"]).dt.strftime("%Y-%m-%d")
+df["Tarih"] = pd.to_datetime(df["kickoff_utc"]).dt.strftime("%d.%m.%Y")
+df["TarihISO"] = pd.to_datetime(df["kickoff_utc"]).dt.strftime("%Y-%m-%d")
 df["Gol+Asist"] = df["goals"].fillna(0) + df["assists"].fillna(0)
 if df["rating"].notna().any():
     chart = (
         alt.Chart(df.dropna(subset=["rating"]))
         .mark_line(point=True, color="#1f8a5b")
         .encode(
-            x=alt.X("Tarih:T", title="Maç tarihi"),
-            y=alt.Y("rating:Q", title="Maç puanı", scale=alt.Scale(zero=False)),
-            tooltip=["Tarih", "home", "away", "minutes", "goals", "assists", "rating"],
+            x=alt.X("TarihISO:T", title="Maç tarihi"),
+            y=alt.Y("rating:Q", title="Maç puanı", scale=alt.Scale(zero=False), axis=alt.Axis(format=".2f")),
+            tooltip=[
+                "Tarih",
+                "home",
+                "away",
+                "minutes",
+                "goals",
+                "assists",
+                alt.Tooltip("rating:Q", format=".2f"),
+            ],
         )
-        .properties(height=280)
+        .properties(height=280, usermeta={"embedOptions": {"actions": False}})
     )
     st.altair_chart(chart, width="stretch")
-else:
+elif float(df["Gol+Asist"].sum()) > 0:
     chart = (
         alt.Chart(df)
         .mark_bar(color="#1f8a5b")
         .encode(
             x=alt.X("Tarih:N", title="Maç tarihi"),
-            y=alt.Y("Gol+Asist:Q", title="Gol + Asist"),
+            y=alt.Y("Gol+Asist:Q", title="Gol + Asist", axis=alt.Axis(format=".0f")),
             tooltip=["Tarih", "home", "away", "minutes", "goals", "assists"],
         )
-        .properties(height=280)
+        .properties(height=280, usermeta={"embedOptions": {"actions": False}})
     )
     st.altair_chart(chart, width="stretch")
+else:
+    st.info(
+        "Bu oyuncu için kayıtlı maç puanı veya gol/asist katkısı bulunmuyor; yalnızca süre dökümü "
+        "aşağıdaki maç tablosunda listelenmektedir."
+    )
 
 if picked["team_id"] is not None:
-    st.subheader(f"Takım içindeki yeri ({picked['team'] or ''})")
+    st.subheader(f"Takım içindeki yeri ({picked['team'] or '—'})")
     mates = conn.execute(
         "SELECT p.id, p.name, coalesce(max(s.position), p.position) AS pos,"
         " sum(s.minutes) AS minutes, sum(coalesce(s.goals, 0)) AS goals,"
@@ -96,6 +137,8 @@ if picked["team_id"] is not None:
     mdf = pd.DataFrame([dict(r) for r in mates])
     if not mdf.empty:
         mdf["G+A/90"] = ((mdf["goals"] + mdf["assists"]) * 90 / mdf["minutes"]).round(2)
+        mdf["pos"] = mdf["pos"].map(ui.pos_label)
+        mdf["rating"] = pd.to_numeric(mdf["rating"], errors="coerce").round(2)
         min_rank = int((mdf["minutes"] > total_min).sum()) + 1
         ga90_val = (total_goals + total_assists) * 90 / max(1, total_min)
         ga_rank = int((mdf["G+A/90"] > ga90_val).sum()) + 1
@@ -116,26 +159,35 @@ if picked["team_id"] is not None:
             ).drop(columns=["id"]),
             hide_index=True,
             width="stretch",
+            column_config={
+                "G+A/90": st.column_config.NumberColumn(format="%.2f"),
+                "Puan": st.column_config.NumberColumn(format="%.2f"),
+            },
         )
 
 st.subheader("Maç dökümü")
+match_view = df[
+    [
+        "Tarih",
+        "league",
+        "home",
+        "away",
+        "minutes",
+        "goals",
+        "assists",
+        "shots",
+        "shots_on_target",
+        "xg",
+        "rating",
+        "source",
+    ]
+].copy()
+match_view["league"] = match_view["league"].fillna("—")
+match_view["source"] = match_view["source"].fillna("—")
+for col in ("xg", "rating"):
+    match_view[col] = pd.to_numeric(match_view[col], errors="coerce")
 st.dataframe(
-    df[
-        [
-            "Tarih",
-            "league",
-            "home",
-            "away",
-            "minutes",
-            "goals",
-            "assists",
-            "shots",
-            "shots_on_target",
-            "xg",
-            "rating",
-            "source",
-        ]
-    ].rename(
+    match_view.rename(
         columns={
             "league": "Turnuva",
             "home": "Ev",
@@ -152,4 +204,8 @@ st.dataframe(
     ),
     hide_index=True,
     width="stretch",
+    column_config={
+        "xG": st.column_config.NumberColumn(format="%.2f"),
+        "Puan": st.column_config.NumberColumn(format="%.2f"),
+    },
 )

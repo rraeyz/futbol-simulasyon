@@ -101,50 +101,21 @@ def chunks(lh, la, n, seed, effects=DEFAULT, parts=10):
         yield i + 1, parts, simulate(lh, la, size, seed + i, effects)
 
 
-def simulate_live(
+def _play_rem(
     lh: float,
     la: float,
+    n: int,
+    rng: np.random.Generator,
+    effects: Effects,
+    rem_shares: list[tuple[int, float, float]],
+    hg0: int,
+    ag0: int,
+    hr: int,
+    ar: int,
     minute: int,
-    hg: int,
-    ag: int,
-    home_red: int = 0,
-    away_red: int = 0,
-    n: int = 20_000,
-    seed: int = 0,
-    effects: Effects = DEFAULT,
+    cfg: dict,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Canli durumdan (dakika, mevcut skor, kirmizi kartlar) kalan sureyi simule eder."""
-    minute = max(0, min(90, int(minute)))
-    hg0, ag0 = max(0, int(hg)), max(0, int(ag))
-    hr, ar = max(0, int(home_red)), max(0, int(away_red))
-    if minute >= 90:
-        return np.full(n, hg0, np.int32), np.full(n, ag0, np.int32)
-    if minute == 0 and hg0 == 0 and ag0 == 0 and hr == 0 and ar == 0:
-        return simulate(lh, la, n, seed, effects, minutes=90)
-
-    cfg = config.settings()["simulation"]
-    if effects.game_state or effects.red_cards:
-        eff = Effects(effects.game_state, effects.red_cards, 0.0)
-        ph, pa = _play(lh, la, PILOT, np.random.default_rng(seed + 99991), eff, 90, cfg)
-        lh = lh * lh / max(ph.mean(), 1e-9)
-        la = la * la / max(pa.mean(), 1e-9)
-
     total_slices = int(cfg["slices"])
-    full_curve = curve(total_slices, cfg["first_half_share"])
-    slice_len = 90.0 / total_slices
-    # Kalan dakika araligindaki dilim agirliklari (kesirli baslangic dilimi dahil)
-    rem_shares = []
-    for idx in range(total_slices):
-        s_start = idx * slice_len
-        s_end = (idx + 1) * slice_len
-        if s_end <= minute:
-            continue
-        frac = (s_end - max(minute, s_start)) / slice_len
-        rem_shares.append((idx, float(full_curve[idx]) * frac))
-    if not rem_shares:
-        return np.full(n, hg0, np.int32), np.full(n, ag0, np.int32)
-
-    rng = np.random.default_rng(seed)
     lh_n = np.full(n, lh, float)
     la_n = np.full(n, la, float)
     if effects.lambda_sd:
@@ -160,7 +131,7 @@ def simulate_live(
     sub_from = total_slices * 65 // 90
     subs_applied = minute >= 65
 
-    for idx, w in rem_shares:
+    for idx, w, slice_frac in rem_shares:
         if not subs_applied and idx >= sub_from and effects.subs != (1.0, 1.0):
             mult_h *= effects.subs[0]
             mult_a *= effects.subs[1]
@@ -178,12 +149,122 @@ def simulate_live(
         hg_arr += rng.poisson(gh)
         ag_arr += rng.poisson(ga)
         if effects.red_cards:
-            slice_frac = w / max(float(full_curve[idx]), 1e-9)
             p_red = p_red_base * slice_frac
             rh, ra = rng.random(n) < p_red, rng.random(n) < p_red
             mult_h *= np.where(rh, cfg["red_card_own"], 1.0) * np.where(ra, cfg["red_card_opp"], 1.0)
             mult_a *= np.where(ra, cfg["red_card_own"], 1.0) * np.where(rh, cfg["red_card_opp"], 1.0)
     return hg_arr, ag_arr
+
+
+def simulate_live(
+    lh: float,
+    la: float,
+    minute: int,
+    hg: int,
+    ag: int,
+    home_red: int = 0,
+    away_red: int = 0,
+    n: int = 20_000,
+    seed: int = 0,
+    effects: Effects = DEFAULT,
+    remaining_minutes: float | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Canli durumdan (dakika, kalan sure, mevcut skor, kirmizi kartlar) kalan sureyi simule eder."""
+    minute = max(0, min(90, int(minute)))
+    hg0, ag0 = max(0, int(hg)), max(0, int(ag))
+    hr, ar = max(0, int(home_red)), max(0, int(away_red))
+    if remaining_minutes is None:
+        if minute >= 90:
+            return np.full(n, hg0, np.int32), np.full(n, ag0, np.int32)
+        if minute == 0 and hg0 == 0 and ag0 == 0 and hr == 0 and ar == 0:
+            return simulate(lh, la, n, seed, effects, minutes=90)
+    elif remaining_minutes <= 0:
+        return np.full(n, hg0, np.int32), np.full(n, ag0, np.int32)
+
+    cfg = config.settings()["simulation"]
+    total_slices = int(cfg["slices"])
+    full_curve = curve(total_slices, cfg["first_half_share"])
+    slice_len = 90.0 / total_slices
+
+    # Kalan dakika araligindaki dilim agirliklari (kesirli baslangic + uzatma dakikaları dahil)
+    rem_shares: list[tuple[int, float, float]] = []
+    if remaining_minutes is not None:
+        eff_rem = float(remaining_minutes)
+        if minute >= 90:
+            # 90+ uzatma: son dilimin gol hiziyla kalan uzatma suresi kadar dilim
+            last_w = float(full_curve[-1])
+            rem_left = eff_rem
+            while rem_left > 1e-6:
+                step = min(slice_len, rem_left)
+                frac = step / slice_len
+                rem_shares.append((total_slices - 1, last_w * frac, frac))
+                rem_left -= step
+        else:
+            # Normal sure + varsa ek ilk yari uzatmasi
+            base_rem = max(0.0, 90.0 - minute)
+            extra_first = max(0.0, eff_rem - base_rem)
+            if extra_first > 1e-6 and minute <= 45:
+                first_idx = max(0, total_slices // 2 - 1)
+                first_w = float(full_curve[first_idx])
+                rem_left = extra_first
+                while rem_left > 1e-6:
+                    step = min(slice_len, rem_left)
+                    frac = step / slice_len
+                    rem_shares.append((first_idx, first_w * frac, frac))
+                    rem_left -= step
+            for idx in range(total_slices):
+                s_start = idx * slice_len
+                s_end = (idx + 1) * slice_len
+                if s_end <= minute:
+                    continue
+                frac = (s_end - max(minute, s_start)) / slice_len
+                rem_shares.append((idx, float(full_curve[idx]) * frac, frac))
+            if extra_first > 1e-6 and minute > 45:
+                last_w = float(full_curve[-1])
+                rem_left = extra_first
+                while rem_left > 1e-6:
+                    step = min(slice_len, rem_left)
+                    frac = step / slice_len
+                    rem_shares.append((total_slices - 1, last_w * frac, frac))
+                    rem_left -= step
+    else:
+        for idx in range(total_slices):
+            s_start = idx * slice_len
+            s_end = (idx + 1) * slice_len
+            if s_end <= minute:
+                continue
+            frac = (s_end - max(minute, s_start)) / slice_len
+            rem_shares.append((idx, float(full_curve[idx]) * frac, frac))
+
+    if not rem_shares:
+        return np.full(n, hg0, np.int32), np.full(n, ag0, np.int32)
+
+    # Pilot kalibrasyon dogrudan kalan sure dilimi uzerinden (kosulsuz 0-0 akisi) yapilir
+    if effects.game_state or effects.red_cards:
+        total_w = sum(w for _, w, _ in rem_shares)
+        eff = Effects(effects.game_state, effects.red_cards, 0.0)
+        ph, pa = _play_rem(
+            lh,
+            la,
+            PILOT,
+            np.random.default_rng(seed + minute + 99991),
+            eff,
+            rem_shares,
+            0,
+            0,
+            0,
+            0,
+            minute,
+            cfg,
+        )
+        target_h, target_a = lh * total_w, la * total_w
+        if ph.mean() > 1e-9:
+            lh = lh * (target_h / float(ph.mean()))
+        if pa.mean() > 1e-9:
+            la = la * (target_a / float(pa.mean()))
+
+    rng = np.random.default_rng(seed + minute)
+    return _play_rem(lh, la, n, rng, effects, rem_shares, hg0, ag0, hr, ar, minute, cfg)
 
 
 def knockout_single(lh, la, n, seed, effects=DEFAULT) -> dict:

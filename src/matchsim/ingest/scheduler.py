@@ -181,9 +181,29 @@ def free_job(conn: sqlite3.Connection) -> dict:
             log.warning("%s sonuclari alinamadi: %s", name, e)
             # requests hatalari adresi (bazi kaynaklarda anahtar) icerir: ekrana yalnizca turu yazilir
             report[name] = "HATA: " + (str(e) if isinstance(e, RuntimeError) else type(e).__name__)
+    if not control.should_stop():
+        try:
+            from matchsim.eval import lineup_calibration
+
+            lc = lineup_calibration.status(conn, run_if_missing=True)
+            if lc.get("ready_leagues"):
+                report["kadro_ablasyon"] = {
+                    "hazir_lig": len(lc["ready_leagues"]),
+                    "etkin": lc["enabled"],
+                    "yontem": lc["method"],
+                }
+        except Exception as e:
+            log.warning("kadro ablasyon kontrolu basarisiz: %s", e)
     LAST_FREE_JOB.parent.mkdir(parents=True, exist_ok=True)
     LAST_FREE_JOB.write_text(
-        json.dumps({"utc": datetime.now(UTC).isoformat(timespec="seconds"), "report": report}, default=str),
+        json.dumps(
+            {
+                "utc": datetime.now(UTC).isoformat(timespec="seconds"),
+                "report": report,
+                "eslesmeyen_takimlar": unmatched_teams(report),
+            },
+            default=str,
+        ),
         encoding="utf-8",
     )
     return report
@@ -230,6 +250,23 @@ def last_report() -> dict | None:
         return json.loads(LAST_FREE_JOB.read_text(encoding="utf-8"))
     except ValueError:
         return None
+
+
+def unmatched_teams(report: dict) -> list[dict[str, str]]:
+    """Tum kaynak adimlarindaki eslesmeyen takim adlarini eksiksiz ve tekrarsiz dondurur."""
+    seen: set[tuple[str, str]] = set()
+    rows: list[dict[str, str]] = []
+    for step, r in (report or {}).items():
+        if not isinstance(r, dict):
+            continue
+        for key in ("eslesmeyen_takim", "eslesmeyen"):
+            for name in r.get(key) or []:
+                pair = (str(step), str(name))
+                if pair not in seen:
+                    seen.add(pair)
+                    rows.append({"kaynak": pair[0], "takim_adi": pair[1]})
+    rows.sort(key=lambda x: (x["kaynak"], x["takim_adi"].lower()))
+    return rows
 
 
 def problems(report: dict) -> tuple[list[str], list[str]]:

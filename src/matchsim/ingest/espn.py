@@ -55,14 +55,39 @@ LEAGUES = {
 }
 SINGLE_YEAR = {71, 253, 128}  # sezonu takvim yili olan ligler
 LEAGUE_LABELS = {
-    "tur.1": "Süper Lig", "tur.2": "TFF 1. Lig",
-    "eng.1": "Premier League", "eng.2": "Championship",
-    "esp.1": "La Liga", "esp.2": "La Liga 2",
-    "ita.1": "Serie A", "ita.2": "Serie B",
-    "ger.1": "Bundesliga", "ger.2": "2. Bundesliga",
-    "fra.1": "Ligue 1", "fra.2": "Ligue 2",
-    "uefa.champions": "Şampiyonlar Ligi", "uefa.europa": "Avrupa Ligi",
+    "tur.1": "Süper Lig",
+    "tur.2": "TFF 1. Lig",
+    "eng.1": "Premier League",
+    "eng.2": "Championship",
+    "esp.1": "La Liga",
+    "esp.2": "La Liga 2",
+    "ita.1": "Serie A",
+    "ita.2": "Serie B",
+    "ger.1": "Bundesliga",
+    "ger.2": "2. Bundesliga",
+    "fra.1": "Ligue 1",
+    "fra.2": "Ligue 2",
+    "ned.1": "Eredivisie",
+    "por.1": "Primeira Liga",
+    "bel.1": "Belçika Pro Lig",
+    "sco.1": "İskoçya Premiership",
+    "aut.1": "Avusturya Bundesliga",
+    "sui.1": "İsviçre Süper Ligi",
+    "gre.1": "Yunanistan Süper Ligi",
+    "bra.1": "Brasileirão",
+    "usa.1": "MLS",
+    "arg.1": "Arjantin Primera",
+    "uefa.champions": "Şampiyonlar Ligi",
+    "uefa.europa": "Avrupa Ligi",
     "uefa.europa.conf": "Konferans Ligi",
+}
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/json",
+    "Referer": "https://www.espn.com/",
 }
 
 
@@ -89,13 +114,16 @@ def _date_range(today: date, league: int, cfg: dict) -> tuple[date, date]:
 
 
 def _request(url: str, cache_name: str, max_age: float | None, conn: sqlite3.Connection) -> str:
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        "Accept": "application/json",
-        "Referer": "https://www.espn.com/",
-    }
-    return _download(url, cache_name, max_age, conn, "espn", headers=headers)
+    return _download(url, cache_name, max_age, conn, "espn", headers=HEADERS)
+
+
+def _is_cached_summary(event_id: str | int) -> bool:
+    """summary_{event_id}.json yerel disk onbelleginde gecerli JSON olarak hazir mi?"""
+    path = config.RAW_DIR / "espn" / f"summary_{event_id}.json"
+    if not path.exists():
+        return False
+    head = path.read_bytes()[:128].lstrip().lower()
+    return bool(head) and not head.startswith((b"<html", b"<!doctype"))
 
 
 def position(abbr: str | None) -> str | None:
@@ -164,7 +192,14 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
     started = time.monotonic()
     today = today or datetime.now(UTC).date()
     cfg = config.settings().get("espn") or {}
-    out = {**backup.new_report(), "skor": 0, "tarayilan_mac": 0, "hatalar": [], "sure_sn": 0.0}
+    out = {
+        **backup.new_report(),
+        "skor": 0,
+        "tarayilan_mac": 0,
+        "ag_istegi": 0,
+        "hatalar": [],
+        "sure_sn": 0.0,
+    }
     selected = set(cfg.get("leagues", list(LEAGUES)))
     limit = min(500, max(1, int(cfg.get("batch_limit", 20))))
     details = cfg.get("details", "lineup_stats") == "lineup_stats"
@@ -194,9 +229,12 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
             )
         })
         for day in days:
-            if control.should_stop() or out["tarayilan_mac"] >= limit:
+            if control.should_stop():
                 break
             recent = (today - day).days <= 3
+            board_cache = config.RAW_DIR / "espn" / f"{code}_{day:%Y%m%d}.json"
+            if out["ag_istegi"] >= limit and not board_cache.exists():
+                continue
             try:
                 board = json.loads(
                     _request(
@@ -211,7 +249,7 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
                 out["hatalar"].append(f"ESPN {code} {day}: {type(e).__name__}: {e}")
                 continue
             for ev in board.get("events") or []:
-                if control.should_stop() or out["tarayilan_mac"] >= limit:
+                if control.should_stop():
                     break
                 comp = {c["homeAway"]: c["team"]["displayName"] for c in ev["competitions"][0]["competitors"]}
                 ids = {side: _resolve_team(conn, name, teams, source="espn") for side, name in comp.items()}
@@ -231,6 +269,9 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
                     "SELECT 1 FROM matches WHERE id = ? AND home_goals IS NOT NULL", (match_id,)
                 ).fetchone():
                     continue
+                summary_cached = _is_cached_summary(ev["id"])
+                if details and completed and not summary_cached and out["ag_istegi"] >= limit:
+                    continue
                 out["tarayilan_mac"] += 1
                 if completed:
                     scores = {c["homeAway"]: c.get("score") for c in ev["competitions"][0]["competitors"]}
@@ -249,6 +290,8 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
                     if out["tarayilan_mac"] % 10 == 0:
                         conn.commit()
                     continue
+                if not summary_cached:
+                    out["ag_istegi"] += 1
                 try:
                     summary = json.loads(
                         _request(

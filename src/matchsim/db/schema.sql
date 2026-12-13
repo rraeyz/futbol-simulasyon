@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS players (
     name TEXT NOT NULL,
     position TEXT CHECK (position IN ('GK', 'DF', 'MF', 'FW'))
 );
+CREATE INDEX IF NOT EXISTS idx_players_team_pos ON players (team_id, position);
 CREATE TABLE IF NOT EXISTS matches (
     id INTEGER PRIMARY KEY,
     api_id INTEGER UNIQUE,
@@ -124,6 +125,7 @@ CREATE TABLE IF NOT EXISTS odds (
     missing INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_odds_match ON odds (match_id);
+CREATE INDEX IF NOT EXISTS idx_odds_closing ON odds (match_id, bookmaker, market, minutes_before_kickoff);
 CREATE TABLE IF NOT EXISTS predictions (
     id INTEGER PRIMARY KEY,
     match_id INTEGER NOT NULL REFERENCES matches(id),

@@ -2,15 +2,17 @@ from datetime import UTC, date, datetime
 
 import pandas as pd
 import streamlit as st
+import ui
 
 from matchsim import service
 from matchsim.db import repo
 
 conn = repo.connect()
+ui.css()
 st.title("🌍 Avrupa kupaları")
 st.caption(
     "36 takımlı lig aşaması, play-off, son 16 ve sonrası; kura da her simülasyonda yeniden çekilir. "
-    "Bu bir bahis tavsiyesi değildir."
+    + ui.DISCLAIMER
 )
 have = [
     c
@@ -22,8 +24,7 @@ have = [
 if not have:
     st.info(
         "Avrupa kupası fikstürü henüz yok. Ücretsiz kaynaklardan gelir (football-data.org, The Odds API "
-        "ve beyondELO anahtarlarıyla); Ayarlar → Veri kaynakları → "
-        "'Verileri şimdi güncelle'."
+        "ve beyondELO anahtarlarıyla); Ayarlar → Veri kaynakları → 'Verileri şimdi güncelle'."
     )
     st.stop()
 c1, c2 = st.columns([3, 2])
@@ -68,17 +69,23 @@ if (
     st.session_state["tour"] = (comp, day)
     r = outlook(comp, f"{day.isoformat()}T00:00:00+00:00")
     if r and r.get("too_few_teams") is not None:
+        missing_n = int(r["needed"]) - int(r["too_few_teams"])
         st.warning(
-            f"Lig aşamasında {r['needed']} takım olmalı; programda bu sezon için yalnızca "
-            f"{r['too_few_teams']} takımın maçı var (ücretsiz kaynaklarda bu turnuvanın sonuçları yok). "
-            "Güncel puan durumunu aşağıdaki 'Puan durumunu yapıştır' bölümünden girin; sonra yeniden "
-            "simüle edin."
+            f"**{service.UEFA_NAMES.get(comp, comp)}** lig aşaması için {r['needed']} takım gerekir; "
+            f"şu an {r['too_few_teams']} takım bulunuyor ({missing_n} takım eksik). "
+            "Veri güncellemesi çalıştırarak eksik kulüpleri tamamlayabilir veya güncel puan durumunu "
+            "aşağıdaki 'Puan durumunu yapıştır' bölümünden girebilirsiniz."
         )
         r = None
 if r:
     st.markdown(
         f"**{year}-{year + 1}** · lig aşamasında {r['played']} maç oynandı, {r['remaining']} maç kaldı"
     )
+    if r.get("trimmed_teams"):
+        st.info(
+            f"Turnuvada en çok resmi lig aşaması maçı bulunan 36 takım seçildi "
+            f"({r['trimmed_teams']} ek/hatalı kayıt simülasyon dışında bırakıldı)."
+        )
     if r["manual_table"]:
         st.caption(
             f"Puan durumu elle girildi ({r['manual_table'][:10]}); sonraki maçlar programın verisinden."
@@ -86,7 +93,7 @@ if r:
     if r["missing_games"] > 0:
         st.warning(
             f"Lig aşamasının {r['missing_games']} maçının fikstürü henüz yok; bu maçlar simüle edilmedi. "
-            "Bu yüzden ilk 8 / ilk 24 olasılıkları olduğundan kesin görünebilir. Fikstür açıklanınca "
+            "Bu yüzden ilk 8 / ilk 24 olasılıkları olduğundan daha ayrık görünebilir. Fikstür açıklanınca "
             "program kendisi alır."
         )
     elif not r["complete_teams"]:
@@ -102,34 +109,40 @@ if r:
             "girin."
         )
     labels = {
-        "rank": "Sıra",
+        "rank": "#",
         "team": "Takım",
         "played": "O",
         "w": "G",
         "d": "B",
         "l": "M",
-        "gf": "AG",
-        "ga": "YG",
         "gd": "AV",
-        "points": "Puan",
-        "xpts": "Beklenen puan",
+        "points": "P",
+        "xpts": "B. Puan",
         "top8": "İlk 8",
         "top24": "İlk 24",
         "r16": "Son 16",
-        "qf": "Çeyrek final",
-        "sf": "Yarı final",
+        "qf": "ÇF",
+        "sf": "YF",
         "final": "Final",
         "winner": "Kupa",
     }
     df = pd.DataFrame(r["table"])[list(labels)].rename(columns=labels)
-    pcol = st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1)
+    compact_int = st.column_config.NumberColumn(width="small")
+    pcol = st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1, width="small")
     st.dataframe(
         df,
         hide_index=True,
         width="stretch",
         height=36 * 37,
         column_config={
-            "Beklenen puan": st.column_config.NumberColumn(format="%.1f"),
+            "#": compact_int,
+            "O": compact_int,
+            "G": compact_int,
+            "B": compact_int,
+            "M": compact_int,
+            "AV": compact_int,
+            "P": compact_int,
+            "B. Puan": st.column_config.NumberColumn("B. Puan", format="%.1f", width="small"),
             **{
                 v: pcol
                 for k, v in labels.items()
@@ -146,7 +159,6 @@ with st.expander("📋 Puan durumunu yapıştır (otomatik sonucu olmayan turnuv
         "simüle edilir."
     )
     text = st.text_area("Puan durumu", height=240, key=f"standings_{comp}", label_visibility="collapsed")
-    # pasif dugme kullanma: metin kutusu tiklamayla onaylanir, pasif dugmede ilk tiklama bosa gider
     if st.button("Kaydet"):
         rows, bad = service.parse_standings(text)
         if not text.strip():

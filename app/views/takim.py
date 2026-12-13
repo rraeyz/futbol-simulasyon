@@ -6,7 +6,7 @@ import streamlit as st
 import ui
 
 from matchsim import config, service
-from matchsim.db import repo
+from matchsim.db import aliases, repo
 from matchsim.features import lineup_editor as le
 from matchsim.features import player_value
 
@@ -23,15 +23,40 @@ if not teams:
     st.info("Henüz takım verisi yok. Veriler indirildikten sonra takım profilleri burada görünür.")
     st.stop()
 
-labels = {
-    r["id"]: r["name"] + (" · milli" if r["national"] else f" · {r['country']}" if r["country"] else "")
-    for r in teams
-}
-team_id = st.selectbox("Takım seçin", list(labels), format_func=labels.get, key="team_page_pick")
-info = service.team_info(conn, team_id)
-
 fav_cfg = config.settings().get("favorites") or {}
 fav_teams = list(fav_cfg.get("teams") or [])
+team_ids = [r["id"] for r in teams]
+
+
+def _default_team_index() -> int:
+    for ft in fav_teams:
+        if ft in team_ids:
+            return team_ids.index(ft)
+    # Favori yoksa Super Lig veya buyuk 5 ligden aktif (kadrosu/maci olan) ilk takim
+    preferred = conn.execute(
+        "SELECT m.home_team_id AS tid FROM matches m"
+        " WHERE m.competition IN (203, 39, 140, 78, 135, 61) AND m.home_goals IS NOT NULL"
+        " GROUP BY m.home_team_id ORDER BY m.competition != 203, count(*) DESC LIMIT 1"
+    ).fetchone()
+    if preferred and preferred["tid"] in team_ids:
+        return team_ids.index(preferred["tid"])
+    return 0
+
+
+labels = {
+    r["id"]: r["name"]
+    + (" · milli takım" if r["national"] else f" · {ui.country_tr(r['country'])}" if r["country"] else "")
+    for r in teams
+}
+team_id = st.selectbox(
+    "Takım seçin",
+    team_ids,
+    index=_default_team_index(),
+    format_func=labels.get,
+    key="team_page_pick",
+)
+info = service.team_info(conn, team_id)
+
 is_fav = team_id in fav_teams
 c_head1, c_head2 = st.columns([6, 2], vertical_alignment="center")
 c_head1.html(f'<div class="ms-team">{ui.logo(info)}<span>{info["name"]}</span></div>')
@@ -45,7 +70,7 @@ tab_form, tab_squad, tab_elo, tab_fix = st.tabs(["Form ve sakatlıklar", "Kadro"
 
 with tab_form:
     rows = conn.execute(
-        "SELECT m.kickoff_utc, m.home_team_id, m.away_team_id, m.home_goals, m.away_goals,"
+        "SELECT m.kickoff_utc, m.competition, m.home_team_id, m.away_team_id, m.home_goals, m.away_goals,"
         " m.home_xg, m.away_xg, l.name AS league, th.name AS home_name, ta.name AS away_name"
         " FROM matches m"
         " JOIN teams th ON th.id = m.home_team_id JOIN teams ta ON ta.id = m.away_team_id"
@@ -69,15 +94,19 @@ with tab_form:
             form_rows.append(
                 {
                     "Tarih": ui.local_time(r["kickoff_utc"])[:10],
-                    "Turnuva": r["league"] or "—",
+                    "Turnuva": ui.comp_label(r["competition"], r["league"]),
                     "Ev/Dep": "Ev" if is_h else "Dep",
                     "Rakip": r["away_name"] if is_h else r["home_name"],
                     "Skor": f"{gf}-{ga}",
                     "Sonuç": res_ch,
-                    "xG": f"{xg_f:.2f}-{xg_a:.2f}" if xg_f is not None and xg_a is not None else "–",
+                    "xG": (
+                        f"{ui.fmt_num(xg_f, 2)} – {ui.fmt_num(xg_a, 2)}"
+                        if xg_f is not None and xg_a is not None
+                        else "—"
+                    ),
                 }
             )
-        st.metric(f"Son {len(rows)} maç puanı", f"{pts} / {3 * len(rows)}")
+        st.html(ui.stat_card(f"Son {len(rows)} maç puanı", f"{pts} / {3 * len(rows)}"))
         st.dataframe(pd.DataFrame(form_rows), hide_index=True, width="stretch")
 
     unavail = conn.execute(
@@ -95,7 +124,7 @@ with tab_form:
                 [
                     {
                         "Oyuncu": r["name"],
-                        "Mevki": r["position"] or "—",
+                        "Mevki": ui.pos_label(r["position"]),
                         "Durum": "Şüpheli" if r["kind"] == "doubtful" else "Eksik",
                         "Neden": r["reason"] or "—",
                         "Güncelleme": ui.local_time(r["fetched_at_utc"]),
@@ -123,27 +152,49 @@ with tab_squad:
                 (a, b, team_id),
             ).fetchall()
         }
+        # Gorunum katmaninda da normalize ad bazli tekillestirme (cift oyuncu koruyucusu)
+        deduped: dict[str, dict] = {}
+        for p in squad:
+            nk = aliases.normalize(p["name"]) or str(p["player_id"])
+            st_row = stats.get(p["player_id"], {})
+            entry = {
+                "Oyuncu": p["name"],
+                "Mevki": p["position"],
+                "Maç": int(st_row.get("games", 0) or 0),
+                "Dakika": int(st_row.get("minutes", 0) or 0),
+                "Gol": int(st_row.get("goals", 0) or 0),
+                "Asist": int(st_row.get("assists", 0) or 0),
+                "Puan": (
+                    round(float(st_row["rating"]), 2)
+                    if st_row.get("rating") is not None
+                    else None
+                ),
+            }
+            if nk not in deduped:
+                deduped[nk] = entry
+            else:
+                prev = deduped[nk]
+                prev["Mevki"] = prev["Mevki"] or entry["Mevki"]
+                prev["Maç"] += entry["Maç"]
+                prev["Dakika"] += entry["Dakika"]
+                prev["Gol"] += entry["Gol"]
+                prev["Asist"] += entry["Asist"]
+                if prev["Puan"] is None and entry["Puan"] is not None:
+                    prev["Puan"] = entry["Puan"]
+        squad_rows = []
+        for row in deduped.values():
+            row["Mevki"] = ui.pos_label(row["Mevki"])
+            squad_rows.append(row)
+        squad_df = pd.DataFrame(squad_rows).sort_values(
+            ["Dakika", "Maç", "Oyuncu"], ascending=[False, False, True]
+        )
         st.dataframe(
-            pd.DataFrame(
-                [
-                    {
-                        "Oyuncu": p["name"],
-                        "Mevki": p["position"] or "—",
-                        "Maç": stats.get(p["player_id"], {}).get("games", 0),
-                        "Dakika": stats.get(p["player_id"], {}).get("minutes", 0),
-                        "Gol": stats.get(p["player_id"], {}).get("goals", 0),
-                        "Asist": stats.get(p["player_id"], {}).get("assists", 0),
-                        "Puan": (
-                            round(stats[p["player_id"]]["rating"], 2)
-                            if stats.get(p["player_id"], {}).get("rating") is not None
-                            else None
-                        ),
-                    }
-                    for p in squad
-                ]
-            ),
+            squad_df,
             hide_index=True,
             width="stretch",
+            column_config={
+                "Puan": st.column_config.NumberColumn("Puan", format="%.2f"),
+            },
         )
 
 with tab_elo:
@@ -154,7 +205,7 @@ with tab_elo:
         st.info("Bu takım için kayıtlı Elo zaman serisi yok.")
     else:
         edf = pd.DataFrame([dict(r) for r in elo_rows])
-        st.metric("Son Elo", f"{edf.iloc[-1]['elo']:.0f}")
+        st.html(ui.stat_card("Son Elo", ui.fmt_int(edf.iloc[-1]["elo"])))
         chart = (
             alt.Chart(edf)
             .mark_line(point=True)
@@ -164,14 +215,14 @@ with tab_elo:
                 color="source:N",
                 tooltip=["date", alt.Tooltip("elo:Q", format=".1f"), "source"],
             )
-            .properties(height=320)
+            .properties(height=320, usermeta={"embedOptions": {"actions": False}})
         )
         st.altair_chart(chart, width="stretch")
 
 with tab_fix:
     fix_rows = conn.execute(
-        "SELECT m.id, m.kickoff_utc, l.name AS league, th.name AS home, ta.name AS away,"
-        " m.home_goals, m.away_goals, m.home_team_id, m.away_team_id, m.competition, m.round"
+        "SELECT m.id, m.kickoff_utc, m.competition, l.name AS league, th.name AS home, ta.name AS away,"
+        " m.home_goals, m.away_goals, m.home_team_id, m.away_team_id, m.round"
         " FROM matches m"
         " JOIN teams th ON th.id = m.home_team_id JOIN teams ta ON ta.id = m.away_team_id"
         " LEFT JOIN leagues l ON l.id = m.competition"
@@ -187,7 +238,7 @@ with tab_fix:
                 [
                     {
                         "Tarih": ui.local_time(r["kickoff_utc"]),
-                        "Turnuva": r["league"] or "—",
+                        "Turnuva": ui.comp_label(r["competition"], r["league"]),
                         "Ev sahibi": r["home"],
                         "Skor": (
                             f"{r['home_goals']}-{r['away_goals']}"

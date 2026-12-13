@@ -1,7 +1,7 @@
 # Yapılacaklar
 
 Öncelik sırasıyla. Her iş bitince kutusu işaretlenir ve CLAUDE.md karar günlüğüne yazılır.
-Son güncelleme: 13.12.2026 (sürüm 0.8.1+).
+Son güncelleme: 13.12.2026 (sürüm 0.8.1+, kapsamlı denetim & v2 planı).
 
 ## 1. Toplu simülasyon: filtredeki bütün maçları simüle et
 
@@ -55,12 +55,21 @@ Not: Kullanıcı kararıyla (`CLAUDE.md` Karar Günlüğü, 2026-12-13) kapsam d
 
 ## 7. Model ve ölçüm (veri biriktikçe kendiliğinden)
 
-- [ ] Kadro katmanı ablasyonu: gece çalışıyor; ESPN ile kadrolu maç sayısı arttıkça karar verir. Sonuç kullanıcıya raporlanır.
-- [ ] Otomatik kalibrasyon: 300 kilitli tahminde devreye girer; ilk sonuç raporlanır.
-- [ ] API-Football oran güncelleme sıklığı ölçümü (hesap askıda; anahtar açılınca).
+- [x] Kadro katmanı ablasyonu raporlaması ve otomatik kontrolü: `lineup_calibration.status(conn)` ile lig bazlı çift kadrolu maç sayımları (`≥ 80` eşiği), ücretsiz güncelleme sonunda eksik ablasyonun otomatik ölçümü ve Performans / Veri durumu sayfalarında ablasyon raporu + "Ablasyonu şimdi ölç" düğmesi eklendi.
+- [x] Otomatik kalibrasyon iyileştirmesi ve ilerleme takibi: toplam gol marjinalini (`i + j = k`) koruyan anti-diyagonal sıcaklık kalibrasyonu + 2.5 Alt/Üst Brier kapısı + Performans sayfasında `X / 300` sonuçlanan kilitli tahmin ilerleme çubuğu eklendi.
+- [ ] API-Football oran güncelleme sıklığı ölçümü (hesap askıda; anahtar açılınca — ücretsiz modda sessiz bilgi satırı gösterilir).
 - [ ] Bağlam faktörleri (dinlenme, seyahat, motivasyon) veri birikince yeniden ablasyon.
 
-## 8. Kullanıcı kararı bekleyenler
+## 8. Kapsamlı denetim ve v2 iyileştirmeleri (13.12.2026)
+
+- [x] **Adım 0–1:** Geliştirme kancaları (`PostToolUse` yalnız `ruff`, `Stop` `ruff + pytest`), Avrupa harfi/kesme normalizasyonu, çift yönlü `team_variants` ve `DISTINCT_CLUB_TOKENS` yanlış birleşme korumaları (`53dafef`).
+- [x] **Adım 2:** Veritabanı veri onarımı göçü (`repair_corrupted_merges`, `repair_duplicate_players`), `Inter`/`Inter Escaldes`/`Sparta Praha`/`Dundee` ayrıştırması ve `idx_odds_closing`, `idx_players_team_pos` bileşik indeksleri.
+- [x] **Adım 3:** ESPN 23 lig Türkçe etiketi ve yerel önbellek `batch_limit` muafiyeti, Understat XHR yedek okuyucusu ve bozuk HTML önbellek koruması, Sofascore ilk-istek fail-fast, `scanned_empty_cache` ayarı ve `fill_gaps` düzeltmesi, zamanlayıcı tam eşleşmeyen takım listesi.
+- [x] **Adım 4:** Toplam gol koruyan kalibrasyon, `prob_ranges` kalibrasyon tutarlılığı, `ui.layers` sınır koruması, canlı maç `90+`/`45+` uzatma ve `0. dk` Dixon-Coles uyumu, maç bazlı tekil kupon, sezon log-normal ortalama düzeltmesi ve 36 takım turnuva koruması.
+- [x] **Adım 5:** `media.py` `lru_cache` + sıfır-bloklama baş harfli SVG rozetler, `service.teams_info_bulk`, `explore.teams`/`leagues` CTE, `lambdas.predict_league_pairs` tek model sezon uyumu ve `ayarlar.py` disk boyutu önbelleği.
+- [x] **Adım 6–7:** 10 sayfalık Streamlit arayüz/UX yenilemesi (oksuz `.ms-stat-card` kartları, Türkçe yerelleştirme, kırpılmayan filtreler ve saha çizimi, PyArrow `NumberColumn` düzeltmesi, `tests/test_ui_views.py` ve canlı `/browser` doğrulaması).
+
+## 9. Kullanıcı kararı bekleyenler
 
 - [ ] İsteğe bağlı web sürümü (barındırma gerektirir; Bölüm 1 "sunucu yok" kuralına dokunur).
 - [ ] Repo iş bitince private yapılacak (kullanıcı).

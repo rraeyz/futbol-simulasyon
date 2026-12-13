@@ -1,13 +1,15 @@
 import altair as alt
+import numpy as np
 import pandas as pd
 import streamlit as st
 import ui
 
 from matchsim import service
 from matchsim.db import repo
-from matchsim.eval import backtest
+from matchsim.eval import backtest, calibration, lineup_calibration, metrics
 
 conn = repo.connect()
+ui.css()
 
 
 def calibration_chart(points):
@@ -28,17 +30,23 @@ def calibration_chart(points):
             ],
         )
     )
-    st.altair_chart((diag.encode(x="x", y="y") + pts).properties(height=380), width="stretch")
+    st.altair_chart(
+        (diag.encode(x="x", y="y") + pts).properties(
+            height=380, usermeta={"embedOptions": {"actions": False}}
+        ),
+        width="stretch",
+    )
 
 
 st.title("📈 Model ne kadar doğru?")
 st.caption(
     "Kayan pencere testi: her maç yalnızca o tarihten önceki veriyle tahmin edilir; sonra gerçek sonuçla "
     "karşılaştırılır. Ölçü **RPS** (sıralı olasılık skoru): düşük olan daha iyi. Kapanış oranları, bahis "
-    "piyasasının maç başlamadan hemen önceki fiyatlarıdır (Pinnacle, marjı Shin yöntemiyle arındırılmış)."
+    "piyasasının maç başlamadan hemen önceki fiyatlarıdır (Pinnacle, marjı Shin yöntemiyle arındırılmış). "
+    + ui.DISCLAIMER
 )
 
-st.subheader("Tahmin günlüğü")
+st.subheader("Tahmin günlüğü ve otomatik kalibrasyon")
 st.caption(
     "Program açıkken yaklaşan maçların tahmini her saat güncellenir ve maç başladığı anda kilitlenir; "
     "kilitli tahmin bir daha değiştirilemez. Sonuçlar geldikçe gerçek başarı burada birikir."
@@ -46,21 +54,52 @@ st.caption(
 log = service.prediction_log(conn)
 done = [r for r in log if "rps" in r]
 c1, c2, c3 = st.columns(3)
-c1.metric("Kilitli tahmin", len(log))
-c2.metric("Sonuçlanan", len(done))
+c1.html(ui.stat_card("Kilitli tahmin", ui.fmt_int(len(log))))
+c2.html(ui.stat_card("Sonuçlanan", ui.fmt_int(len(done))))
+c3.html(
+    ui.stat_card(
+        "Ortalama RPS",
+        ui.fmt_num(sum(r["rps"] for r in done) / len(done), 4) if done else "—",
+    )
+)
+
+# 300 kilitli tahmin kalibrasyon ilerleme cubugu (YAPILACAKLAR 7.2)
+cal = calibration.status()
+cal_ratio = min(1.0, len(done) / max(1, calibration.MIN_N))
+with st.container(border=True):
+    st.markdown(
+        f"**Otomatik kalibrasyon ilerlemesi:** {ui.fmt_int(len(done))} / {calibration.MIN_N} "
+        "sonuçlanan kilitli tahmin"
+    )
+    st.progress(cal_ratio)
+    if cal and cal.get("active"):
+        how = "aşırı emin tahminler yumuşatılıyor" if cal["a"] < 1 else "çekingen tahminler keskinleşiyor"
+        st.success(
+            f"Otomatik kalibrasyon açık: {cal['n']} kilitli tahminden sıcaklık katsayısı "
+            f"{ui.fmt_num(cal['a'], 2)} ({how}, toplam gol dağılımı korunur). "
+            f"Görülmemiş maçlarda RPS {ui.fmt_num(cal['rps_test_raw'], 4)} → "
+            f"{ui.fmt_num(cal['rps_test_cal'], 4)}."
+        )
+    else:
+        reason = f" · son deneme: {cal['reason']}" if cal and cal.get("reason") else ""
+        st.caption(
+            f"{calibration.MIN_N} sonuçlanan kilitli tahmin birikince her gece denenir; yalnızca "
+            f"görülmemiş maçlarda hem 1-X-2 RPS hem 2.5 Alt/Üst Brier skoru korunduğunda açılır{reason}."
+        )
+
 if done:
-    c3.metric("Ortalama RPS", f"{sum(r['rps'] for r in done) / len(done):.4f}")
     both = [r for r in done if "market_rps" in r]
     if both:
         st.caption(
-            f"Kapanış oranı olan {len(both)} maçta: model {sum(r['rps'] for r in both) / len(both):.4f}, "
-            f"piyasa {sum(r['market_rps'] for r in both) / len(both):.4f}"
+            f"Kapanış oranı olan {ui.fmt_int(len(both))} maçta: model "
+            f"{ui.fmt_num(sum(r['rps'] for r in both) / len(both), 4)}, piyasa "
+            f"{ui.fmt_num(sum(r['market_rps'] for r in both) / len(both), 4)}"
         )
     table = pd.DataFrame(
         [
             {
                 "Maç": f"{r['home']} – {r['away']}",
-                "Lig": r["league"],
+                "Turnuva": ui.comp_label(r.get("competition"), r.get("league")),
                 "1": r["p_home"],
                 "X": r["p_draw"],
                 "2": r["p_away"],
@@ -75,12 +114,8 @@ if done:
         table,
         hide_index=True,
         width="stretch",
-        column_config={"1": pcol, "X": pcol, "2": pcol, "RPS": st.column_config.NumberColumn(format="%.3f")},
+        column_config={"1": pcol, "X": pcol, "2": pcol, "RPS": st.column_config.NumberColumn(format="%.4f")},
     )
-    import numpy as np
-
-    from matchsim.eval import metrics
-
     st.markdown("**Kümülatif RPS** (maç maç ortalama; düşük daha iyi)")
     if len(done) < 2:
         st.caption("Grafik ikinci sonuçlanan maçtan sonra çizilir.")
@@ -88,19 +123,19 @@ if done:
     cum["Model"] /= cum["Maç"]
     if both:
         mk = [r.get("market_rps") for r in done]
-        run, k, vals = 0.0, 0, []
+        run_s, k_cnt, vals = 0.0, 0, []
         for v in mk:
             if v is not None:
-                run, k = run + v, k + 1
-            vals.append(run / k if k else None)
+                run_s, k_cnt = run_s + v, k_cnt + 1
+            vals.append(run_s / k_cnt if k_cnt else None)
         cum["Piyasa (kapanış)"] = vals
-    if len(done) >= 2:  # tek noktali cizgi bos gorunur
+    if len(done) >= 2:
         st.line_chart(cum.set_index("Maç"))
-    c1, c2 = st.columns(2)
-    for col, key, title in ((c1, "data_tier", "Veri kademesine göre"), (c2, "kind", "Maç tipine göre")):
-        groups = {}
+    g1, g2 = st.columns(2)
+    for col, key, title in ((g1, "data_tier", "Veri kademesine göre"), (g2, "kind", "Maç tipine göre")):
+        groups: dict[str, list] = {}
         for r in done:
-            groups.setdefault(r.get(key) or "?", []).append(r)
+            groups.setdefault(r.get(key) or "—", []).append(r)
         col.markdown(f"**{title}**")
         col.dataframe(
             pd.DataFrame(
@@ -108,10 +143,13 @@ if done:
                     {
                         "Grup": g,
                         "Maç": len(v),
-                        "RPS": sum(x["rps"] for x in v) / len(v),
+                        "RPS": round(sum(x["rps"] for x in v) / len(v), 4),
                         "Piyasa RPS": (
-                            sum(x["market_rps"] for x in v if "market_rps" in x)
-                            / max(1, sum("market_rps" in x for x in v))
+                            round(
+                                sum(x["market_rps"] for x in v if "market_rps" in x)
+                                / max(1, sum("market_rps" in x for x in v)),
+                                4,
+                            )
                             if any("market_rps" in x for x in v)
                             else None
                         ),
@@ -126,6 +164,27 @@ if done:
                 "Piyasa RPS": st.column_config.NumberColumn(format="%.4f"),
             },
         )
+    # Turnuva bazli performans ozeti (ham competition ID'leri Turkce adlara cevrilir)
+    by_comp: dict[str, list] = {}
+    for r in done:
+        by_comp.setdefault(ui.comp_label(r.get("competition"), r.get("league")), []).append(r)
+    if len(by_comp) > 1:
+        st.markdown("**Turnuvaya göre kilitli tahminler**")
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Turnuva": cname,
+                        "Maç": len(v),
+                        "RPS": round(sum(x["rps"] for x in v) / len(v), 4),
+                    }
+                    for cname, v in sorted(by_comp.items(), key=lambda kv: -len(kv[1]))
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+            column_config={"RPS": st.column_config.NumberColumn(format="%.4f")},
+        )
     st.markdown("**Kalibrasyon (kilitli tahminler)**")
     probs, hits = [], []
     for r in done:
@@ -136,27 +195,71 @@ if done:
     calibration_chart(metrics.calibration(probs, hits))
     if len(done) < 100:
         st.caption(f"{len(done)} maç az: noktalar 100+ maçta anlamlı olur.")
-    from matchsim.eval import calibration
-
-    cal = calibration.status()
-    if cal and cal.get("active"):
-        how = "aşırı emin tahminler yumuşatılıyor" if cal["a"] < 1 else "çekingen tahminler keskinleşiyor"
-        st.success(
-            f"Otomatik kalibrasyon açık: {cal['n']} kilitli tahminden düzeltme katsayısı {cal['a']:.2f} "
-            f"({how}). "
-            f"Görülmemiş maçlarda RPS {cal['rps_test_raw']:.4f} → {cal['rps_test_cal']:.4f}."
-        )
-    else:
-        st.caption(
-            f"Otomatik kalibrasyon: {calibration.MIN_N} kilitli tahmin birikince her gece denenir; yalnızca "
-            f"görülmemiş maçlarda isabeti artırırsa açılır (şu an {len(done)} maç"
-            + (f"; son deneme: {cal['reason']}" if cal and cal.get("reason") else "")
-            + ")."
-        )
 elif log:
     st.info("Kilitlenen maçların sonuçları geldikçe başarı burada görünecek.")
 else:
     st.info("Henüz kilitli tahmin yok. Program açık kaldıkça yaklaşan maçların tahminleri kaydedilir.")
+
+# Kadro katmani ablasyon raporu (YAPILACAKLAR 7.1)
+st.subheader("Kadro katmanı ablasyon raporu")
+lc = lineup_calibration.status(conn)
+with st.container(border=True):
+    a1, a2, a3 = st.columns(3)
+    a1.html(
+        ui.stat_card(
+            "Kadro katmanı durumu",
+            "Aktif" if lc["enabled"] else "Kapalı",
+            f"yöntem: {lc['method']}",
+        )
+    )
+    a2.html(
+        ui.stat_card(
+            "Eşiği aşan ligler",
+            ui.fmt_int(len(lc["ready_leagues"])),
+            f"en az {lc['min_matches']} çift kadrolu maç",
+        )
+    )
+    olcum = lc.get("olcum") or {}
+    rps_t = olcum.get("rps_temel_rating") or olcum.get("rps_temel")
+    rps_k = olcum.get("rps_kadro_rating") or olcum.get("rps_kadro")
+    a3.html(
+        ui.stat_card(
+            "Son ablasyon RPS",
+            f"{ui.fmt_num(rps_t, 4)} → {ui.fmt_num(rps_k, 4)}" if rps_t is not None else "Henüz ölçülmedi",
+            "temel → kadrolu",
+        )
+    )
+    if lc["leagues"]:
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Turnuva": ui.comp_label(lg["competition"], lg["name"]),
+                        "Çift kadrolu maç": lg["matches"],
+                        "Durum": (
+                            "Ablasyona hazır"
+                            if lg["ready"]
+                            else f"{lc['min_matches'] - lg['matches']} maç kaldı"
+                        ),
+                    }
+                    for lg in lc["leagues"][:10]
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+    if lc["ready_leagues"]:
+        if st.button("Ablasyonu şimdi ölç", key="run_lineup_ablation"):
+            with st.spinner("Kadro katmanı ablasyonu ölçülüyor…"):
+                res_ab = lineup_calibration.auto(conn)
+            if res_ab.get("enabled"):
+                st.success(f"Kadro katmanı açıldı (yöntem: {res_ab.get('method')}).")
+            else:
+                st.info(
+                    "Ölçüm tamamlandı; kadro katmanı görülmemiş test maçlarında RPS'i iyileştirmediği "
+                    "için kapalı kaldı."
+                )
+            st.rerun()
 
 retro = service.retrospective_log(conn)
 if retro:
@@ -166,20 +269,20 @@ if retro:
         "sızıntısız simülasyonlar. Gerçek zamanlı tahmin günlüğüne karıştırılmaz."
     )
     rc1, rc2 = st.columns(2)
-    rc1.metric("Geriye dönük maç", len(retro))
-    rc2.metric("Ortalama RPS", f"{sum(r['rps'] for r in retro) / len(retro):.4f}")
+    rc1.html(ui.stat_card("Geriye dönük maç", ui.fmt_int(len(retro))))
+    rc2.html(ui.stat_card("Ortalama RPS", ui.fmt_num(sum(r["rps"] for r in retro) / len(retro), 4)))
     st.dataframe(
         pd.DataFrame(
             [
                 {
                     "Maç": f"{r['home']} – {r['away']}",
-                    "Lig": r["league"],
+                    "Lig": r["league"] or "—",
                     "Kademe": r["data_tier"],
                     "1": r["p_home"],
                     "X": r["p_draw"],
                     "2": r["p_away"],
                     "Skor": f"{r['home_goals']}-{r['away_goals']}",
-                    "RPS": r["rps"],
+                    "RPS": round(r["rps"], 4),
                 }
                 for r in reversed(retro[-200:])
             ]
@@ -190,7 +293,7 @@ if retro:
             "1": st.column_config.NumberColumn(format="percent"),
             "X": st.column_config.NumberColumn(format="percent"),
             "2": st.column_config.NumberColumn(format="percent"),
-            "RPS": st.column_config.NumberColumn(format="%.3f"),
+            "RPS": st.column_config.NumberColumn(format="%.4f"),
         },
     )
 
@@ -199,12 +302,11 @@ leagues = conn.execute(
     "SELECT l.id, l.name, l.country FROM leagues l WHERE coalesce(l.country, 'World') != 'World'"
     " ORDER BY l.id != 203, l.name"
 ).fetchall()
-label = {r["id"]: f"{r['name']} · {r['country']}" for r in leagues}
+label = {r["id"]: f"{ui.comp_label(r['id'], r['name'])} · {ui.country_tr(r['country'])}" for r in leagues}
 if not leagues:
     st.info(
         "Henüz lig verisi yok. Program açılışta ücretsiz kaynaklardan sonuçları indirir (ilk açılışta birkaç "
-        "dakika sürer); hemen başlatmak için Ayarlar → Veri kaynakları → 'Ücretsiz kaynaklardan "
-        "verileri şimdi güncelle'."
+        "dakika sürer); hemen başlatmak için Ayarlar → Veri kaynakları → 'Verileri şimdi güncelle'."
     )
     st.stop()
 c1, c2 = st.columns([3, 2])
@@ -232,10 +334,12 @@ if st.button("Testi çalıştır", type="primary") or st.session_state.get("perf
     rows = [
         {
             "Model": names[k],
-            "RPS": r[k]["rps"],
-            "Log-loss": r[k]["log_loss"],
-            "İsabet": r[k]["isabet"],
-            "Brier Ü/A 2.5": r[k].get("brier_ou25"),
+            "RPS": round(float(r[k]["rps"]), 4),
+            "Log-loss": round(float(r[k]["log_loss"]), 4),
+            "İsabet": round(float(r[k]["isabet"]), 4),
+            "Brier Ü/A 2.5": (
+                round(float(r[k]["brier_ou25"]), 4) if r[k].get("brier_ou25") is not None else None
+            ),
             "Maç": r[k]["n"],
         }
         for k in names
@@ -260,18 +364,19 @@ if st.button("Testi çalıştır", type="primary") or st.session_state.get("perf
     if m:
         gap = m["hybrid"] - m["market"]
         st.markdown(
-            f"**Kapanış oranlarıyla kıyas** ({m['n']} maç): bu model RPS {m['hybrid']:.4f}, piyasa "
-            f"{m['market']:.4f} (Shin; power yöntemiyle {m['market_power']:.4f}) → piyasa {abs(gap):.4f} "
-            f"{'daha iyi' if gap > 0 else 'daha kötü'}. İsabet: model {ui.pct(m['hybrid_isabet'])}, piyasa "
-            f'{ui.pct(m["market_isabet"])}. Model piyasayı geçmediği sürece "değerli seçenek" '
-            "işareti kapalı kalır."
+            f"**Kapanış oranlarıyla kıyas** ({ui.fmt_int(m['n'])} maç): bu model RPS "
+            f"{ui.fmt_num(m['hybrid'], 4)}, piyasa {ui.fmt_num(m['market'], 4)} "
+            f"(Shin; power yöntemiyle {ui.fmt_num(m['market_power'], 4)}) → piyasa "
+            f"{ui.fmt_num(abs(gap), 4)} {'daha iyi' if gap > 0 else 'daha kötü'}. "
+            f"İsabet: model {ui.pct(m['hybrid_isabet'])}, piyasa {ui.pct(m['market_isabet'])}. "
+            'Model piyasayı geçmediği sürece "değerli seçenek" işareti kapalı kalır.'
         )
     sk = r.get("skor")
     if sk:
         st.markdown(
-            f"**Kesin skor:** model en olası skora ortalama {ui.pct(sk['en_olasi_skor_olasiligi'])} verdi; "
-            f"bu skor maçların {ui.pct(sk['en_olasi_skor_tuttu'])}'inde çıktı ({sk['n']} maç). "
-            "İki sayı birbirine yakınsa skor olasılıkları gerçekçidir."
+            f"**Tam skor dağılımı:** model en olası skora ortalama {ui.pct(sk['en_olasi_skor_olasiligi'])} "
+            f"verdi; bu skor maçların {ui.pct_locative(sk['en_olasi_skor_tuttu'])} çıktı "
+            f"({ui.fmt_int(sk['n'])} maç). İki sayı birbirine yakınsa skor olasılıkları gerçekçidir."
         )
     st.subheader("Kalibrasyon")
     st.caption("'%60 dediklerimizin %60'ı oldu mu?' Noktalar köşegene ne kadar yakınsa o kadar iyi.")

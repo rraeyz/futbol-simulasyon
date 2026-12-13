@@ -10,7 +10,8 @@ from matchsim import explore, service
 from matchsim.db import repo
 
 conn = repo.connect()
-POS = {"GK": "Kaleci", "DF": "Defans", "MF": "Orta saha", "FW": "Forvet"}
+ui.css()
+POS = ui.POS_LONG
 
 st.title("🔎 Keşfet")
 st.caption(
@@ -63,7 +64,7 @@ def fixture_list(fx: explore.Filter, key: str) -> None:
             "Maçlar",
             ["upcoming", "played", "all"],
             default="upcoming",
-            format_func={"upcoming": "Yaklaşan", "played": "Oynanmış", "all": "Hepsi"}.get,
+            format_func={"upcoming": "Yaklaşan", "played": "Oynanmış", "all": "Tümü"}.get,
             key=f"{key}_w",
         )
         or "upcoming"
@@ -87,11 +88,12 @@ def fixture_list(fx: explore.Filter, key: str) -> None:
             st.markdown(f"**{day}**")
         with st.container(border=True):
             a, b, c, d = st.columns([2, 6, 4, 2], vertical_alignment="center")
-            a.caption(f"{local[11:]}\n\n{m['league'] or ''}" + (f" · {m['round']}" if m["round"] else ""))
+            lg_lbl = ui.comp_label(m.get("competition"), m.get("league"))
+            a.caption(f"{local[11:]}\n\n{lg_lbl}" + (f" · {m['round']}" if m["round"] else ""))
             played = m["home_goals"] is not None
             score = f"**{m['home_goals']} – {m['away_goals']}**" if played else "–"
-            live = not played and m["kickoff_utc"] < datetime.now(UTC).isoformat()
-            b.markdown(f"{m['home']}  {score}  {m['away']}" + (" · *Başladı*" if live else ""))
+            live_flag = not played and m["kickoff_utc"] < datetime.now(UTC).isoformat()
+            b.markdown(f"{m['home']}  {score}  {m['away']}" + (" · *Başladı*" if live_flag else ""))
             if m["p_home"] is not None:
                 c.html(ui.prob_bar(m["p_home"], m["p_draw"], m["p_away"]))
             if d.button("Simüle et", key=f"{key}_s_{m['id']}", width="stretch"):
@@ -108,11 +110,12 @@ with tab_f:
     )
 
 with tab_p:
-    c1, c2, c3, c4 = st.columns([3, 4, 2, 2])
-    name = c1.text_input("Oyuncu adı", placeholder="Ad yaz…")
-    pos = c2.pills("Mevki", list(POS), format_func=POS.get, selection_mode="multi")
-    min_min = c3.number_input("En az dakika", 0, 5000, 270, step=90)
-    sort = c4.selectbox(
+    # Filtreleri 2 genis seride bolerek Mevki seceneklerinin (Kaleci/Defans/Orta saha/Forvet)
+    # dar sutunda kirpilmasini onle
+    r1_1, r1_2, r1_3 = st.columns([4, 2, 3])
+    name = r1_1.text_input("Oyuncu adı", placeholder="Ad yaz…")
+    min_min = r1_2.number_input("En az dakika", 0, 5000, 270, step=90)
+    sort = r1_3.selectbox(
         "Sırala",
         ["goals", "assists", "ga90", "xg", "rating", "minutes"],
         format_func={
@@ -124,6 +127,7 @@ with tab_p:
             "minutes": "Dakika",
         }.get,
     )
+    pos = st.pills("Mevki", list(POS), format_func=POS.get, selection_mode="multi", key="kf_pos")
     rows = explore.players(conn, f, list(pos or []), int(min_min), name.strip())
     if not rows:
         st.info(
@@ -131,7 +135,7 @@ with tab_p:
             "WhoScored, FBref) gelir; filtreyi genişlet ya da kaynakları Ayarlar'dan aç."
         )
     else:
-        df = pd.DataFrame(rows).sort_values(sort, ascending=False, na_position="last")
+        df = pd.DataFrame(rows).sort_values(sort, ascending=False, na_position="last").reset_index(drop=True)
         view = df.rename(
             columns={
                 "name": "Oyuncu",
@@ -150,29 +154,42 @@ with tab_p:
                 "rating": "Puan",
                 "cards": "Kart",
             }
-        )
-        view["Mevki"] = view["Mevki"].map(POS).fillna("")
-        st.caption(f"{len(df)} oyuncu. Bir satıra tıklayınca maç maç dökümü açılır.")
+        ).drop(columns=["id"])
+        view["Takım"] = view["Takım"].fillna("—")
+        view["Mevki"] = view["Mevki"].map(lambda v: ui.pos_label(v, long=True))
+        for num_col in ("G+A/90", "xG", "xG/90", "Puan"):
+            view[num_col] = pd.to_numeric(view[num_col], errors="coerce")
+        for int_col in ("Maç", "İlk 11", "Dakika", "Gol", "Asist", "Şut", "İsabetli", "Kart"):
+            view[int_col] = pd.to_numeric(view[int_col], errors="coerce")
+        st.caption(f"{ui.fmt_int(len(df))} oyuncu. Bir satıra tıklayınca maç maç dökümü açılır.")
         sel = st.dataframe(
-            view.drop(columns=["id"]).astype(object).where(view.drop(columns=["id"]).notna(), "–"),
+            view,
             hide_index=True,
             width="stretch",
             height=520,
             on_select="rerun",
             selection_mode="single-row",
             key="players_table",
+            column_config={
+                "G+A/90": st.column_config.NumberColumn("G+A/90", format="%.2f"),
+                "xG": st.column_config.NumberColumn("xG", format="%.2f"),
+                "xG/90": st.column_config.NumberColumn("xG/90", format="%.2f"),
+                "Puan": st.column_config.NumberColumn("Puan", format="%.2f"),
+            },
         )
         picked = sel.selection.rows if sel else []
         if picked:
             p = df.iloc[picked[0]]
-            st.subheader(f"{p['name']} · {p['team'] or ''}")
+            st.subheader(f"{p['name']} · {p['team'] or '—'}")
             m1, m2, m3, m4, m5 = st.columns(5)
-            m1.metric("Maç / ilk 11", f"{p['games']} / {p['starts']}")
-            m2.metric("Gol / asist", f"{p['goals']} / {p['assists']}")
-            m3.metric("G+A / 90", f"{p['ga90']:.2f}".replace(".", ","))
-            m4.metric("xG", "–" if pd.isna(p["xg"]) else f"{p['xg']:.2f}".replace(".", ","))
-            m5.metric(
-                "Ortalama puan", "–" if pd.isna(p["rating"]) else f"{p['rating']:.2f}".replace(".", ",")
+            m1.html(ui.stat_card("Maç / İlk 11", f"{int(p['games'])} / {int(p['starts'])}"))
+            m2.html(ui.stat_card("Gol / Asist", f"{int(p['goals'])} / {int(p['assists'])}"))
+            m3.html(ui.stat_card("G+A / 90", ui.fmt_num(p["ga90"], 2)))
+            m4.html(ui.stat_card("xG", ui.fmt_num(None if pd.isna(p["xg"]) else float(p["xg"]), 2)))
+            m5.html(
+                ui.stat_card(
+                    "Ortalama puan", ui.fmt_num(None if pd.isna(p["rating"]) else float(p["rating"]), 2)
+                )
             )
             games = pd.DataFrame(explore.player_matches(conn, int(p["id"]), f))
             if len(games):
@@ -186,6 +203,8 @@ with tab_p:
                     + " "
                     + games["away"]
                 )
+                games["league"] = games["league"].fillna("—")
+                games["source"] = games["source"].fillna("—")
                 st.dataframe(
                     games[
                         [
@@ -216,6 +235,10 @@ with tab_p:
                     ),
                     hide_index=True,
                     width="stretch",
+                    column_config={
+                        "xG": st.column_config.NumberColumn("xG", format="%.2f"),
+                        "Puan": st.column_config.NumberColumn("Puan", format="%.2f"),
+                    },
                 )
 
 with tab_t:
@@ -224,7 +247,10 @@ with tab_t:
         st.info("Bu filtreyle maç yok.")
     else:
         df = pd.DataFrame(rows).drop(columns=["id"])
-        st.caption(f"{len(df)} takım. xG sütunları maç başına; kadro % = ilk 11'i bilinen maçların payı.")
+        df["country"] = df["country"].map(ui.country_tr)
+        st.caption(
+            f"{ui.fmt_int(len(df))} takım. xG sütunları maç başına; kadro % = ilk 11'i bilinen maçların payı."
+        )
         st.dataframe(
             df.rename(
                 columns={
@@ -246,6 +272,14 @@ with tab_t:
             ),
             hide_index=True,
             width="stretch",
+            column_config={
+                "Puan/maç": st.column_config.NumberColumn(format="%.2f"),
+                "AG/maç": st.column_config.NumberColumn(format="%.2f"),
+                "YG/maç": st.column_config.NumberColumn(format="%.2f"),
+                "xG": st.column_config.NumberColumn(format="%.2f"),
+                "Rakip xG": st.column_config.NumberColumn(format="%.2f"),
+                "Kadro %": st.column_config.NumberColumn(format="%d%%"),
+            },
         )
 
 with tab_l:
@@ -257,10 +291,11 @@ with tab_l:
             "Ev / beraberlik / deplasman yüzdeleri ve veri kapsamı (xG ve ilk 11 bilinen maç payı). "
             "Bir lige tıklayınca fikstürü açılır."
         )
+        ldf = pd.DataFrame(rows)
+        ldf["name"] = [ui.comp_label(r["competition"], r["name"]) for r in rows]
+        ldf["country"] = ldf["country"].map(ui.country_tr)
         lsel = st.dataframe(
-            pd.DataFrame(rows)
-            .drop(columns=["competition"])
-            .rename(
+            ldf.drop(columns=["competition"]).rename(
                 columns={
                     "name": "Lig",
                     "country": "Ülke",
@@ -280,8 +315,16 @@ with tab_l:
             on_select="rerun",
             selection_mode="single-row",
             key="leagues_table",
+            column_config={
+                "Gol/maç": st.column_config.NumberColumn(format="%.2f"),
+                "Ev %": st.column_config.NumberColumn(format="%d%%"),
+                "Beraberlik %": st.column_config.NumberColumn(format="%d%%"),
+                "Deplasman %": st.column_config.NumberColumn(format="%d%%"),
+                "xG kapsamı %": st.column_config.NumberColumn(format="%d%%"),
+                "Kadro kapsamı %": st.column_config.NumberColumn(format="%d%%"),
+            },
         )
         if lsel and lsel.selection.rows:
             lg = rows[lsel.selection.rows[0]]
-            st.subheader(f"{lg['name'] or 'Lig'} fikstürü")
+            st.subheader(f"{ui.comp_label(lg['competition'], lg['name'])} fikstürü")
             fixture_list(explore.Filter(leagues=[lg["competition"]], teams=teams), "lfx")

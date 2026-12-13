@@ -73,7 +73,7 @@ with st.sidebar:
         with st.expander("Sorunlar"):
             for e in errors[:20]:
                 st.caption(e)
-    st.caption("🌗 Gece/gündüz: sağ üst ⋮ → Settings → tema")
+    st.caption("🌗 Gece/gündüz: sağ üst ⋮ → Ayarlar → Tema")
     st.caption("Bu bir bahis tavsiyesi değildir.")
     coupon_slot = st.empty()
 nav.run()
@@ -91,10 +91,13 @@ def coupon_summary() -> None:
     with coupon_slot.container(border=True):
         st.markdown(f"**🎫 Kupon** · {len(coupon)} maç")
         for v in coupon.values():
-            st.caption(f"{v['label']}: {', '.join(v['picks'])} · {ui.pct(v['p'])}")
+            lbl = v.get("label") or v.get("match") or "Maç"
+            picks_txt = ", ".join(v.get("picks") or ([v["pick"]] if v.get("pick") else []))
+            st.caption(f"{lbl}: {picks_txt} · {ui.pct(v['p'])}")
         st.markdown(f"Hepsi birlikte: **{ui.pct(total)}** · adil oran {ui.odds(total)}")
         if len(coupon) > 1:
-            st.caption(f"En zayıf halka: {weakest['label']} ({ui.pct(weakest['p'])})")
+            w_lbl = weakest.get("label") or weakest.get("match") or "Maç"
+            st.caption(f"En zayıf halka: {w_lbl} ({ui.pct(weakest['p'])})")
         st.caption("Maç eklemek için maçı açıp 'Kupon olasılığı hesapla'dan seçin.")
 
 

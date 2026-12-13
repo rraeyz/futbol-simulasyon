@@ -92,3 +92,52 @@ def test_50k_matches_sqlite_queries_and_indexes(tmp_path):
         ).fetchall()
     )
     assert "INDEX" in plan and "idx_matches_goals_kickoff" in plan, plan
+
+
+def test_media_zero_network_render_and_lru_cache(monkeypatch, tmp_path):
+    from matchsim import config, media
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    media._read_png_cached.cache_clear()
+    calls = []
+
+    def fail_get(*a, **k):
+        calls.append(1)
+        raise AssertionError("UI render sirasinda ag istegi atilmamali")
+
+    monkeypatch.setattr(media.requests, "get", fail_get)
+    uri = media.data_uri("teams", 999999, label="Fenerbahçe SK")
+    assert uri.startswith("data:image/svg+xml;base64,") and calls == []
+
+    png = tmp_path / "media" / "teams" / "611.png"
+    png.parent.mkdir(parents=True, exist_ok=True)
+    png.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    u1 = media.data_uri("teams", 611)
+    u2 = media.data_uri("teams", 611)
+    assert u1 == u2 and u1.startswith("data:image/png;base64,")
+    assert media._read_png_cached.cache_info().hits >= 1
+
+
+def test_season_outlook_bulk_and_teams_info_bulk(conn):
+    from matchsim import service
+    from matchsim.ingest import free_sources as fs
+
+    conn.execute("INSERT INTO leagues (id, name, country) VALUES (203, 'Süper Lig', 'Turkey')")
+    teams = [
+        conn.execute("INSERT INTO teams (name, country) VALUES (?, 'Turkey')", (f"Kulüp {i}",)).lastrowid
+        for i in range(18)
+    ]
+    for i, h in enumerate(teams):
+        for j, a in enumerate(teams):
+            if i < j:
+                fs.store_match(
+                    conn, 203, 2026, f"2026-09-{1 + ((i + j) % 25):02d}T16:00:00+00:00", h, a, 1, 0, "x"
+                )
+    conn.commit()
+    bulk = service.teams_info_bulk(conn, teams)
+    assert len(bulk) == 18
+    t0 = time.perf_counter()
+    out = service.season_outlook(conn, 203, n=2000, as_of="2026-10-01T00:00:00+00:00")
+    elapsed = time.perf_counter() - t0
+    assert len(out["table"]) == 18
+    assert elapsed < 1.5, f"season_outlook cok yavas: {elapsed:.2f}s"

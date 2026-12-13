@@ -26,30 +26,66 @@ def _path():
 
 
 def power(m: np.ndarray, a: float) -> np.ndarray:
+    """Toplam gol marjinalini (i + j = k) koruyan skor matrisi sicaklik kalibrasyonu.
+
+    Her toplam gol diyagonalinde M_ij^a yeniden normallestirilir; boylece beklenen toplam gol ve
+    tum Alt/Ust piyasalari birebir korunurken 1-X-2 ustunluk keskinligi ayarlanir.
+    """
+    arr = np.asarray(m, float)
     if a == 1.0:
-        return m
-    m = np.asarray(m, float) ** a
-    return m / m.sum()
+        return arr
+    total = arr.sum()
+    if total <= 0:
+        return arr
+    arr = arr / total
+    out = np.zeros_like(arr)
+    rows, cols = arr.shape
+    for k in range(rows + cols - 1):
+        i_min = max(0, k - (cols - 1))
+        i_max = min(rows - 1, k)
+        idx_i = np.arange(i_min, i_max + 1)
+        idx_j = k - idx_i
+        diag = arr[idx_i, idx_j]
+        mass = float(diag.sum())
+        if mass <= 0:
+            continue
+        scaled = np.power(np.maximum(diag, 0.0), a)
+        s_sum = float(scaled.sum())
+        out[idx_i, idx_j] = diag if s_sum <= 0 else (scaled / s_sum) * mass
+    out_sum = float(out.sum())
+    return out / out_sum if out_sum > 0 else arr
+
+
+def _metrics(rows, a: float) -> tuple[float, float | None]:
+    rps_vals = []
+    ou_vals = []
+    for row in rows:
+        lh, la, rho, o = row[:4]
+        ou_hit = row[4] if len(row) >= 5 else None
+        mk = analytic.markets(power(analytic.score_matrix(lh, la, rho), a))
+        k = mk["1x2"]
+        rps_vals.append(metrics.rps([k["1"], k["X"], k["2"]], o))
+        if ou_hit is not None:
+            ou_vals.append(metrics.brier(mk["over_under"]["2.5"]["ust"], bool(ou_hit)))
+    return float(np.mean(rps_vals)), (float(np.mean(ou_vals)) if ou_vals else None)
 
 
 def _rps(rows, a: float) -> float:
-    out = []
-    for lh, la, rho, o in rows:
-        k = analytic.markets(power(analytic.score_matrix(lh, la, rho), a))["1x2"]
-        out.append(metrics.rps([k["1"], k["X"], k["2"]], o))
-    return float(np.mean(out))
+    return _metrics(rows, a)[0]
 
 
-def fit(rows: list[tuple[float, float, float, int]]) -> dict:
-    """rows: zaman sirasiyla (lambda_ev, lambda_dep, rho, sonuc 0/1/2)."""
+def fit(rows: list[tuple]) -> dict:
+    """rows: zaman sirasiyla (lambda_ev, lambda_dep, rho, sonuc 0/1/2[, over25_hit])."""
     if len(rows) < MIN_N:
         return {"a": 1.0, "n": len(rows), "active": False, "reason": f"{MIN_N} maç gerekli"}
     cut = len(rows) * 2 // 3
     train, test = rows[:cut], rows[cut:]
     best = min(GRID, key=lambda a: _rps(train, float(a)))
-    raw, cal = _rps(test, 1.0), _rps(test, float(best))
-    ok = cal < raw and best != 1.0
-    return {
+    raw, ou_raw = _metrics(test, 1.0)
+    cal, ou_cal = _metrics(test, float(best))
+    ou_ok = ou_raw is None or ou_cal is None or ou_cal <= ou_raw + 1e-4
+    ok = cal < raw and best != 1.0 and ou_ok
+    out = {
         "a": float(best) if ok else 1.0,
         "n": len(rows),
         "active": bool(ok),
@@ -57,11 +93,21 @@ def fit(rows: list[tuple[float, float, float, int]]) -> dict:
         "rps_test_cal": cal,
         "reason": "" if ok else "görülmemiş maçlarda iyileştirmedi",
     }
+    if ou_raw is not None and ou_cal is not None:
+        out["brier_ou25_raw"] = ou_raw
+        out["brier_ou25_cal"] = ou_cal
+    return out
 
 
 def refit(conn: sqlite3.Connection) -> dict:
     rows = [
-        (r[0], r[1], r[2] or 0.0, 0 if r[3] > r[4] else 1 if r[3] == r[4] else 2)
+        (
+            r[0],
+            r[1],
+            r[2] or 0.0,
+            0 if r[3] > r[4] else 1 if r[3] == r[4] else 2,
+            int((r[3] + r[4]) > 2),
+        )
         for r in conn.execute(
             "SELECT p.lambda_home, p.lambda_away, p.rho, m.home_goals, m.away_goals FROM predictions p"
             " JOIN matches m ON m.id = p.match_id WHERE p.locked = 1 AND m.home_goals IS NOT NULL"

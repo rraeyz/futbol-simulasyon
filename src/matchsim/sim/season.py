@@ -87,8 +87,10 @@ def simulate(
         lh = np.array([r[2] for r in remaining])
         la = np.array([r[3] for r in remaining])
         s = rng.normal(0, strength_sd, (n, T))
-        gh = rng.poisson(lh * np.exp(s[:, H] - s[:, A])).astype(float)
-        ga = rng.poisson(la * np.exp(s[:, A] - s[:, H])).astype(float)
+        # s_H - s_A ~ N(0, 2 * strength_sd^2) icin E[exp(s_H - s_A - strength_sd^2)] = 1
+        corr = strength_sd * strength_sd
+        gh = rng.poisson(lh * np.exp(s[:, H] - s[:, A] - corr)).astype(float)
+        ga = rng.poisson(la * np.exp(s[:, A] - s[:, H] - corr)).astype(float)
         for k, (x, y) in (pinned or {}).items():
             gh[:, k], ga[:, k] = x, y
         sim = tally(gh, ga, *mats)

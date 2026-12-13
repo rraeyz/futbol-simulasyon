@@ -135,9 +135,11 @@ def teams(conn: sqlite3.Connection, f: Filter) -> list[dict]:
     for side, other in (("home", "away"), ("away", "home")):
         where, args = _match_where(f, f"m.{side}_team_id")
         rows += conn.execute(
-            f"SELECT t.id, t.name, t.country, m.{side}_goals, m.{other}_goals, m.{side}_xg, m.{other}_xg,"
-            f" EXISTS (SELECT 1 FROM lineups l WHERE l.match_id = m.id AND l.team_id = t.id)"
-            f" FROM matches m JOIN teams t ON t.id = m.{side}_team_id WHERE {where}",
+            "WITH lu AS (SELECT match_id, team_id FROM lineups GROUP BY match_id, team_id)"
+            f" SELECT t.id, t.name, t.country, m.{side}_goals, m.{other}_goals, m.{side}_xg, m.{other}_xg,"
+            " CASE WHEN lu.match_id IS NOT NULL THEN 1 ELSE 0 END"
+            f" FROM matches m JOIN teams t ON t.id = m.{side}_team_id"
+            f" LEFT JOIN lu ON lu.match_id = m.id AND lu.team_id = t.id WHERE {where}",
             args,
         ).fetchall()
     agg: dict[int, dict] = {}
@@ -185,14 +187,15 @@ def leagues(conn: sqlite3.Connection, f: Filter) -> list[dict]:
     """Lig basina: mac, takim, gol ortalamasi, ev/beraberlik/deplasman yuzdesi, xG ve kadro kapsami."""
     where, args = _match_where(f, "m.home_team_id")
     rows = conn.execute(
-        "SELECT m.competition, l.name, l.country, count(*) AS games,"
+        "WITH lu AS (SELECT DISTINCT match_id FROM lineups)"
+        " SELECT m.competition, l.name, l.country, count(*) AS games,"
         " count(DISTINCT m.home_team_id) AS teams, avg(m.home_goals + m.away_goals) AS goals,"
         " avg(m.home_goals > m.away_goals) AS home_w, avg(m.home_goals = m.away_goals) AS draw,"
         " avg(m.home_xg IS NOT NULL) AS xg_cov,"
-        " avg(EXISTS (SELECT 1 FROM lineups x WHERE x.match_id = m.id)) AS lineup_cov,"
+        " avg(lu.match_id IS NOT NULL) AS lineup_cov,"
         " max(m.kickoff_utc) AS last"
         " FROM matches m JOIN teams t ON t.id = m.home_team_id LEFT JOIN leagues l ON l.id = m.competition"
-        f" WHERE {where} GROUP BY m.competition ORDER BY games DESC",
+        f" LEFT JOIN lu ON lu.match_id = m.id WHERE {where} GROUP BY m.competition ORDER BY games DESC",
         args,
     ).fetchall()
     out = []
