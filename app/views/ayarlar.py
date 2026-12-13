@@ -6,7 +6,7 @@ import ui
 
 from matchsim import config, keystore, preview, updater
 from matchsim.db import repo
-from matchsim.ingest import connection, espn, keypool, router, scheduler, soccerdata_adapter
+from matchsim.ingest import connection, espn, free_sources, keypool, router, scheduler, soccerdata_adapter
 
 conn = repo.connect()
 ui.css()
@@ -71,9 +71,59 @@ with tab_src:
     st.dataframe(rows, hide_index=True, width="stretch")
 
     with st.container(border=True):
+        st.markdown("**VPN / Ağ modu ve temel kaynak anahtarları**")
+        st.caption(
+            "football-data.co.uk bazı bağlantılarda VPN isterken, API-Football ve ESPN VPN/Proxy açıkken "
+            "403 veya hesap askıya alma hatası verebilir. Tek tıkla mod değiştirerek iki grubu ayrı "
+            "çalıştırabilirsiniz."
+        )
+        vp1, vp2 = st.columns(2)
+        if vp1.button(
+            "🛡️ VPN Kapalı Modu (API-Football + ESPN açık)",
+            key="btn_vpn_off_mode",
+            width="stretch",
+        ):
+            config.save_local("api_football.enabled", True)
+            config.save_local("espn.enabled", True)
+            saved("free_sources.football_data_uk.enabled", False)
+        if vp2.button(
+            "🌐 VPN Açık Modu (football-data.co.uk açık, API-Football + ESPN kapalı)",
+            key="btn_vpn_on_mode",
+            width="stretch",
+        ):
+            config.save_local("free_sources.football_data_uk.enabled", True)
+            config.save_local("api_football.enabled", False)
+            saved("espn.enabled", False)
+        fdu_on = st.toggle(
+            "football-data.co.uk kaynağını kullan (kulüp ligi skorları, şut ve kapanış oranları)",
+            free_sources.football_data_uk_enabled(),
+            key="cfg_fdu_enabled",
+            help=(
+                "Türkiye'de VPN gerektiriyorsa VPN kapalıyken bunu kapatıp yalnızca VPN açıkken "
+                "açabilirsiniz."
+            ),
+        )
+        if fdu_on != free_sources.football_data_uk_enabled():
+            saved("free_sources.football_data_uk.enabled", fdu_on)
+        af_on = st.toggle(
+            "API-Football kaynağını kullan (güncel skor, fikstür, resmi 11 — VPN açıkken kapatın)",
+            router.api_football_enabled(),
+            key="cfg_af_enabled",
+            help="API-Football VPN/Proxy tespit ettiğinde hesabı askıya alabilir. VPN açıkken bu anahtarı "
+            "kapatırsanız programa kayıtlı API anahtarından tek bir istek bile gönderilmez.",
+        )
+        if af_on != router.api_football_enabled():
+            saved("api_football.enabled", af_on)
+
+    with st.container(border=True):
         st.markdown("**Anahtarlar**")
         keyed = {n: s for n, s in router.SOURCES.items() if s.key_env}
-        name = st.selectbox("Kaynak", list(keyed), format_func=lambda n: keyed[n].label)
+        name = st.selectbox(
+            "Kaynak",
+            list(keyed),
+            format_func=lambda n: keyed[n].label,
+            key="api_key_source_pick",
+        )
         src = keyed[name]
         st.caption(
             src.note
@@ -81,6 +131,11 @@ with tab_src:
             + " · Birden fazla anahtar girilebilir: üstteki önce kullanılır; geçersiz, askıda ya da kotası "
             "dolan anahtar (401/403/429) o gün atlanır ve sıradakine geçilir."
         )
+        if not src.ready:
+            st.info(
+                f"{src.label} bağlayıcısı henüz pasif (iskelet aşamasında). Bu kaynaktan otomatik veri "
+                "çekilmez ve anahtar eklemenize gerek yoktur."
+            )
         q = cfg["quota"].get(src.quota_source or "", {})
         limit = q.get("daily_limit")
         if q.get("limit_env") and config.env(q["limit_env"]):
@@ -99,7 +154,7 @@ with tab_src:
                 keys[i + 1], keys[i] = keys[i], keys[i + 1]
                 keystore.save_pool(src.key_env, keys)
                 st.rerun()
-            if c3.button("Bağlantıyı test et", key=f"test_{name}_{i}"):
+            if c3.button("Bağlantıyı test et", key=f"test_{name}_{i}", disabled=not src.ready):
                 status, msg = connection.check(conn, src.key_env, k)
                 if status == "bagli":
                     keypool.mark(conn, name, k, "", block=False)
@@ -109,22 +164,27 @@ with tab_src:
             if c4.button("Sil", key=f"del_{name}_{i}"):
                 keystore.save_pool(src.key_env, keys[:i] + keys[i + 1 :])
                 st.rerun()
-        with st.form(f"key_{name}", border=False, clear_on_submit=True):
-            c1, c2 = st.columns([4, 1], vertical_alignment="bottom")
-            new = c1.text_input("Yeni anahtar ekle", type="password")
-            if c2.form_submit_button("Ekle", type="primary", width="stretch"):
-                if not new.strip():
-                    st.warning("Anahtar boş.")
-                elif new.strip() in keys:
-                    st.warning("Bu anahtar zaten listede.")
-                else:
-                    keystore.save_pool(src.key_env, keys + [new])
-                    st.toast(f"{src.label} anahtarı eklendi")
-                    st.rerun()
+        if src.ready:
+            with st.form(f"key_{name}", border=False, clear_on_submit=True):
+                c1, c2 = st.columns([4, 1], vertical_alignment="bottom")
+                new = c1.text_input("Yeni anahtar ekle", type="password", key=f"new_key_{name}")
+                if c2.form_submit_button("Ekle", type="primary", width="stretch"):
+                    if not new.strip():
+                        st.warning("Anahtar boş.")
+                    elif new.strip() in keys:
+                        st.warning("Bu anahtar zaten listede.")
+                    else:
+                        keystore.save_pool(src.key_env, keys + [new])
+                        st.toast(f"{src.label} anahtarı eklendi")
+                        st.rerun()
         if name == "api_football":
             limit = int(config.env("API_FOOTBALL_DAILY_LIMIT") or cfg["quota"]["api_football"]["daily_limit"])
             new_limit = st.number_input(
-                "Anahtar başına günlük istek sınırı (ücretli planda artırın)", 1, 1_000_000, limit
+                "Anahtar başına günlük istek sınırı (ücretli planda artırın)",
+                1,
+                1_000_000,
+                limit,
+                key="af_daily_limit_input",
             )
             if new_limit != limit:
                 keystore.save("API_FOOTBALL_DAILY_LIMIT", str(new_limit))
@@ -437,7 +497,9 @@ with tab_src:
             if pick and pick != current and st.button("Sırayı kaydet", key=f"save_{dtype}"):
                 saved(f"routing.{dtype}", pick)
 
-    @st.fragment(run_every=2)
+    _poll_sec = 3 if scheduler.free_job_status()["running"] else None
+
+    @st.fragment(run_every=_poll_sec)
     def _free_update_panel() -> None:
         job = scheduler.free_job_status()
         start_col, stop_col = st.columns(2)
@@ -445,7 +507,7 @@ with tab_src:
             "Verileri şimdi güncelle", disabled=job["running"], type="primary", key="btn_start_free_upd"
         ):
             scheduler.start_free_job()
-            st.rerun(scope="fragment")
+            st.rerun()
         if stop_col.button(
             "Güncellemeyi durdur",
             disabled=(not job["running"]) or bool(job.get("stopping")),
@@ -461,10 +523,12 @@ with tab_src:
                 )
             else:
                 idx = int(job.get("step_index") or 0)
-                tot = max(1, int(job.get("step_total") or 13))
+                tot = max(1, int(job.get("step_total") or 14))
                 step = job.get("step") or "Hazırlanıyor…"
                 st.progress(min(1.0, idx / tot), text=f"Güncelleniyor ({idx}/{tot}): {step}")
             return
+        if _poll_sec is not None:
+            st.rerun()
         if job["error"]:
             st.error(job["error"])
         if job["report"]:
@@ -476,6 +540,12 @@ with tab_src:
                 st.error(msg)
             for msg in warnings[:20]:
                 st.caption(msg)
+            unmatched = scheduler.unmatched_teams(rep)
+            if unmatched and st.button(
+                f"🔧 Eşleşmeyen takımları tek tıkla çöz ({len(unmatched)})",
+                key="btn_goto_unmatched",
+            ):
+                st.switch_page("views/veri_durumu.py")
             failed = {e.split(":")[0] for e in errors}
             done_steps = [k for k in rep if k not in failed and k != "stopped"]
             if done_steps:
@@ -517,6 +587,36 @@ with tab_collect:
         "Program açıkken arka planda çalışır: her gün sonuçları ve fikstürü günceller; seçili turnuvalarda "
         "maçtan önce resmi 11 ve oranları kaydeder (API-Football anahtarı gerekir, maç başına 2 istek)."
     )
+    with st.container(border=True):
+        st.markdown("**Program açıkken otomatik veri güncellemesi**")
+        st.caption(
+            "Program açık kaldığı sürece yalnızca yukarıda açık bıraktığınız kaynaklardan belirlediğiniz "
+            "saat aralığında otomatik veri güncellemesi başlatır. Daha önce indirilmiş maçlar tekrar "
+            "çekilmez; yalnızca yeni veya eksik kayıtlar eklenir."
+        )
+        auto_upd = st.toggle(
+            "Otomatik veri güncellemesini aç",
+            bool(col.get("auto_update_enabled", True)),
+            key="cfg_auto_update_enabled",
+        )
+        if auto_upd != bool(col.get("auto_update_enabled", True)):
+            saved("collector.auto_update_enabled", auto_upd)
+        hour_opts = [1, 2, 3, 6, 12, 24]
+        cur_hours = int(col.get("auto_update_hours", 6))
+        if cur_hours not in hour_opts:
+            hour_opts.append(cur_hours)
+            hour_opts.sort()
+        picked_hours = st.selectbox(
+            "Otomatik güncelleme aralığı",
+            hour_opts,
+            index=hour_opts.index(cur_hours),
+            format_func=lambda h: f"Her {h} saatte bir",
+            disabled=not auto_upd,
+            key="cfg_auto_update_hours",
+        )
+        if picked_hours != cur_hours:
+            saved("collector.auto_update_hours", int(picked_hours))
+
     leagues = dict(conn.execute("SELECT id, name FROM leagues ORDER BY name").fetchall())
     with st.form("collect"):
         comps = st.multiselect(

@@ -6,7 +6,7 @@ import ui
 
 from matchsim import export, service
 from matchsim.db import repo
-from matchsim.eval import backtest, calibration, lineup_calibration, metrics
+from matchsim.eval import backtest, calibration, lineup_calibration, metrics, self_learn
 from matchsim.features import context
 
 conn = repo.connect()
@@ -261,6 +261,69 @@ with st.container(border=True):
                     "için kapalı kaldı."
                 )
             st.rerun()
+
+st.subheader("🧠 Öz-öğrenme (hatalarından otomatik kalibrasyon ve parametre ayarı)")
+with st.container(border=True):
+    st.caption(
+        "Model ham maç skorlarını veya xG verilerini bozmaz; bunun yerine geçmiş maçlar ve kilitli "
+        "tahmin hataları üzerinden yalnızca görülmemiş test diliminde RPS'i iyileştiren katmanları "
+        "(sıcaklık kalibrasyonu, kadro, bağlam, gol/xG ağırlığı ve üstünlük ölçeği) otomatik günceller. "
+        "Gece ön-hesaplamada kendiliğinden çalışır."
+    )
+    learned = self_learn.load_learned()
+    sl_rep = self_learn.last_report()
+    err_now = (sl_rep or {}).get("error_analysis") or self_learn.error_analysis(conn)
+    s1, s2, s3 = st.columns(3)
+    s1.html(
+        ui.stat_card(
+            "Gol / xG ağırlığı (goal_w)",
+            ui.fmt_num(self_learn.active_goal_w(), 2),
+            "öğrenilen" if learned.get("enabled") else "varsayılan",
+        )
+    )
+    s2.html(
+        ui.stat_card(
+            "Üstünlük ölçeği (sup_scale)",
+            ui.fmt_num(self_learn.active_sup_scale(), 2),
+            (
+                f"test RPS {ui.fmt_num(learned.get('rps_test_default'), 4)} → "
+                f"{ui.fmt_num(learned.get('rps_test_learned'), 4)}"
+                if learned.get("enabled")
+                else "varsayılan en iyi"
+            ),
+        )
+    )
+    s3.html(
+        ui.stat_card(
+            "Hata analiz edilen kilitli maç",
+            ui.fmt_int(err_now.get("n") or 0),
+            (
+                f"ort. RPS {ui.fmt_num(err_now.get('avg_rps'), 4)}"
+                if err_now.get("avg_rps") is not None
+                else "henüz sonuçlanmadı"
+            ),
+        )
+    )
+    for lesson in err_now.get("lessons") or []:
+        st.info(lesson)
+    if err_now.get("worst"):
+        with st.expander("En yüksek hatalı kilitli tahminler (ilk 5)"):
+            st.dataframe(pd.DataFrame(err_now["worst"]), hide_index=True, width="stretch")
+    if st.button("🧠 Öz-öğrenmeyi şimdi çalıştır", key="btn_run_self_learn", type="primary"):
+        with st.spinner("Sızıntısız öz-öğrenme (kalibrasyon + kadro + bağlam + parametreler) çalışıyor…"):
+            rep_sl = self_learn.run_all(conn)
+        mp = rep_sl.get("model_params") or {}
+        if mp.get("enabled"):
+            st.success(
+                f"Yeni parametreler öğrenildi: goal_w={mp['goal_w']}, sup_scale={mp['sup_scale']} "
+                f"(görülmemiş test RPS {mp['rps_test_default']:.4f} → {mp['rps_test_learned']:.4f})."
+            )
+        else:
+            st.info(
+                "Öz-öğrenme tamamlandı; mevcut varsayılan parametreler görülmemiş testte korundu "
+                f"({mp.get('reason') or 'iyileşme eşiği altında'})."
+            )
+        st.rerun()
 
 # Pazar bazli kalibrasyon denetimi (2.5 Alt/Ust, Cifte Sans 12, yuksek guven dilimleri) ve baglam ablasyonu
 diag_rows = [

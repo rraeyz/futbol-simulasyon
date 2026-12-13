@@ -158,7 +158,31 @@ def drop_loose_aliases(conn: sqlite3.Connection) -> int:
     return len(bad)
 
 
-_MANUAL_CACHE: tuple[Path, int, int, dict, dict[str, frozenset[str]]] | None = None
+_MANUAL_CACHE: tuple[tuple, dict, dict[str, frozenset[str]]] | None = None
+
+
+def local_aliases_path() -> Path:
+    """Kullanicinin arayuzden kaydettigi kalici takim eslemeleri (veri klasorunde)."""
+    from matchsim import config
+
+    return config.DATA_DIR / "team_aliases.local.yaml"
+
+
+def _file_sig(p: Path) -> tuple[str, int, int]:
+    if not p.exists():
+        return (str(p), 0, 0)
+    st = p.stat()
+    return (str(p), st.st_mtime_ns, st.st_size)
+
+
+def _merge_alias_dicts(base: dict, extra: dict) -> dict:
+    out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in (base or {}).items()}
+    for k, v in (extra or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = {**out[k], **v}
+        else:
+            out[k] = dict(v) if isinstance(v, dict) else v
+    return out
 
 
 def _build_variant_groups(data: dict) -> dict[str, frozenset[str]]:
@@ -196,15 +220,94 @@ def _build_variant_groups(data: dict) -> dict[str, frozenset[str]]:
 
 def _manual_loaded() -> tuple[dict, dict[str, frozenset[str]]]:
     global _MANUAL_CACHE
-    if not MANUAL_NAMES.exists():
-        return {}, {}
-    st = MANUAL_NAMES.stat()
-    if _MANUAL_CACHE and _MANUAL_CACHE[:3] == (MANUAL_NAMES, st.st_mtime_ns, st.st_size):
-        return _MANUAL_CACHE[3], _MANUAL_CACHE[4]
-    data = yaml.safe_load(MANUAL_NAMES.read_text(encoding="utf-8")) or {}
-    groups = _build_variant_groups(data)
-    _MANUAL_CACHE = (MANUAL_NAMES, st.st_mtime_ns, st.st_size, data, groups)
-    return data, groups
+    local_p = local_aliases_path()
+    sig = (_file_sig(MANUAL_NAMES), _file_sig(local_p))
+    if _MANUAL_CACHE and _MANUAL_CACHE[0] == sig:
+        return _MANUAL_CACHE[1], _MANUAL_CACHE[2]
+    data = yaml.safe_load(MANUAL_NAMES.read_text(encoding="utf-8")) if MANUAL_NAMES.exists() else {}
+    local_data = yaml.safe_load(local_p.read_text(encoding="utf-8")) if local_p.exists() else {}
+    merged = _merge_alias_dicts(data or {}, local_data or {})
+    groups = _build_variant_groups(merged)
+    _MANUAL_CACHE = (sig, merged, groups)
+    return merged, groups
+
+
+def save_local_variant(source: str, source_key: str, canonical_name: str) -> None:
+    """Kullanicinin arayuzde yaptigi takim eslemesini kalici yerel dosyaya kaydeder."""
+    global _MANUAL_CACHE
+    local_p = local_aliases_path()
+    data = yaml.safe_load(local_p.read_text(encoding="utf-8")) if local_p.exists() else {}
+    data = data or {}
+    if source:
+        data.setdefault(source, {})[str(source_key)] = str(canonical_name)
+    data.setdefault("team_variants", {})[str(source_key)] = str(canonical_name)
+    local_p.parent.mkdir(parents=True, exist_ok=True)
+    local_p.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    _MANUAL_CACHE = None
+
+
+def suggest_matches(conn: sqlite3.Connection, name: str, limit: int = 8) -> list[dict]:
+    """Eslesmeyen bir kulup adi icin veritabanindaki en yakin mevcut takimlari siralar."""
+    target = _key(name)
+    t_tokens = set(target.split()) if target else set()
+    rows = conn.execute(
+        "SELECT id, name, country FROM teams WHERE national = 0 ORDER BY name COLLATE NOCASE"
+    ).fetchall()
+    scored = []
+    for r in rows:
+        rk = _key(r["name"])
+        if not rk:
+            continue
+        r_tokens = set(rk.split())
+        seq = difflib.SequenceMatcher(None, target, rk).ratio() if target else 0.0
+        tok = (len(t_tokens & r_tokens) / max(1, min(len(t_tokens), len(r_tokens)))) if t_tokens else 0.0
+        score = 0.6 * seq + 0.4 * tok
+        if target and (target in rk or rk in target):
+            score = max(score, 0.85)
+        scored.append((score, r["id"], r["name"], r["country"]))
+    scored.sort(key=lambda x: (-x[0], x[2].casefold()))
+    return [
+        {"id": tid, "name": nm, "country": ct, "score": round(sc, 2)}
+        for sc, tid, nm, ct in scored[:limit]
+    ]
+
+
+def bind_unmatched(conn: sqlite3.Connection, source: str, source_key: str, team_id: int) -> str:
+    """Eslesmeyen bir kaynaktaki adi mevcut team_id'ye baglar ve yerel alias dosyasina yazar."""
+    row = conn.execute("SELECT name FROM teams WHERE id = ?", (team_id,)).fetchone()
+    if row is None:
+        raise ValueError(f"Takım bulunamadı: {team_id}")
+    src_map = {
+        "oranlar": "odds_api",
+        "uefa_sonuclari": "odds_api",
+        "espn_kadro": "espn",
+        "understat_xg": "understat",
+    }
+    real_source = src_map.get(source, source)
+    add(conn, team_id, real_source, source_key)
+    conn.commit()
+    save_local_variant(real_source, source_key, row["name"])
+    return row["name"]
+
+
+def create_unmatched(
+    conn: sqlite3.Connection, source: str, source_key: str, country: str | None = None
+) -> int:
+    """Veritabaninda gercekten olmayan kulubu yeni takim olarak acar ve kaynaga baglar."""
+    src_map = {
+        "oranlar": "odds_api",
+        "uefa_sonuclari": "odds_api",
+        "espn_kadro": "espn",
+        "understat_xg": "understat",
+    }
+    real_source = src_map.get(source, source)
+    tid = conn.execute(
+        "INSERT INTO teams (name, country, national) VALUES (?, ?, 0)",
+        (source_key.strip(), country.strip() if country and country.strip() else None),
+    ).lastrowid
+    add(conn, tid, real_source, source_key)
+    conn.commit()
+    return int(tid)
 
 
 def _manual_data() -> dict:

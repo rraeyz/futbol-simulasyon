@@ -10,6 +10,7 @@ from components import lineup_ui, match_panels, onboarding
 
 from matchsim import config, explore, service
 from matchsim.features.typical_xi import fetch_recent_lineup, lineup_for
+from matchsim.ingest import router
 from matchsim.ingest.providers.api_football import ApiFootball
 
 # Geriye donuk uyumluluk (testler ve dis cagrilar)
@@ -370,7 +371,12 @@ def lineups(res: dict):
         team = res[side]
         lu = lineup_for(conn, team["id"], before, res.get("match_id"))
         tried = st.session_state.setdefault("lineup_tried", set())
-        if lu["source"] is None and team["id"] not in tried:
+        if (
+            lu["source"] is None
+            and team["id"] not in tried
+            and router.api_football_enabled()
+            and config.env("API_FOOTBALL_KEY")
+        ):
             tried.add(team["id"])  # oturumda bir kez dene (1 istek, onbellekli)
             with st.spinner(f"{team['name']}: son maç kadrosu API-Football'dan çekiliyor…"):
                 got = fetch_recent_lineup(conn, ApiFootball(conn), team["id"], before)

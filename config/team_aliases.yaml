@@ -47,6 +47,10 @@ odds_api:                    # The Odds API adi -> kanonik ad (otomatik eslesmey
   Brighton and Hove Albion: Brighton
   Hapoel Be'er Sheva: H. Beer-Sheva
   Inter Club d'Escaldes: Inter Escaldes
+  FC Iberia 1999: Iberia Tbilisi
+  Iberia 1999: Iberia Tbilisi
+  FK Borac Banja Luka: Borac
+  Borac Banja Luka: Borac
 
 standings:                   # elle yapistirilan puan durumundaki kisa adlar -> kanonik ad
   Ferencváros: Ferencvarosi TC
@@ -130,8 +134,8 @@ team_variants:               # ayni kulubun ad varyantlari; tum kaynaklarda cift
   FC Kobenhavn: FC Copenhagen
   AGF: Aarhus
   AGF Aarhus: Aarhus
-  Borac Banja Luka: Borac Banja Luka
-  FK Borac Banja Luka: Borac Banja Luka
-  Iberia 1999: Iberia 1999
-  FC Iberia 1999: Iberia 1999
+  Borac Banja Luka: Borac
+  FK Borac Banja Luka: Borac
+  Iberia 1999: Iberia Tbilisi
+  FC Iberia 1999: Iberia Tbilisi
   Dundee United: Dundee Utd

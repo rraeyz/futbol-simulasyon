@@ -18,6 +18,7 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     # arka plandaki toplayici yazarken sayfa acilisi kilide takilmasin: bekleme 30 sn, okuma WAL ile
     conn = sqlite3.connect(path, timeout=30, check_same_thread=False)  # zamanlayici tek iscide kullanir
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 30000")
     conn.execute("PRAGMA foreign_keys = ON")
     if str(path) not in _READY:  # sema ve gocler yazma ister: surec basina bir kez
         try:

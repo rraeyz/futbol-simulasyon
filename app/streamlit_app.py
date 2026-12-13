@@ -57,7 +57,14 @@ def tab_watcher() -> bool:
     return True
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def auto_update_tick() -> bool:
+    """Program acikken ayarlanan aralik dolduysa acik kaynaklardan otomatik guncellemeyi baslatir."""
+    return scheduler.maybe_auto_update()
+
+
 tab_watcher()
+auto_update_tick()
 with st.sidebar:
     st.caption(f"Sürüm v{__version__}")
     update_box()

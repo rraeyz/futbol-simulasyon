@@ -167,9 +167,22 @@ def order(dtype: str) -> list[str]:
     return [s for s in saved if s in default] + [s for s in default if s not in saved]
 
 
+def api_football_enabled() -> bool:
+    """API-Football acik mi (Ayarlar'dan VPN acikken kapatilabilir)."""
+    return bool((config.settings().get("api_football") or {}).get("enabled", True))
+
+
 def status(conn: sqlite3.Connection, name: str) -> tuple[bool, str]:
     """(kullanilabilir_mi, aciklama)."""
     src = SOURCES[name]
+    if name == "football_data_uk":
+        from matchsim.ingest import free_sources
+
+        if not free_sources.football_data_uk_enabled():
+            return False, "kapalı (aşağıdan açılır; VPN ile çalıştırılabilir)"
+        return True, "hazır · ücretsiz"
+    if name == "api_football" and not api_football_enabled():
+        return False, "kapalı (aşağıdan açılır; VPN açıkken kapalı tutun)"
     if name == "espn":
         from matchsim.ingest import espn
 

@@ -114,8 +114,12 @@ def data_uri(
         return fallback
 
 
-def prefetch(kind: str, api_ids, background: bool = True) -> None:
-    """Eksik gorselleri onbellege indirir; background=True iken UI is parcasini bloklamaz."""
+def prefetch(kind: str, api_ids, background: bool = True, max_wait: float | None = None) -> None:
+    """Eksik gorselleri onbellege indirir.
+
+    max_wait verilirse en fazla o kadar saniye (ornegin 2,0 sn) bekleyip gorselleri ilk cizimde hazir eder;
+    suresi dolarsa kalanlar arka planda tamamlanir (UI kilitlenmez).
+    """
     from concurrent.futures import ThreadPoolExecutor
 
     todo = list(dict.fromkeys(i for i in api_ids if i is not None and not _path(kind, i).exists()))
@@ -126,7 +130,11 @@ def prefetch(kind: str, api_ids, background: bool = True) -> None:
         with ThreadPoolExecutor(8) as ex:
             list(ex.map(lambda i: data_uri(kind, i, allow_network=True), todo))
 
-    if background:
+    if background and not max_wait:
         threading.Thread(target=_run, name=f"media-prefetch-{kind}", daemon=True).start()
+    elif max_wait:
+        t = threading.Thread(target=_run, name=f"media-prefetch-{kind}", daemon=True)
+        t.start()
+        t.join(timeout=float(max_wait))
     else:
         _run()

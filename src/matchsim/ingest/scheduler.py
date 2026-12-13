@@ -8,9 +8,13 @@ Bilgisayar kapaliyken kacan mac 'odds' tablosunda missing=1 olarak isaretlenir.
 
 import json
 import logging
+import os
 import sqlite3
 import threading
+import time
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
@@ -23,6 +27,7 @@ from matchsim.ingest.providers.api_football import ApiFootball
 from matchsim.ingest.providers.base import ProviderError, QuotaExceededError
 
 LAST_FREE_JOB = config.DATA_DIR / "son_ucretsiz_guncelleme.json"
+LOCK_FILE = config.DATA_DIR / "guncelleme.lock"
 log = logging.getLogger("matchsim.collector")
 FINISHED = store.FINISHED
 _free_job_lock = threading.Lock()
@@ -31,10 +36,38 @@ _free_job_state = {
     "stopping": False,
     "step": "",
     "step_index": 0,
-    "step_total": 13,
+    "step_total": 14,
     "report": None,
     "error": None,
 }
+
+
+@contextmanager
+def _process_lock(path: Path | None = None, stale_seconds: int = 1800):
+    """Toplayici sureci ile arayuz guncellemesinin SQLite'a ayni anda yazmasini onler."""
+    p = path or (config.DATA_DIR / "guncelleme.lock")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    acquired = False
+    for _ in range(2):
+        try:
+            fd = os.open(str(p), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(f"{os.getpid()}:{int(time.time())}")
+            acquired = True
+            break
+        except FileExistsError:
+            try:
+                if time.time() - p.stat().st_mtime > stale_seconds:
+                    p.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                pass
+            break
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            p.unlink(missing_ok=True)
 
 
 def prematch_job(conn: sqlite3.Connection, api: ApiFootball, fixture_api_id: int) -> None:
@@ -143,13 +176,12 @@ def daily_job(conn: sqlite3.Connection, api: ApiFootball, scheduler=None) -> dic
 
 
 def precompute_job(conn: sqlite3.Connection) -> dict:
-    """Gece: sezon ve turnuva simulasyonlari onceden hesaplanir; ekran hazir sonucu aninda gosterir."""
+    """Gece: sizintisiz oz-ogrenme (kalibrasyon, kadro, baglam, parametreler) + on hesaplama."""
     from matchsim import service
-    from matchsim.eval import calibration, lineup_calibration
+    from matchsim.eval import self_learn
 
     try:
-        log.info("kalibrasyon: %s", calibration.refit(conn))  # sezon simulasyonundan once: yeni a kullanilir
-        log.info("kadro katmani ablasyonu: %s", lineup_calibration.auto(conn))
+        log.info("oz-ogrenme: %s", self_learn.run_all(conn))
         rep = service.precompute(conn)
     except Exception as e:  # toplayiciyi durdurmasin
         log.warning("on hesaplama yapilamadi: %s", e)
@@ -158,68 +190,79 @@ def precompute_job(conn: sqlite3.Connection) -> dict:
     return rep
 
 
+def _api_football_step(conn: sqlite3.Connection) -> dict:
+    """API-Football aciksa ve anahtari varsa dunku/bugunku fikstur, skor ve kadrolari ceker."""
+    if not (router.api_football_enabled() and config.env("API_FOOTBALL_KEY")):
+        return {}
+    return daily_job(conn, router.Routed(conn))
+
+
 def free_job(conn: sqlite3.Connection) -> dict:
-    """Gunde bir: guncel sezon sonuclari, milli maclar, haftalik fikstur, Sampiyonlar Ligi."""
+    """Acik kaynaklardan veri guncellemesi: kulup, milli, fikstur, UEFA, API-Football, ESPN, soccerdata."""
     if not _free_job_state["running"]:
         control.reset_stop()
-    soccerdata_adapter.reset_browser_batch()
-    report = {}
-    steps = (
-        ("kulup", "Kulüp sonuçları", free_sources.load_football_data_uk),
-        ("milli", "Milli maçlar", free_sources.load_international),
-        ("fikstur", "Haftalık fikstür", free_sources.load_fixtures),
-        ("sampiyonlar_ligi", "Şampiyonlar Ligi", free_sources.load_football_data_org),
-        ("oranlar", "Oranlar ve fikstür", free_sources.load_odds_api),
-        ("uefa_sonuclari", "UEFA sonuçları", free_sources.load_odds_scores),
-        ("beyondelo", "beyondELO", free_sources.load_beyondelo),
-        ("understat_xg", "Understat xG", soccerdata_adapter.load_understat_xg),
-        ("whoscored", "WhoScored kadroları", soccerdata_adapter.load_whoscored),
-        ("whoscored_eksik", "WhoScored sakat/cezalı", soccerdata_adapter.load_whoscored_missing),
-        ("fbref", "FBref kadroları", soccerdata_adapter.load_fbref),
-        ("espn_kadro", "ESPN kadroları", espn.load_lineups),
-        ("sofascore", "Sofascore skorları", soccerdata_adapter.load_sofascore),
-    )
-    for idx, (name, label, fn) in enumerate(steps, 1):
-        if control.should_stop():
-            report["stopped"] = "Durdurma isteği alındı; tamamlanan adımlar kaydedildi."
-            break
-        with _free_job_lock:
-            _free_job_state.update(step=label, step_index=idx, step_total=len(steps))
-        try:
-            report[name] = fn(conn)
-        except InterruptedError:
-            report["stopped"] = f"'{label}' adımında durduruldu; tamamlanan kayıtlar kaydedildi."
-            break
-        except Exception as e:  # ag hatasi toplayiciyi durdurmasin; bir sonraki gun yeniden denenir
-            log.warning("%s sonuclari alinamadi: %s", name, e)
-            # requests hatalari adresi (bazi kaynaklarda anahtar) icerir: ekrana yalnizca turu yazilir
-            report[name] = "HATA: " + (str(e) if isinstance(e, RuntimeError) else type(e).__name__)
-    if not control.should_stop():
-        try:
-            from matchsim.eval import lineup_calibration
+    with _process_lock() as acquired:
+        if not acquired:
+            return {"stopped": "Başka bir veri güncellemesi zaten çalışıyor; tamamlanması bekleniyor."}
+        soccerdata_adapter.reset_browser_batch()
+        report = {}
+        steps = (
+            ("kulup", "Kulüp sonuçları (football-data.co.uk)", free_sources.load_football_data_uk),
+            ("milli", "Milli maçlar", free_sources.load_international),
+            ("fikstur", "Haftalık fikstür", free_sources.load_fixtures),
+            ("api_football", "API-Football (skor, fikstür, kadro)", _api_football_step),
+            ("sampiyonlar_ligi", "Şampiyonlar Ligi", free_sources.load_football_data_org),
+            ("oranlar", "Oranlar ve fikstür", free_sources.load_odds_api),
+            ("uefa_sonuclari", "UEFA sonuçları", free_sources.load_odds_scores),
+            ("beyondelo", "beyondELO", free_sources.load_beyondelo),
+            ("understat_xg", "Understat xG", soccerdata_adapter.load_understat_xg),
+            ("whoscored", "WhoScored kadroları", soccerdata_adapter.load_whoscored),
+            ("whoscored_eksik", "WhoScored sakat/cezalı", soccerdata_adapter.load_whoscored_missing),
+            ("fbref", "FBref kadroları", soccerdata_adapter.load_fbref),
+            ("espn_kadro", "ESPN kadroları", espn.load_lineups),
+            ("sofascore", "Sofascore skorları", soccerdata_adapter.load_sofascore),
+        )
+        for idx, (name, label, fn) in enumerate(steps, 1):
+            if control.should_stop():
+                report["stopped"] = "Durdurma isteği alındı; tamamlanan adımlar kaydedildi."
+                break
+            with _free_job_lock:
+                _free_job_state.update(step=label, step_index=idx, step_total=len(steps))
+            try:
+                report[name] = fn(conn)
+            except InterruptedError:
+                report["stopped"] = f"'{label}' adımında durduruldu; tamamlanan kayıtlar kaydedildi."
+                break
+            except Exception as e:  # ag hatasi toplayiciyi durdurmasin; bir sonraki gun yeniden denenir
+                log.warning("%s sonuclari alinamadi: %s", name, e)
+                # requests hatalari adresi (bazi kaynaklarda anahtar) icerir: ekrana yalnizca turu yazilir
+                report[name] = "HATA: " + (str(e) if isinstance(e, RuntimeError) else type(e).__name__)
+        if not control.should_stop():
+            try:
+                from matchsim.eval import lineup_calibration
 
-            lc = lineup_calibration.status(conn, run_if_missing=True)
-            if lc.get("ready_leagues"):
-                report["kadro_ablasyon"] = {
-                    "hazir_lig": len(lc["ready_leagues"]),
-                    "etkin": lc["enabled"],
-                    "yontem": lc["method"],
-                }
-        except Exception as e:
-            log.warning("kadro ablasyon kontrolu basarisiz: %s", e)
-    LAST_FREE_JOB.parent.mkdir(parents=True, exist_ok=True)
-    LAST_FREE_JOB.write_text(
-        json.dumps(
-            {
-                "utc": datetime.now(UTC).isoformat(timespec="seconds"),
-                "report": report,
-                "eslesmeyen_takimlar": unmatched_teams(report),
-            },
-            default=str,
-        ),
-        encoding="utf-8",
-    )
-    return report
+                lc = lineup_calibration.status(conn, run_if_missing=True)
+                if lc.get("ready_leagues"):
+                    report["kadro_ablasyon"] = {
+                        "hazir_lig": len(lc["ready_leagues"]),
+                        "etkin": lc["enabled"],
+                        "yontem": lc["method"],
+                    }
+            except Exception as e:
+                log.warning("kadro ablasyon kontrolu basarisiz: %s", e)
+        LAST_FREE_JOB.parent.mkdir(parents=True, exist_ok=True)
+        LAST_FREE_JOB.write_text(
+            json.dumps(
+                {
+                    "utc": datetime.now(UTC).isoformat(timespec="seconds"),
+                    "report": report,
+                    "eslesmeyen_takimlar": unmatched_teams(report),
+                },
+                default=str,
+            ),
+            encoding="utf-8",
+        )
+        return report
 
 
 def start_free_job() -> bool:
@@ -324,10 +367,52 @@ def predictions_job(conn: sqlite3.Connection) -> None:
         log.warning("tahmin guncelleme hatasi: %s", e)
 
 
+def dismiss_unmatched(source: str, team_name: str) -> None:
+    """Cozulen eslesmeyen takimi son guncelleme raporundan aninda kaldirir."""
+    if not LAST_FREE_JOB.exists():
+        return
+    try:
+        info = json.loads(LAST_FREE_JOB.read_text(encoding="utf-8"))
+    except ValueError:
+        return
+    rem = [
+        row
+        for row in (info.get("eslesmeyen_takimlar") or [])
+        if not (row.get("kaynak") == source and row.get("takim_adi") == team_name)
+    ]
+    info["eslesmeyen_takimlar"] = rem
+    rep = info.get("report") or {}
+    step_rep = rep.get(source)
+    if isinstance(step_rep, dict):
+        for k in ("eslesmeyen", "eslesmeyen_takim"):
+            if isinstance(step_rep.get(k), list):
+                step_rep[k] = [x for x in step_rep[k] if str(x) != team_name]
+    LAST_FREE_JOB.write_text(json.dumps(info, default=str), encoding="utf-8")
+
+
+def maybe_auto_update() -> bool:
+    """Program acikken kullanicinin belirledigi saat araligi dolduysa otomatik veri guncellemesi baslatir."""
+    col = config.settings().get("collector") or {}
+    if not col.get("auto_update_enabled", True):
+        return False
+    hours = max(1, int(col.get("auto_update_hours", 6)))
+    if free_job_status()["running"]:
+        return False
+    last = last_report()
+    if last and last.get("utc"):
+        try:
+            dt = datetime.fromisoformat(str(last["utc"]).replace("Z", "+00:00"))
+            if datetime.now(UTC) - dt < timedelta(hours=hours):
+                return False
+        except ValueError:
+            pass
+    return start_free_job()
+
+
 def catch_up(conn: sqlite3.Connection, api, sched, state: dict) -> None:
     """Gunluk is bugun API-Football anahtariyla calismadiysa calistirir (anahtar sonradan girildiyse)."""
     today = datetime.now(UTC).date()
-    if config.env("API_FOOTBALL_KEY") and state.get("day") != today:
+    if router.api_football_enabled() and config.env("API_FOOTBALL_KEY") and state.get("day") != today:
         state["day"] = today
         daily_job(conn, api, sched)
 
@@ -335,13 +420,18 @@ def catch_up(conn: sqlite3.Connection, api, sched, state: dict) -> None:
 def run(conn: sqlite3.Connection) -> None:
     api = router.Routed(conn)  # kota dolarsa / hata olursa siradaki kaynak
     sched = BlockingScheduler(timezone=UTC, executors={"default": ThreadPoolExecutor(1)})
-    hour = config.settings()["collector"]["daily_fixture_hour_utc"]
+    col = config.settings()["collector"]
+    hour = col["daily_fixture_hour_utc"]
     state: dict = {}
     sched.add_job(
         catch_up, "cron", hour=hour, args=[conn, api, sched, state], id="daily", misfire_grace_time=3600
     )
     sched.add_job(catch_up, "cron", minute=20, args=[conn, api, sched, state], id="catch_up")
-    sched.add_job(free_job, "cron", hour=(hour + 1) % 24, args=[conn], id="free", misfire_grace_time=3600)
+    if col.get("auto_update_enabled", True):
+        every_h = max(1, int(col.get("auto_update_hours", 6)))
+        sched.add_job(
+            free_job, "interval", hours=every_h, args=[conn], id="free", misfire_grace_time=3600
+        )
     sched.add_job(predictions_job, "cron", minute=5, args=[conn], id="predictions", misfire_grace_time=1800)
     sched.add_job(
         precompute_job,
@@ -353,9 +443,9 @@ def run(conn: sqlite3.Connection) -> None:
     )
     free_job(conn)
     predictions_job(conn)
-    if config.env("API_FOOTBALL_KEY"):
+    if router.api_football_enabled() and config.env("API_FOOTBALL_KEY"):
         catch_up(conn, api, sched, state)  # acilista bugunu hemen kur
-    else:
+    elif router.api_football_enabled():
         daily_job(conn, api, sched)  # anahtarsiz: ucretsiz fikstur kaynaklari
     log.info("toplayici calisiyor (Ctrl+C ile durdur)")
     sched.start()

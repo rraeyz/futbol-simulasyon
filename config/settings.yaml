@@ -22,6 +22,7 @@ national_competitions: [1, 4, 5, 6, 7, 9, 10, 22, 29, 30, 31, 32, 33, 34, 35, 36
 # Ucretsiz, kotasiz sonuc kaynaklari (anahtar gerektirmez).
 free_sources:
   football_data_uk:          # https://www.football-data.co.uk  (sonuc, bazi liglerde xG, kapanis oranlari)
+    enabled: true            # Ayarlar'dan acilip kapatilabilir (VPN gerektiginde ayri calistirmak icin)
     seasons_back: 4          # guncel sezon + onceki 4 sezon
     refresh_hours: 12        # guncel sezon dosyasi bu kadar saatte bir yenilenir
     # dosya kodu: [API-Football lig kimligi, ulke, gosterilen ad]  (kimlikler onbellekteki /leagues listesinden dogrulandi)
@@ -142,7 +143,13 @@ espn:
   details: lineup_stats
   batch_limit: 20
 
+# API-Football ac/kapa anahtari (VPN acikken kapatin; VPN/Proxy hesap askiya alabilir).
+api_football:
+  enabled: true
+
 collector:
+  auto_update_enabled: true
+  auto_update_hours: 6
   minutes_before_kickoff: 45
   daily_fixture_hour_utc: 6
   competitions: [203, 2, 3, 848, 1, 4, 5, 960, 32]   # oran + resmi 11 toplanan turnuvalar (mac basi 2 istek)

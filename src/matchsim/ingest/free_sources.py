@@ -331,8 +331,16 @@ def _load_rows(conn, rows: list[dict], league: int, country: str, season_of, src
     return out
 
 
+def football_data_uk_enabled() -> bool:
+    """football-data.co.uk acik mi (Ayarlar -> Veri kaynaklari; VPN ile ayri calistirmak icin)."""
+    fd = (config.settings().get("free_sources") or {}).get("football_data_uk") or {}
+    return bool(fd.get("enabled", True))
+
+
 def load_football_data_uk(conn: sqlite3.Connection, only: set[int] | None = None) -> dict:
     """Ayarlardaki tum ligler; only: sadece bu API-Football lig kimlikleri."""
+    if not football_data_uk_enabled():
+        return {}
     cfg = config.settings()["free_sources"]["football_data_uk"]
     current = season_start()
     first = current - cfg["seasons_back"]
@@ -465,7 +473,7 @@ def load_international(conn: sqlite3.Connection) -> dict:
 
 def load_fixtures(conn: sqlite3.Connection) -> int:
     """Onumuzdeki gunlerin maclari (football-data.co.uk haftalik fikstur dosyalari); API gerekmez."""
-    if control.should_stop():
+    if control.should_stop() or not football_data_uk_enabled():
         return 0
     cfg = config.settings()["free_sources"]["football_data_uk"]
     by_country = {country: league for league, country, _ in cfg.get("extra", {}).values()}

@@ -6,7 +6,7 @@ import streamlit as st
 import ui
 
 from matchsim import config, service
-from matchsim.db import repo
+from matchsim.db import aliases, repo
 from matchsim.eval import lineup_calibration, odds_freshness
 from matchsim.ingest import scheduler
 
@@ -81,18 +81,64 @@ if last.exists():
         st.error(e + _error_hint(e))
     unmatched = info.get("eslesmeyen_takimlar") or scheduler.unmatched_teams(info["report"])
     if unmatched:
-        with st.expander(f"Eşleşmeyen takım adlarının tamamını gör ({len(unmatched)})"):
+        with st.expander(
+            f"🔧 Eşleşmeyen takım adlarının tamamını gör ({len(unmatched)}) — tek tıkla çöz",
+            expanded=len(unmatched) <= 10,
+        ):
             st.caption(
-                "Bu isimler config/team_aliases.yaml içindeki team_variants veya kaynak eşlemesine "
-                "eklenerek kanonik kulüplere bağlanabilir."
+                "Aşağıdaki takım adları otomatik eşleşemedi. Mevcut bir kulübe bağladığınızda veya yeni "
+                "takım açtığınızda kararınız yerel eşleme dosyasına (team_aliases.local.yaml) kalıcı "
+                "kaydedilir ve sonraki güncellemelerde bir daha uyarı çıkmaz."
             )
-            st.dataframe(
-                pd.DataFrame(unmatched).rename(
-                    columns={"kaynak": "Kaynak", "takim_adi": "Eşleşmeyen takım adı"}
-                ),
-                hide_index=True,
-                width="stretch",
-            )
+            all_teams = conn.execute(
+                "SELECT id, name, country FROM teams ORDER BY name COLLATE NOCASE"
+            ).fetchall()
+            team_labels = {
+                int(t["id"]): f"{t['name']}" + (f" ({ui.country_tr(t['country'])})" if t["country"] else "")
+                for t in all_teams
+            }
+            for idx, item in enumerate(unmatched[:25]):
+                src_name = str(item.get("kaynak") or "oranlar")
+                raw_team = str(item.get("takim_adi") or "").strip()
+                if not raw_team:
+                    continue
+                sugg = aliases.suggest_matches(conn, raw_team, limit=6)
+                sugg_ids = [s["id"] for s in sugg if s["id"] in team_labels]
+                ordered_ids = sugg_ids + [tid for tid in team_labels if tid not in sugg_ids]
+                c_name, c_pick, c_bind, c_new = st.columns([2.2, 3.0, 1.3, 1.5], vertical_alignment="center")
+                c_name.markdown(f"**{raw_team}**  \n`{src_name}`")
+                picked_id = c_pick.selectbox(
+                    "Eşleşecek kulüp",
+                    ordered_ids,
+                    format_func=lambda tid, _tl=team_labels, _sg={s["id"]: s["score"] for s in sugg}: (
+                        f"★ {_tl[tid]} (benzerlik %{_sg[tid] * 100:.0f})"
+                        if tid in _sg
+                        else _tl[tid]
+                    ),
+                    key=f"unm_pick_{idx}_{src_name}_{raw_team}",
+                    label_visibility="collapsed",
+                )
+                if c_bind.button(
+                    "🔗 Bağla",
+                    key=f"unm_bind_{idx}_{src_name}_{raw_team}",
+                    type="primary",
+                    width="stretch",
+                ):
+                    aliases.bind_unmatched(conn, src_name, raw_team, int(picked_id))
+                    scheduler.dismiss_unmatched(src_name, raw_team)
+                    st.toast(f"'{raw_team}' → '{team_labels[int(picked_id)]}' kalıcı bağlandı.")
+                    st.rerun()
+                if c_new.button(
+                    "➕ Yeni takım",
+                    key=f"unm_new_{idx}_{src_name}_{raw_team}",
+                    width="stretch",
+                ):
+                    aliases.create_unmatched(conn, src_name, raw_team)
+                    scheduler.dismiss_unmatched(src_name, raw_team)
+                    st.toast(f"'{raw_team}' yeni takım olarak eklendi.")
+                    st.rerun()
+            if len(unmatched) > 25:
+                st.caption(f"Toplam {len(unmatched)} kaydın ilk 25'i gösteriliyor.")
     if warnings:
         with st.expander(f"Uyarılar ve notlar ({len(warnings)})"):
             for w in warnings:

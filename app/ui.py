@@ -221,6 +221,9 @@ def css():
              font-size:10px;font-weight:700;border-radius:8px;padding:0 5px}}
     .pl .nm {{color:#fff;font-size:11px;font-weight:600;text-shadow:0 1px 2px #000;white-space:nowrap;
              overflow:hidden;text-overflow:ellipsis;max-width:88px;margin:0 auto}}
+    [data-testid="stFragment"] {{opacity:1 !important;transition:none !important}}
+    .stApp [data-stale="true"] {{opacity:1 !important;transition:none !important}}
+    [data-testid="stAppViewContainer"] {{transition:none !important}}
     </style>""")
 
 
@@ -359,7 +362,12 @@ def pitch(home_xi: list[dict], away_xi: list[dict]) -> str:
         '<div class="ln" style="left:0;top:37%;height:26%;width:5%;border-left:none"></div>'
         '<div class="ln" style="right:0;top:37%;height:26%;width:5%;border-right:none"></div>'
     )
-    media.prefetch("players", [p.get("api_id") for p in home_xi + away_xi], background=True)
+    media.prefetch(
+        "players",
+        [p.get("api_id") for p in home_xi + away_xi],
+        background=True,
+        max_wait=2.0,
+    )
     out = []
     for players, side, ring in ((home_xi, "home", "#1f8a5b"), (away_xi, "away", "#3c7dd9")):
         for p, x, y in _positions(players):

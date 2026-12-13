@@ -19,6 +19,32 @@ W_DC = 0.8  # lig icinde gol farkinin DC payi; kalani Elo (karma model)
 SUP_SCALE = 1.2
 # egitim hedefi: GOAL_W * gol + (1 - GOAL_W) * xG (yoksa isabetli suttan sozde-xG)
 GOAL_W = 0.5  # 2024-25 ve 2025-26'da dogrulandi
+_LEARNED_CACHE: dict[str, object] = {"path": None, "mtime": None, "data": {}}
+
+
+def _learned_param(key: str, default: float, lo: float, hi: float) -> float:
+    from matchsim import config
+
+    p = config.DATA_DIR / "ogrenilen_parametreler.yaml"
+    if not p.exists():
+        return float(default)
+    mtime = p.stat().st_mtime
+    if _LEARNED_CACHE["path"] != str(p) or _LEARNED_CACHE["mtime"] != mtime:
+        import yaml
+
+        try:
+            data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        except Exception:
+            data = {}
+        _LEARNED_CACHE.update(
+            path=str(p),
+            mtime=mtime,
+            data=data if isinstance(data, dict) else {},
+        )
+    data = _LEARNED_CACHE["data"]
+    if isinstance(data, dict) and data.get("enabled") and data.get(key) is not None:
+        return float(np.clip(float(data[key]), lo, hi))
+    return float(default)
 
 
 def tau(x, y, lh, la, rho):
@@ -160,13 +186,14 @@ def same_scale_xg(hg, ag, hxg, axg, src):
     return hxg, axg
 
 
-def targets(hg, ag, hxg, axg, hsot, asot, goal_w: float = GOAL_W, xg_src=None):
+def targets(hg, ag, hxg, axg, hsot, asot, goal_w: float | None = None, xg_src=None):
     """Gol + (xG ya da isabetli sut x lig gol/sut orani) harmani; ikisi de yoksa gol.
 
     Gol tek basina gurultulu; sut ve xG takimin gercek gucunu daha erken gosterir. Oran yalniz egitim
     satirlarindan hesaplanir (sizinti yok). Dizilerde eksik deger None. xg_src verilirse farkli xG
     kaynaklari once ayni olcege getirilir (same_scale_xg).
     """
+    gw = _learned_param("goal_w", GOAL_W, 0.2, 0.85) if goal_w is None else float(goal_w)
     hg, ag = np.asarray(hg, float), np.asarray(ag, float)
     if xg_src is not None:
         hxg, axg = same_scale_xg(hg, ag, hxg, axg, xg_src)
@@ -177,12 +204,19 @@ def targets(hg, ag, hxg, axg, hsot, asot, goal_w: float = GOAL_W, xg_src=None):
         has = ~np.isnan(sot)
         rate = g[has].sum() / max(sot[has].sum(), 1.0)
         proxy = np.where(np.isnan(xg), sot * rate, xg)
-        out.append(np.where(np.isnan(proxy), g, goal_w * g + (1 - goal_w) * proxy))
+        out.append(np.where(np.isnan(proxy), g, gw * g + (1 - gw) * proxy))
     return out[0], out[1]
 
 
-def blend_with_elo(lh: float, la: float, elo_supremacy: float, w_dc: float = W_DC) -> tuple[float, float]:
+def blend_with_elo(
+    lh: float,
+    la: float,
+    elo_supremacy: float,
+    w_dc: float = W_DC,
+    sup_scale: float | None = None,
+) -> tuple[float, float]:
     """Karma model: toplam gol DC'den; gol farki DC ve Elo'nun agirlikli ortalamasi."""
+    sc = _learned_param("sup_scale", SUP_SCALE, 0.85, 1.35) if sup_scale is None else float(sup_scale)
     total = lh + la
-    sup = SUP_SCALE * (w_dc * (lh - la) + (1 - w_dc) * elo_supremacy)
+    sup = sc * (w_dc * (lh - la) + (1 - w_dc) * elo_supremacy)
     return max((total + sup) / 2, 0.15), max((total - sup) / 2, 0.15)
