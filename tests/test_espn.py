@@ -263,6 +263,12 @@ def test_espn_date_windows_and_request_headers(monkeypatch, conn):
         date(2026, 7, 1),
         date(2027, 6, 30),
     )
+    assert espn._date_range(
+        DAY, 203, {"window": "Özel gün aralığı", "past_days": 10, "future_days": 5}
+    ) == (
+        date(2026, 11, 27),
+        date(2026, 12, 12),
+    )
     seen = {}
 
     def download(url, name, max_age, connection, source, headers=None):

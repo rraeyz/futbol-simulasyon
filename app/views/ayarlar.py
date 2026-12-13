@@ -225,10 +225,71 @@ with tab_src:
         val = st.toggle(label, soccerdata_adapter.on(key), help=help_)
         if val != soccerdata_adapter.on(key):
             saved(f"soccerdata.{key}", val)
+    sd_cfg = cfg.get("soccerdata") or {}
+    if any(
+        (
+            sd_on,
+            soccerdata_adapter.on("whoscored"),
+            soccerdata_adapter.on("fbref"),
+            soccerdata_adapter.on("sofascore"),
+        )
+    ):
+        with st.container(border=True):
+            st.markdown("**soccerdata kapsamı (Understat, WhoScored, FBref, Sofascore)**")
+            sd_windows = list(soccerdata_adapter.WINDOW_OPTIONS)
+            cur_sd_win = sd_cfg.get("window", "Tüm aktif sezon")
+            picked_sd_win = st.selectbox(
+                "soccerdata zaman aralığı",
+                sd_windows,
+                index=sd_windows.index(cur_sd_win) if cur_sd_win in sd_windows else 3,
+                key="sd_window",
+                help="WhoScored, FBref, Understat ve Sofascore yalnızca seçili tarih aralığındaki "
+                "maçları tarar; en güncel maçlar önceliklendirilir.",
+            )
+            if picked_sd_win != cur_sd_win:
+                saved("soccerdata.window", picked_sd_win)
+            if picked_sd_win == "Özel gün aralığı":
+                sd_past = st.number_input(
+                    "Geçmiş gün (soccerdata)",
+                    1,
+                    3650,
+                    int(sd_cfg.get("past_days", 30)),
+                    key="sd_past_days",
+                )
+                if sd_past != sd_cfg.get("past_days", 30):
+                    saved("soccerdata.past_days", int(sd_past))
+            if sd_on:
+                us_keys = list(soccerdata_adapter.UNDERSTAT_LEAGUES)
+                us_default_ids = sd_cfg.get(
+                    "understat_leagues", list(soccerdata_adapter.UNDERSTAT_LEAGUES.values())
+                )
+                us_picked = st.multiselect(
+                    "Understat ligleri (xG)",
+                    us_keys,
+                    default=[k for k in us_keys if soccerdata_adapter.UNDERSTAT_LEAGUES[k] in us_default_ids],
+                    format_func=lambda k: ui.soccerdata_league_label(k, None),
+                    key="understat_leagues",
+                )
+                us_ids = [soccerdata_adapter.UNDERSTAT_LEAGUES[k] for k in us_picked]
+                if us_ids != us_default_ids:
+                    saved("soccerdata.understat_leagues", us_ids)
+            if soccerdata_adapter.on("sofascore"):
+                sf_info = soccerdata_adapter.league_info()
+                sf_default = sd_cfg.get("sofascore_leagues", [203, 39, 140, 78, 135, 61, 2, 3])
+                sf_picked = st.multiselect(
+                    "Sofascore ligleri",
+                    list(sf_info),
+                    default=[k for k, inf in sf_info.items() if inf["id"] in sf_default],
+                    format_func=lambda k: ui.soccerdata_league_label(k, sf_info[k].get("name")),
+                    key="sofascore_leagues",
+                )
+                sf_ids = [sf_info[k]["id"] for k in sf_picked]
+                if sf_ids != sf_default:
+                    saved("soccerdata.sofascore_leagues", sf_ids)
     if (
         soccerdata_adapter.on("whoscored")
         or soccerdata_adapter.on("fbref")
-        or "browser_leagues" in (cfg.get("soccerdata") or {})
+        or "browser_leagues" in sd_cfg
     ):
         with st.container(border=True):
             st.markdown("**Tarayıcı (WhoScored ve FBref)**")
@@ -244,7 +305,6 @@ with tab_src:
                     hide_index=True,
                     width="stretch",
                 )
-            sd_cfg = cfg.get("soccerdata") or {}
             browser_choices = ["", *[b["path"] for b in found_browsers]]
             cur_path = (sd_cfg.get("browser_path") or "").strip()
             if cur_path and cur_path not in browser_choices:

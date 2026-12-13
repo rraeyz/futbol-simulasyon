@@ -87,13 +87,17 @@ def test_browser_scans_respect_scope_limit_and_empty_cache(conn, monkeypatch):
     out = {}
     games = [({"game_id": 1}, a, 1, 2), ({"game_id": 2}, b, 3, 4)]
     selected = sda._browser_candidates(conn, "whoscored", {"id": 39}, games, out)
-    assert [row[1] for row in selected] == [a]
-    sda._record_scan(conn, a, "whoscored", True)
+    # En guncel mac (b: 09-02) once taranir
+    assert [row[1] for row in selected] == [b]
+    sda._record_scan(conn, b, "whoscored", True)
     assert sda._browser_candidates(conn, "whoscored", {"id": 39}, games, {}) == []
     assert sda._browser_candidates(conn, "whoscored", {"id": 204}, games, {}) == []
     assert conn.execute(
-        "SELECT status FROM soccerdata_scans WHERE match_id = ? AND source = 'whoscored'", (a,)
+        "SELECT status FROM soccerdata_scans WHERE match_id = ? AND source = 'whoscored'", (b,)
     ).fetchone()[0] == "scanned_empty"
+    sda.reset_browser_batch()
+    next_sel = sda._browser_candidates(conn, "whoscored", {"id": 39}, games, {})
+    assert [row[1] for row in next_sel] == [a]
 
 
 def test_understat_embedded_json_reader(monkeypatch, tmp_path):

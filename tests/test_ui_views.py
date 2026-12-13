@@ -1,4 +1,4 @@
-"""Adim 6 & 7: 10 sayfalik Streamlit gorunum, yerellestirme ve PyArrow hatasizlik testleri."""
+"""10 sayfalik Streamlit gorunum, yerellestirme ve PyArrow hatasizlik testleri."""
 
 import json
 from datetime import UTC, datetime, timedelta

@@ -1,4 +1,4 @@
-"""Adim 2: Veritabani onarim gocu, cift oyuncu tekillestirmesi ve bilesik indeks testleri."""
+"""Veritabani onarim gocu, cift oyuncu tekillestirmesi ve bilesik indeks testleri."""
 
 from matchsim.db import aliases, repo
 

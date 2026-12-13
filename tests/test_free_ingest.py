@@ -1,4 +1,4 @@
-"""Adim 3: ESPN onbellek muafiyeti, Understat XHR fallback, Sofascore fail-fast ve scanned_empty testleri."""
+"""ESPN onbellek muafiyeti, Understat XHR fallback, Sofascore fail-fast ve scanned_empty testleri."""
 
 import json
 import sys

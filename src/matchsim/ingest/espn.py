@@ -109,7 +109,11 @@ def _date_range(today: date, league: int, cfg: dict) -> tuple[date, date]:
         else 30 if window == "Son 30 gün + gelecek fikstür"
         else int(cfg.get("past_days", 30))
     )
-    future = int(cfg.get("future_days", 14)) if "gelecek fikstür" in window else 0
+    future = (
+        int(cfg.get("future_days", 14))
+        if ("gelecek fikstür" in window or window == "Özel gün aralığı")
+        else 0
+    )
     return today - timedelta(days=max(0, past)), today + timedelta(days=max(0, future))
 
 

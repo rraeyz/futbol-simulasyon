@@ -1,4 +1,4 @@
-"""Adim 4: Kalibrasyon toplam gol koruma, ui.layers siniri, canli 90+ uzatma, kupon tekillestirme, sezon."""
+"""Kalibrasyon toplam gol koruma, ui.layers siniri, canli 90+ uzatma, kupon tekillestirme testleri."""
 
 import numpy as np
 import pytest

@@ -19,7 +19,7 @@ import re
 import shutil
 import sqlite3
 from collections import Counter
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from matchsim import config
@@ -67,6 +67,33 @@ def _use_scanned_empty_cache() -> bool:
     return bool(_cfg().get("scanned_empty_cache", True))
 
 
+WINDOW_OPTIONS = (
+    "Son 7 gün",
+    "Son 30 gün",
+    "Son 90 gün",
+    "Tüm aktif sezon",
+    "Özel gün aralığı",
+)
+
+
+def _date_cutoff(today: date | None = None) -> str | None:
+    """soccerdata tarih araligi ayarina gore ISO baslangic tarihi; 'Tüm aktif sezon' icin None."""
+    cfg = _cfg()
+    window = cfg.get("window", "Tüm aktif sezon")
+    if not window or window == "Tüm aktif sezon":
+        return None
+    base = today or datetime.now(UTC).date()
+    if window == "Son 7 gün":
+        days = 7
+    elif window == "Son 30 gün":
+        days = 30
+    elif window == "Son 90 gün":
+        days = 90
+    else:
+        days = max(0, int(cfg.get("past_days", 30)))
+    return (base - timedelta(days=days)).isoformat()
+
+
 def _browser_candidates(conn: sqlite3.Connection, source: str, info: dict, games: list, out: dict) -> list:
     global _BROWSER_BATCH_USED
     cfg = _cfg()
@@ -74,8 +101,18 @@ def _browser_candidates(conn: sqlite3.Connection, source: str, info: dict, games
         return []
     limit = min(20, max(1, int(cfg.get("browser_batch_limit", 20))))
     use_empty_cache = _use_scanned_empty_cache()
-    selected = []
+    cutoff = _date_cutoff()
+    enriched = []
     for row, match, home, away in games:
+        ko_row = conn.execute("SELECT kickoff_utc FROM matches WHERE id = ?", (match,)).fetchone()
+        ko = ko_row[0] if ko_row else ""
+        if cutoff and ko and ko[:10] < cutoff:
+            continue
+        enriched.append((ko, row, match, home, away))
+    # En guncel maclar oncelikli: browser_batch_limit sezon basinda takilmasin
+    enriched.sort(key=lambda item: item[0], reverse=True)
+    selected = []
+    for _ko, row, match, home, away in enriched:
         if control.should_stop() or _BROWSER_BATCH_USED >= limit:
             break
         empty = (
@@ -414,15 +451,24 @@ def load_understat_xg(conn: sqlite3.Connection) -> dict:
     if not enabled():
         return {}
     s = season_start()
+    allowed_ids = _cfg().get("understat_leagues")
+    selected_leagues = (
+        {k: v for k, v in UNDERSTAT_LEAGUES.items() if v in allowed_ids}
+        if allowed_ids is not None
+        else dict(UNDERSTAT_LEAGUES)
+    )
+    if not selected_leagues:
+        return {"xg": 0, "eslesmeyen": []}
+    cutoff = _date_cutoff()
     df, reader_error = (
-        _call("Understat", "read_schedule", {"leagues": list(UNDERSTAT_LEAGUES), "seasons": s})
+        _call("Understat", "read_schedule", {"leagues": list(selected_leagues), "seasons": s})
         if installed()
         else (None, None)
     )
     if df is None:
         records = []
         errors = []
-        for name in UNDERSTAT_LEAGUES:
+        for name in selected_leagues:
             try:
                 records.extend(_understat_embedded(name, s))
             except Exception as e:
@@ -442,15 +488,17 @@ def load_understat_xg(conn: sqlite3.Connection) -> dict:
                 (lg, s, lg, s),
             )
         ]
-        for lg in UNDERSTAT_LEAGUES.values()
+        for lg in selected_leagues.values()
     }
     processed = 0
     for r in records:
         if control.should_stop():
             break
-        league = UNDERSTAT_LEAGUES.get(r["league"])
+        league = selected_leagues.get(r["league"])
         xg = (_num(r.get("home_xg")), _num(r.get("away_xg")))
         if not teams.get(league) or r.get("is_result") is not True or None in xg:
+            continue
+        if cutoff and str(r.get("date") or "")[:10] < cutoff:
             continue
         ids = [
             _resolve_team(conn, r[k], teams[league], source="understat") for k in ("home_team", "away_team")
@@ -535,6 +583,9 @@ def _check_names(reader: str, out: dict) -> list[str]:
     wanted = [k for k in league_info() if reader in table.get(k, {})]
     if reader in ("WhoScored", "FBref"):
         allowed = set(_cfg().get("browser_leagues", [203, 39, 140, 78, 135, 61, 2, 3]))
+        wanted = [k for k in wanted if league_info()[k]["id"] in allowed]
+    elif reader == "Sofascore" and "sofascore_leagues" in _cfg():
+        allowed = set(_cfg().get("sofascore_leagues") or [])
         wanted = [k for k in wanted if league_info()[k]["id"] in allowed]
     if not wanted:
         return []
@@ -989,6 +1040,7 @@ def load_sofascore(conn: sqlite3.Connection) -> dict:
     if not (on("sofascore") and installed()):
         return {}
     out = {"sonuc": 0, "yeni_mac": 0, "eslesmeyen_takim": [], "hatalar": [], "notlar": []}
+    cutoff = _date_cutoff()
     processed = 0
     for _info, _init, _df, games in _each_league(conn, "Sofascore", "sofascore", out, finished=False):
         if control.should_stop():
@@ -996,6 +1048,8 @@ def load_sofascore(conn: sqlite3.Connection) -> dict:
         for r, match, _, _ in games:
             if control.should_stop():
                 break
+            if cutoff and str(r.get("date") or "")[:10] < cutoff:
+                continue
             hg, ag = _score(r)
             if hg is None or ag is None:
                 continue

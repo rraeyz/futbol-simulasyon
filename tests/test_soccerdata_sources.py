@@ -505,3 +505,52 @@ def test_available_browsers_includes_edge_vivaldi_opera(monkeypatch, tmp_path):
     monkeypatch.setattr(sda.Path, "exists", lambda self: False)
     path_none, msg_none = sda.find_browser()
     assert path_none is None and "Firefox desteklenmez" in msg_none
+
+
+def test_soccerdata_date_window_and_newest_first(conn, monkeypatch):
+    from datetime import date
+
+    sda.reset_browser_batch()
+    monkeypatch.setattr(
+        config,
+        "settings",
+        lambda: {"soccerdata": {"window": "Son 7 gün", "browser_leagues": [203], "browser_batch_limit": 1}},
+    )
+    assert sda._date_cutoff(date(2026, 12, 13)) == "2026-12-06"
+
+    monkeypatch.setattr(
+        config,
+        "settings",
+        lambda: {"soccerdata": {"window": "Özel gün aralığı", "past_days": 14}},
+    )
+    assert sda._date_cutoff(date(2026, 12, 13)) == "2026-11-29"
+
+    # En guncel mac onceligi ve tarih siniri
+    h = conn.execute("INSERT INTO teams (name, country) VALUES ('Takım A', 'Turkey')").lastrowid
+    a = conn.execute("INSERT INTO teams (name, country) VALUES ('Takım B', 'Turkey')").lastrowid
+    m_old, _ = fs.store_match(conn, 203, 2026, "2026-08-20T18:00:00+00:00", h, a, 1, 0, "t")
+    m_mid, _ = fs.store_match(conn, 203, 2026, "2026-12-08T18:00:00+00:00", h, a, 2, 1, "t")
+    m_new, _ = fs.store_match(conn, 203, 2026, "2026-12-12T18:00:00+00:00", h, a, 0, 0, "t")
+    monkeypatch.setattr(
+        config,
+        "settings",
+        lambda: {
+            "soccerdata": {
+                "window": "Özel gün aralığı",
+                "past_days": 30,
+                "browser_leagues": [203],
+                "browser_batch_limit": 1,
+            }
+        },
+    )
+    monkeypatch.setattr(sda, "_date_cutoff", lambda today=None: "2026-11-15")
+    out = {}
+    chosen = sda._browser_candidates(
+        conn,
+        "whoscored",
+        {"id": 203},
+        [({}, m_old, h, a), ({}, m_mid, h, a), ({}, m_new, h, a)],
+        out,
+    )
+    assert [m for _, m, _, _ in chosen] == [m_new]
+    sda.reset_browser_batch()

@@ -30,7 +30,10 @@ Uygulama menüsüne ve masaüstüne **Futbol Maç Simülasyonu** simgesi eklenir
 tarayıcıda açılır. Kaldırmak için: `sh install.sh --uninstall`.
 
 ## Kullanım
-- **Yaklaşan maçlar:** önümüzdeki günlerin maçları kart olarak listelenir; lig seçip karta tıkla.
+- **Yaklaşan ve canlı maçlar:** önümüzdeki günlerin maçları kart olarak listelenir; lig seçip karta tıkla.
+  *Canlı takip* sayfasında oynanan maçların skor, dakika ve kırmızı kart durumuna göre kalan süre simüle edilir.
+- **Keşfet, Takım ve Oyuncu sayfaları:** ülke, kulüp/milli, lig, takım ve tarih filtresiyle fikstür,
+  takım formu/Elo grafiği ve oyuncu istatistikleri incelenir.
 - **Serbest eşleşme:** iki takımı arama kutusundan seç, *Simüle et*. Farklı liglerden takımlar da olur,
   örneğin Galatasaray – Real Madrid ya da Türkiye – İspanya.
 - **Sonuç:** *Özet* (1-X-2, Alt/Üst, KG, adil oranlar), *Derin analiz* (skor ısı haritası, ilk yarı / maç
@@ -71,8 +74,8 @@ Varsayılan olarak her şey **ücretsiz ve anahtarsız** çalışır:
 | [The Odds API](https://the-odds-api.com) (isteğe bağlı, ücretsiz anahtar, aylık 500 kredi) | Süper Lig ve Avrupa kupalarının maç öncesi oranları, Avrupa Ligi / Konferans Ligi fikstürü |
 | [beyondELO](https://beyondelo.com/developers) (isteğe bağlı, ücretsiz anahtar, 100 istek/gün; CC BY 4.0) | Şampiyonlar Ligi, Avrupa Ligi ve Konferans Ligi lig aşaması sonuçları. Veri: beyondELO (https://beyondelo.com), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); değiştirilmeden, takım adları programın takımlarıyla eşleştirilerek kullanılır |
 | [soccerdata](https://github.com/probberechts/soccerdata) → [Understat](https://understat.com) (programla kurulur, Ayarlar'dan açılıp kapatılır) | Premier League, La Liga, Serie A, Bundesliga, Ligue 1 maçlarının xG değerleri (boş alanları doldurur) |
-| [ESPN](https://www.espn.com) (anahtarsız, Ayarlar'dan açılıp kapatılır) | 20 lig (Süper Lig, TFF 1. Lig, büyük 5 lig ve ikinci ligleri, Hollanda, Portekiz, Belçika, İskoçya, Yunanistan, Brezilya, ABD, Arjantin) ve ŞL/AL/KL maçlarının ilk 11'i, yedekleri ve oyuncu istatistiği (gol, asist, şut, kart, dakika); yalnızca eksik olanı doldurur |
-| [WhoScored](https://www.whoscored.com), [FBref](https://fbref.com), [Sofascore](https://www.sofascore.com) — soccerdata ile (programla kurulur, her biri Ayarlar'dan açılıp kapatılır; WhoScored ve FBref için bilgisayarda Chrome ya da Brave gerekir) | 25 turnuva (Süper Lig, TFF 1. Lig, büyük ligler ve ikinci ligleri, Hollanda, Portekiz, Belçika, İskoçya, Yunanistan, Brezilya, MLS, Arjantin, Şampiyonlar/Avrupa/Konferans Ligi, Dünya Kupası, Uluslar Ligi): ilk 11, oyuncu puanı, dakika, gol, asist, şut, kart, oyuncu xG'si, eksik skorlar; API-Football verisindeki boş alanları da doldurur |
+| [ESPN](https://www.espn.com) (anahtarsız, Ayarlar'dan lig ve tarih aralığı seçilir) | 23 turnuva (Süper Lig, TFF 1. Lig, büyük 5 lig ve ikinci ligleri, Hollanda, Portekiz, Belçika, İskoçya, Yunanistan, Brezilya, ABD, Arjantin, ŞL/AL/KL): ilk 11, yedekler ve oyuncu istatistiği; yalnızca eksik olanı doldurur |
+| [WhoScored](https://www.whoscored.com), [FBref](https://fbref.com), [Sofascore](https://www.sofascore.com) — soccerdata ile (programla kurulur, her biri Ayarlar'dan lig ve tarih aralığıyla yönetilir; WhoScored ve FBref için Chromium tabanlı bir tarayıcı gerekir: Edge, Chrome, Chromium, Brave, Vivaldi veya Opera) | 25 turnuva (Süper Lig, TFF 1. Lig, büyük ligler ve ikinci ligleri, Hollanda, Portekiz, Belçika, İskoçya, Yunanistan, Brezilya, MLS, Arjantin, Şampiyonlar/Avrupa/Konferans Ligi, Dünya Kupası, Uluslar Ligi): ilk 11, oyuncu puanı, dakika, gol, asist, şut, kart, oyuncu xG'si, eksik skorlar; API-Football verisindeki boş alanları da doldurur |
 | [API-Football](https://www.api-football.com) (isteğe bağlı, ücretsiz plan 100 istek/gün) | Resmi 11, sakat/cezalı listesi, oyuncu istatistiği (kadro katmanı), maç öncesi oranlar, logolar |
 | [Anthropic](https://console.anthropic.com) / OpenAI (isteğe bağlı, ücretli) | Yalnızca maç önü yazısı; olasılık hesabına karışmaz |
 | [Google Gemini](https://aistudio.google.com) (isteğe bağlı, ücretsiz katmanı var) | Yalnızca maç önü yazısı; ücretsiz katmanda gönderilen tahmin özeti Google tarafından ürün geliştirmede kullanılabilir |
