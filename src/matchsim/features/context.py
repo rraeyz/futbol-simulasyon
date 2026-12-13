@@ -178,7 +178,8 @@ def _run_grid_ablation(data: list[tuple], min_matches: int) -> dict:
             vals.append(metrics.rps([k["1"], k["X"], k["2"]], o))
         return float(np.mean(vals))
 
-    grid_rest = (-0.015, -0.01, -0.005, 0.0, 0.005, 0.01, 0.015, 0.02)
+    # Fiziksel kisit: daha cok dinlenmek takimi zayiflatamaz (negatif katsayi guclu takim secim yanliligidir)
+    grid_rest = (0.0, 0.005, 0.01, 0.015, 0.02)
     grid_eu = (0.0, 0.02, 0.04, 0.06)
     best_r, best_e = min(
         ((br, be) for br in grid_rest for be in grid_eu),

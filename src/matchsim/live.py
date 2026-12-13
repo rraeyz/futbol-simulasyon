@@ -27,7 +27,7 @@ from matchsim.sim import analytic, montecarlo
 
 log = logging.getLogger("matchsim.live")
 _LAST_ESPN_LIVE_REQ = 0.0
-ESPN_LIVE_MIN_INTERVAL = 1.0
+ESPN_LIVE_MIN_INTERVAL = 0.35
 
 
 def parse_clock_detail(status: dict) -> dict:
@@ -200,9 +200,15 @@ def fetch_espn_live(
             if delay > 0:
                 time.sleep(delay)
         try:
-            resp = requests.get(url, headers=espn.HEADERS, timeout=15)
+            resp = requests.get(url, headers=espn.HEADERS, timeout=(6, 12))
             _LAST_ESPN_LIVE_REQ = time.monotonic()
             if not resp.ok:
+                if resp.status_code in (403, 429):
+                    errors.append(
+                        f"ESPN geçici erişim/hız sınırı (HTTP {resp.status_code}) döndürdü; "
+                        "kalan ligler atlandı. Birkaç dakika sonra tekrar deneyin."
+                    )
+                    break
                 errors.append(f"ESPN {code}: HTTP {resp.status_code}")
                 continue
             board = resp.json()

@@ -437,32 +437,51 @@ with tab_src:
             if pick and pick != current and st.button("Sırayı kaydet", key=f"save_{dtype}"):
                 saved(f"routing.{dtype}", pick)
 
-    job = scheduler.free_job_status()
-    start_col, stop_col = st.columns(2)
-    if start_col.button("Verileri şimdi güncelle", disabled=job["running"], type="primary"):
-        scheduler.start_free_job()
-        st.rerun()
-    if stop_col.button("Güncellemeyi durdur", disabled=not job["running"]):
-        scheduler.stop_free_job()
-        st.info("Durdurma isteği gönderildi; tamamlanan kayıtlar SQLite'a yazılıyor.")
-    if job["running"]:
-        st.info("Veri güncellemesi çalışıyor. Durdurmak isterseniz yanındaki düğmeyi kullanın.")
-        import time
+    @st.fragment(run_every=2)
+    def _free_update_panel() -> None:
+        job = scheduler.free_job_status()
+        start_col, stop_col = st.columns(2)
+        if start_col.button(
+            "Verileri şimdi güncelle", disabled=job["running"], type="primary", key="btn_start_free_upd"
+        ):
+            scheduler.start_free_job()
+            st.rerun(scope="fragment")
+        if stop_col.button(
+            "Güncellemeyi durdur",
+            disabled=(not job["running"]) or bool(job.get("stopping")),
+            key="btn_stop_free_upd",
+        ):
+            scheduler.stop_free_job()
+            st.rerun(scope="fragment")
+        if job["running"]:
+            if job.get("stopping"):
+                st.warning(
+                    "⏹️ Durdurma isteği alındı; aktif istek bitince duracak ve alınan kayıtlar SQLite'a "
+                    "yazılacak…"
+                )
+            else:
+                idx = int(job.get("step_index") or 0)
+                tot = max(1, int(job.get("step_total") or 13))
+                step = job.get("step") or "Hazırlanıyor…"
+                st.progress(min(1.0, idx / tot), text=f"Güncelleniyor ({idx}/{tot}): {step}")
+            return
+        if job["error"]:
+            st.error(job["error"])
+        if job["report"]:
+            rep = job["report"]
+            if rep.get("stopped"):
+                st.warning(f"⏹️ {rep['stopped']}")
+            errors, warnings = scheduler.problems(rep)
+            for msg in errors:
+                st.error(msg)
+            for msg in warnings[:20]:
+                st.caption(msg)
+            failed = {e.split(":")[0] for e in errors}
+            done_steps = [k for k in rep if k not in failed and k != "stopped"]
+            if done_steps:
+                st.success(f"Güncellendi: {', '.join(done_steps)}")
 
-        time.sleep(0.5)
-        st.rerun()
-    if job["error"]:
-        st.error(job["error"])
-    if job["report"]:
-        rep = job["report"]
-        errors, warnings = scheduler.problems(rep)
-        for msg in errors:
-            st.error(msg)
-        for msg in warnings[:20]:
-            st.caption(msg)
-        failed = {e.split(":")[0] for e in errors}
-        if len(failed) < len(rep):
-            st.success(f"Güncellendi: {', '.join(k for k in rep if k not in failed)}")
+    _free_update_panel()
 
 # --- Simulasyon ---------------------------------------------------------------------------------
 with tab_sim:

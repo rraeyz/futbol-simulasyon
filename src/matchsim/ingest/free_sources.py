@@ -99,13 +99,16 @@ def _get_with_pool(conn: sqlite3.Connection, source: str, url: str, headers=None
         if key:
             u = url.replace(primary, key)
             h = {k: v.replace(primary, key) for k, v in (headers or {}).items()}
+        if control.should_stop():
+            raise InterruptedError("Durdurma isteği alındı")
         conn.commit()  # yazma kilidi ag beklenirken tutulmasin (arayuz ayni veritabanini okuyor)
         if source == "espn":
             delay = 1 - (time.monotonic() - _LAST_SOURCE_REQUEST.get(source, 0))
             if delay > 0:
-                time.sleep(delay)
+                if control.wait_stop(delay):
+                    raise InterruptedError("Durdurma isteği alındı")
         try:
-            resp = requests.get(u, headers=h, timeout=60)
+            resp = requests.get(u, headers=h, timeout=(8, 20))
             _LAST_SOURCE_REQUEST[source] = time.monotonic()
         except requests.exceptions.SSLError as e:
             raise RuntimeError(_ssl_hint(source, url)) from e
@@ -272,7 +275,16 @@ def _store_closing(conn, match_id: int, kickoff: str, row: dict) -> None:
 def _load_rows(conn, rows: list[dict], league: int, country: str, season_of, src_name: str) -> dict:
     source = "football_data_uk"
     out = {"new": 0, "known": 0}
-    processed = 0
+    team_cache: dict[str, int] = {}
+    existing: set[tuple[str, int, int]] = {
+        (r[0][:10], r[1], r[2])
+        for r in conn.execute(
+            "SELECT kickoff_utc, home_team_id, away_team_id FROM matches"
+            " WHERE competition = ? AND source = 'football_data_uk' AND home_goals IS NOT NULL",
+            (league,),
+        )
+    }
+    dirty = 0
     for r in rows:
         if control.should_stop():
             break
@@ -284,8 +296,16 @@ def _load_rows(conn, rows: list[dict], league: int, country: str, season_of, src
         if season is None:
             continue
         kickoff = _kickoff(r["Date"], r.get("Time"))
-        home = aliases.find_or_create(conn, source, home_name, home_name, country)
-        away = aliases.find_or_create(conn, source, away_name, away_name, country)
+        home = team_cache.get(home_name)
+        if home is None:
+            home = team_cache[home_name] = aliases.find_or_create(conn, source, home_name, home_name, country)
+        away = team_cache.get(away_name)
+        if away is None:
+            away = team_cache[away_name] = aliases.find_or_create(conn, source, away_name, away_name, country)
+        sig = (kickoff[:10], home, away)
+        if sig in existing:
+            out["known"] += 1
+            continue
         mid, new = store_match(
             conn,
             league,
@@ -300,11 +320,14 @@ def _load_rows(conn, rows: list[dict], league: int, country: str, season_of, src
             stats={k: _int(r.get(c)) for k, c in STATS.items()},
         )
         _store_closing(conn, mid, kickoff, r)
+        existing.add(sig)
         out["new" if new else "known"] += 1
-        processed += 1
-        if processed % 10 == 0:
+        dirty += 1
+        if dirty >= 200:
             conn.commit()
-    conn.commit()
+            dirty = 0
+    if dirty:
+        conn.commit()
     return out
 
 
@@ -314,13 +337,14 @@ def load_football_data_uk(conn: sqlite3.Connection, only: set[int] | None = None
     current = season_start()
     first = current - cfg["seasons_back"]
     report = {}
+    ssl_fails = 0
     for code, (league, country, title) in cfg["divisions"].items():
-        if control.should_stop():
+        if control.should_stop() or ssl_fails >= 2:
             break
         if only and league not in only:
             continue
         for season in range(first, current + 1):
-            if control.should_stop():
+            if control.should_stop() or ssl_fails >= 2:
                 break
             yy = f"{season % 100:02d}{(season + 1) % 100:02d}"
             try:
@@ -331,10 +355,15 @@ def load_football_data_uk(conn: sqlite3.Connection, only: set[int] | None = None
                     conn,
                     "football_data_uk",
                 )
+            except InterruptedError:
+                break
             except Exception as e:
                 log.warning("football-data.co.uk %s %s alinamadi: %s", code, yy, e)
                 report.setdefault("hatalar", []).append(f"{code}-{season}: {e}")
+                if "güvenli bağlantı" in str(e) or "web sayfası geldi" in str(e):
+                    ssl_fails += 1
                 continue
+            ssl_fails = 0
             rows = list(csv.DictReader(io.StringIO(text)))
             if not rows:
                 continue
@@ -342,7 +371,7 @@ def load_football_data_uk(conn: sqlite3.Connection, only: set[int] | None = None
             r = _load_rows(conn, rows, league, country, lambda _r, s=season: s, code)
             report[f"{code}-{season}"] = r["new"]
     for code, (league, country, title) in cfg.get("extra", {}).items():
-        if control.should_stop():
+        if control.should_stop() or ssl_fails >= 2:
             break
         if only and league not in only:
             continue
@@ -350,10 +379,15 @@ def load_football_data_uk(conn: sqlite3.Connection, only: set[int] | None = None
             text = _download(
                 f"{FD_BASE}/new/{code}.csv", f"{code}.csv", cfg["refresh_hours"], conn, "football_data_uk"
             )
+        except InterruptedError:
+            break
         except Exception as e:
             log.warning("football-data.co.uk %s alinamadi: %s", code, e)
             report.setdefault("hatalar", []).append(f"{code}: {e}")
+            if "güvenli bağlantı" in str(e) or "web sayfası geldi" in str(e):
+                ssl_fails += 1
             continue
+        ssl_fails = 0
         rows = list(csv.DictReader(io.StringIO(text)))
         if not rows:
             continue
@@ -369,20 +403,42 @@ def load_football_data_uk(conn: sqlite3.Connection, only: set[int] | None = None
 
 
 def load_international(conn: sqlite3.Connection) -> dict:
+    if control.should_stop():
+        return {"new": 0, "known": 0}
     cfg = config.settings()["free_sources"]["international"]
     text = _download(INTL_URL, "results.csv", 12, conn, "intl")
     for lid, name in OWN_LEAGUES.items():
         _ensure_league(conn, lid, name, "World", season_start())
+    # Mevcut milli maclari ve takim adlarini bellege al: 33 bin bilindik satirda binlerce fsync yapma
+    team_cache: dict[str, int] = dict(
+        conn.execute("SELECT source_key, team_id FROM team_aliases WHERE source = 'intl'").fetchall()
+    )
+    existing: set[tuple[str, int, int]] = {
+        (r[0][:10], r[1], r[2])
+        for r in conn.execute(
+            "SELECT kickoff_utc, home_team_id, away_team_id FROM matches"
+            " WHERE source = 'intl' AND home_goals IS NOT NULL"
+        )
+    }
     out = {"new": 0, "known": 0}
-    processed = 0
+    dirty = 0
     for r in csv.DictReader(io.StringIO(text)):
         if control.should_stop():
             break
         if r["date"] < cfg["since"] or r["home_score"] in ("", "NA") or r["away_score"] in ("", "NA"):
             continue
+        hname, aname = r["home_team"], r["away_team"]
+        home = team_cache.get(hname)
+        if home is None:
+            home = team_cache[hname] = aliases.find_or_create(conn, "intl", hname, hname, None, national=True)
+        away = team_cache.get(aname)
+        if away is None:
+            away = team_cache[aname] = aliases.find_or_create(conn, "intl", aname, aname, None, national=True)
+        sig = (r["date"][:10], home, away)
+        if sig in existing:
+            out["known"] += 1
+            continue
         comp = TOURNAMENTS.get(r["tournament"], 9000)
-        home = aliases.find_or_create(conn, "intl", r["home_team"], r["home_team"], None, national=True)
-        away = aliases.find_or_create(conn, "intl", r["away_team"], r["away_team"], None, national=True)
         _, new = store_match(
             conn,
             comp,
@@ -396,10 +452,12 @@ def load_international(conn: sqlite3.Connection) -> dict:
             neutral=r["neutral"].upper() == "TRUE",
             round_=r["tournament"],
         )
+        existing.add(sig)
         out["new" if new else "known"] += 1
-        processed += 1
-        if processed % 10 == 0:
+        dirty += 1
+        if dirty >= 500:
             conn.commit()
+            dirty = 0
     conn.commit()
     log.info("milli maclar: %s", out)
     return out
@@ -407,13 +465,17 @@ def load_international(conn: sqlite3.Connection) -> dict:
 
 def load_fixtures(conn: sqlite3.Connection) -> int:
     """Onumuzdeki gunlerin maclari (football-data.co.uk haftalik fikstur dosyalari); API gerekmez."""
+    if control.should_stop():
+        return 0
     cfg = config.settings()["free_sources"]["football_data_uk"]
     by_country = {country: league for league, country, _ in cfg.get("extra", {}).values()}
     n = 0
     files = (("fixtures.csv", "fixtures.csv"), ("new_league_fixtures.csv", "new_fixtures.csv"))
     for path, name in files:
+        if control.should_stop():
+            break
         text = _download(f"{FD_BASE}/{path}", name, 6, conn, "football_data_uk")
-        processed = 0
+        dirty = 0
         for r in csv.DictReader(io.StringIO(text)):
             if control.should_stop():
                 break
@@ -435,9 +497,10 @@ def load_fixtures(conn: sqlite3.Connection) -> int:
                     (league, season_start(), kickoff, home, away),
                 )
                 n += 1
-            processed += 1
-            if processed % 10 == 0:
-                conn.commit()
+                dirty += 1
+                if dirty >= 100:
+                    conn.commit()
+                    dirty = 0
     conn.commit()
     log.info("fikstur: %s yeni mac", n)
     return n
@@ -548,6 +611,8 @@ def _link_fdorg_teams(conn: sqlite3.Connection, headers: dict) -> int:
     """
     linked, season = 0, season_start()
     for code, league in FDORG_TEAM_LISTS.items():
+        if control.should_stop():
+            break
         known = [
             r[0]
             for r in conn.execute(
@@ -560,7 +625,8 @@ def _link_fdorg_teams(conn: sqlite3.Connection, headers: dict) -> int:
             continue
         cached = config.RAW_DIR / "football_data_org" / f"{code}_teams.json"
         if not cached.exists() or time.time() - cached.stat().st_mtime > 7 * 24 * 3600:
-            time.sleep(6.5)  # ucretsiz sinir dakikada 10 istek
+            if control.wait_stop(6.5):  # ucretsiz sinir dakikada 10 istek; durdurma sinyali hemen uyandirir
+                break
         teams = json.loads(
             _download(
                 f"{FDORG_BASE}/competitions/{code}/teams",

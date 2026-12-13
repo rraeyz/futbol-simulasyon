@@ -1,12 +1,14 @@
 """Analitik mod: lambda'lardan Dixon-Coles skor matrisi (0-10 x 0-10) ve tum pazarlar."""
 
 import numpy as np
+from scipy.special import gammaln
 from scipy.stats import poisson
 
 from matchsim.model.dixon_coles import tau
 
 MAX_GOALS = 10
 GOALS = np.arange(MAX_GOALS + 1)
+_LOG_FACT = gammaln(GOALS + 1)
 _GH_X, _GH_W = np.polynomial.hermite.hermgauss(5)
 _GH_Z = np.sqrt(2.0) * _GH_X
 _GH_P = _GH_W / np.sqrt(np.pi)
@@ -17,6 +19,22 @@ def score_matrix(lh: float, la: float, rho: float = 0.0) -> np.ndarray:
     x, y = np.meshgrid(GOALS, GOALS, indexing="ij")
     m *= tau(x, y, np.full_like(m, lh), np.full_like(m, la), rho)
     return m / m.sum()
+
+
+def score_matrices_batch(lh: np.ndarray, la: np.ndarray, rho: float = 0.0) -> np.ndarray:
+    """Vektorize N adet (11x11) Dixon-Coles skor matrisi; saf NumPy, scipy dongusunden ~30x hizli."""
+    lh = np.maximum(np.asarray(lh, float), 1e-6)
+    la = np.maximum(np.asarray(la, float), 1e-6)
+    ph = np.exp(GOALS[None, :] * np.log(lh[:, None]) - lh[:, None] - _LOG_FACT[None, :])
+    pa = np.exp(GOALS[None, :] * np.log(la[:, None]) - la[:, None] - _LOG_FACT[None, :])
+    m = ph[:, :, None] * pa[:, None, :]
+    if rho != 0.0:
+        m[:, 0, 0] *= np.maximum(1.0 - lh * la * rho, 0.0)
+        m[:, 0, 1] *= np.maximum(1.0 + lh * rho, 0.0)
+        m[:, 1, 0] *= np.maximum(1.0 + la * rho, 0.0)
+        m[:, 1, 1] *= max(1.0 - rho, 0.0)
+    s = m.sum(axis=(1, 2), keepdims=True)
+    return np.divide(m, s, out=m, where=s > 0)
 
 
 def tier_lambda_sd(tiers: dict | None, method: str = "") -> tuple[float, float]:
@@ -35,11 +53,7 @@ def tier_lambda_sd(tiers: dict | None, method: str = "") -> tuple[float, float]:
 def score_matrix_uncertain(
     lh: float, la: float, rho: float = 0.0, sd_h: float = 0.0, sd_a: float = 0.0
 ) -> np.ndarray:
-    """Parametre belirsizligini (log-normal lambda) 5 noktali Gauss-Hermite ile analitik entegre eder.
-
-    Beklenen gol ortalamasi korunur (exp(-sd^2/2 + sd*z)); verisi zayif (Kademe C/M) veya ligler arasi
-    maclarda asiri emin olasiliklar yumusar ve beraberlik olasiligi gercekci banda gelir.
-    """
+    """Parametre belirsizligini (log-normal lambda) 5 noktali Gauss-Hermite ile vektorize entegre eder."""
     if sd_h <= 1e-9 and sd_a <= 1e-9:
         return score_matrix(lh, la, rho)
     lh_nodes = (
@@ -50,10 +64,10 @@ def score_matrix_uncertain(
     )
     wh = _GH_P if sd_h > 1e-9 else np.array([1.0])
     wa = _GH_P if sd_a > 1e-9 else np.array([1.0])
-    out = np.zeros((MAX_GOALS + 1, MAX_GOALS + 1), dtype=float)
-    for lhi, wi in zip(lh_nodes, wh, strict=True):
-        for laj, wj in zip(la_nodes, wa, strict=True):
-            out += (wi * wj) * score_matrix(float(lhi), float(laj), rho)
+    gh, ga = np.meshgrid(lh_nodes, la_nodes, indexing="ij")
+    gw = np.outer(wh, wa).ravel()
+    mats = score_matrices_batch(gh.ravel(), ga.ravel(), rho)
+    out = np.tensordot(gw, mats, axes=([0], [0]))
     s = float(out.sum())
     return out / s if s > 0 else score_matrix(lh, la, rho)
 

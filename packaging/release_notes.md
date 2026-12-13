@@ -1,24 +1,20 @@
-## Futbol Maç Simülasyonu v0.10.0
+## Futbol Maç Simülasyonu v0.10.1
 
 > **Bu bir bahis tavsiyesi değildir.** Program olasılık ve senaryo hesaplar; hiçbir spor sonucu önceden bilinemez.
 
-### Öne Çıkan Yenilikler
+### Hız, Kararlılık ve Canlı Takip İyileştirmeleri
 
-#### Model, Belirsizlik ve Kalibrasyon
-- **Analitik parametre belirsizliği entegrasyonu:** Veri kademesine (`A/B/C/M`) ve model yöntemine göre log-normal $\lambda$ belirsizliği 5 noktalı Gauss-Hermite yöntemiyle skor matrisine analitik olarak entegre edildi; verisi zayıf veya ligler arası maçlarda aşırı emin olasılıklar yumuşar.
-- **Elo köprüsü alt-lig / kupa sönümlemesi:** Farklı ligden gelen kupa veya yeni yükselen takımların alt ligdeki yüksek hücum/savunma oranları lig farkına göre sönümlenerek toplam gol şişmesi önlendi ve beraberlik katsayısı ($\rho = -0{,}08$) gerçekçi banda çekildi.
-- **Ayrıntılı pazar kalibrasyonu ve yüksek güven denetimi:** Performans sayfasına **2,5 Üst Brier**, **Çifte Şans 12 Brier** ve `%60–70 / %70–80 / %80–90 / %90+` dilimlerinde model tahmini vs. gerçekleşen isabet denetimi (aşırı güven uyarılı) eklendi.
-- **Katman 3 — Bağlam faktörleri ve Open-Meteo:** Dinlenme günü farkı, son 4 günde Avrupa maçı bayrağı, stadyum koordinatından deplasman mesafesi/rakım ve ücretsiz **Open-Meteo** maç saati hava durumu eklendi; bağlam ablasyonu Performans sayfasında şeffaf biçimde raporlanır.
-
-#### Çoklu Maç Olasılık Senaryosu ve Veri Kaynakları
-- **Çoklu maç senaryosu reformu:** Pazar çeşitliliği sınırı (aynı pazardan en fazla 1–3 seçim, varsayılan 2), yüksek belirsizlikli maç filtresi (Kademe M, farklı lig/kupa, az maçlı takımlar) ve 4+ maçlık kombinelerde bileşik olasılık/marj uyarısı eklendi.
-- **ESPN ve `soccerdata` tam kapsam kontrolü:** ESPN özel tarih aralığı `future_days` hatası düzeltildi; **WhoScored, FBref, Understat (Rusya dahil 6 lig) ve Sofascore** için Ayarlar'a zaman aralığı, en güncel maç önceliği ve hızlı lig preset düğmeleri eklendi.
-- **Süper Lig oyuncu şut vekili xG:** Gerçek xG'si bulunmayan liglerdeki oyuncular için şut/isabetli şut tabanlı şeffaf `~xG (vekil)` sütunu eklendi.
-
-#### Tasarım, Arayüz ve Paylaşılabilir Çıktılar
-- **Modüler arayüz ve 3 adımlı ilk kurulum (onboarding):** `maclar.py` alt bileşenlere (`app/components/`) ayrıldı; boş veritabanında ana ekranda 3 adımlı hızlı başlangıç rehberi açılır.
-- **Özet kartlarında %80 güven aralığı ve hızlı kadro senaryoları:** 1-X-2, 2,5 Üst ve KG kartlarında %80 güven bandı gösterilir; kadro editörüne **Forvet yok / Kaleci yok / Rotasyon / Sıfırla** tek tık düğmeleri eklendi.
-- **Paylaşılabilir analiz kartı ve açık karneler:** Maç ekranında **SVG analiz kartı** ve **Markdown özeti**, Sezon sayfasında **Markdown/CSV raporu**, Performans sayfasında **Açık Performans Karnesi (Markdown)** tek tıkla indirilebilir.
+- **Veri güncellemesi 100 kata kadar hızlandırıldı:** `load_international` (33.000+ milli maç) ve `football-data.co.uk` yükleyicisinde her 10 bilindik satırda yapılan gereksiz SQLite disk `commit` (fsync) fırtınası kaldırıldı; mevcut kayıtlar bellek kümesiyle anında atlanır, SSL/DNS engeli algılandığında 2 hatada hızlı durur.
+- **"Güncellemeyi durdur" düğmesi düzeltildi:**
+  - `Ayarlar → Veri kaynakları` güncelleme çubuğu `@st.fragment(run_every=2)` içine alındı (artık tüm sayfayı 0,5 saniyede bir yeniden yükleyip dondurmuyor).
+  - İptal sinyali ağ beklemelerini (`wait_stop`) ve `football-data.org` uyku döngülerini anında keser; durdurulurken adım bilgisi ve **"Durduruluyor…"** uyarısı kalıcı olarak görünür.
+- **Genel arayüz ve simülasyon hızı:** `score_matrix_uncertain` ve `%80 güven aralığı` (`prob_ranges`) saf NumPy matris operasyonlarıyla vektörize edilerek ~30× hızlandırıldı.
+- **Canlı takip sayfası yenilendi:**
+  - Üste **Lig filtresi** (varsayılan: Tümü; belirli lig seçildiğinde ESPN'den yalnızca o ligler çekilir), **Durum filtresi** (`Tümü / Canlı / Başlayacak / Biten`) ve **Takım arama** eklendi.
+  - **"Canlı simüle et"** artık sayfanın en altında kaybolmak yerine **tam ekran canlı maç detay görünümüne** giriyor (büyük skorboard, 1-X-2 kartları, skor/alt-üst tabloları, olasılık grafiği, tek maç yenileme ve **"Ya şimdi gol/kırmızı kart olursa?"** anlık senaryosu).
+  - `Otomatik yenile` açıkken düğme tıklamalarının tüm ligleri baştan çekip ekranı dondurma hatası giderildi.
+  - ESPN `HTTP 403/429` hız sınırında 8 ayrı uyarı yerine ilk hatada durup tek açıklayıcı mesaj gösterme eklendi.
+- **Bağlam katmanı ablasyonu:** Gerçek 3.279 maçlık kayan pencere ölçümü (`config/context_coefficients.yaml`) ve Performans sayfasına tek tık **"Geçmiş veride bağlam ablasyonunu ölç"** düğmesi eklendi (fiziksel yön kısıtlı).
 
 ---
 
@@ -38,5 +34,5 @@ Kaldırmak için: `sh install.sh --uninstall`.
 ---
 
 ### Doğrulama
-- `ruff check .` temiz, `pytest` (253 geçti, 6 ağ testi anahtar yoksa atlandı).
-- GitHub Actions `CI` (`ubuntu-latest` + `windows-latest`) ve canlı tarayıcı arayüz doğrulaması tamamlandı.
+- `ruff check .` temiz, `pytest` (255 geçti, 6 ağ testi anahtar yoksa atlandı).
+- GitHub Actions `CI` (`ubuntu-latest` + `windows-latest`) ve canlı tarayıcı doğrulaması tamamlandı.

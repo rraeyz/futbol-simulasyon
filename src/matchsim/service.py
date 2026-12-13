@@ -171,27 +171,30 @@ def analyse(p: Prediction, match_type: str) -> dict:
     return out
 
 
-def prob_ranges(res: dict, n: int = 300) -> dict[str, tuple[float, float]]:
-    """%80 olasilik araliklari: beklenen gol kademe belirsizligiyle (log-normal) yeniden cekilir."""
+def prob_ranges(res: dict, n: int = 200) -> dict[str, tuple[float, float]]:
+    """%80 olasilik araliklari: vektorize log-normal lambda orneklemesi (~30x hizli)."""
     sd_h, sd_a = analytic.tier_lambda_sd(res.get("tiers"), res.get("method", ""))
     rng = np.random.default_rng(res["seed"])
     lh = res["lambda_home"] * rng.lognormal(-sd_h * sd_h / 2, sd_h, n)
     la = res["lambda_away"] * rng.lognormal(-sd_a * sd_a / 2, sd_a, n)
+    mats = analytic.score_matrices_batch(lh, la, res["rho"])
+    cal = calibration.status()
+    if cal and cal.get("active") and cal.get("a", 1.0) != 1.0:
+        mats = np.stack([calibration.power(m, cal["a"]) for m in mats])
     x, y = np.meshgrid(analytic.GOALS, analytic.GOALS, indexing="ij")
-    vals = {"1": [], "X": [], "2": [], "ust25": [], "kg": [], "dc12": []}
-    for a, b in zip(lh, la, strict=True):
-        m = calibration.apply(analytic.score_matrix(a, b, res["rho"]))
-        m = m / m.sum()
-        for k, mask in (
-            ("1", x > y),
-            ("X", x == y),
-            ("2", x < y),
-            ("ust25", x + y > 2),
-            ("kg", (x > 0) & (y > 0)),
-            ("dc12", x != y),
-        ):
-            vals[k].append(m[mask].sum())
-    return {k: (float(np.percentile(v, 10)), float(np.percentile(v, 90))) for k, v in vals.items()}
+    masks = {
+        "1": x > y,
+        "X": x == y,
+        "2": x < y,
+        "ust25": x + y > 2,
+        "kg": (x > 0) & (y > 0),
+        "dc12": x != y,
+    }
+    out = {}
+    for k, mask in masks.items():
+        v = mats[:, mask].sum(axis=1)
+        out[k] = (float(np.percentile(v, 10)), float(np.percentile(v, 90)))
+    return out
 
 
 PRECOMPUTE_LEAGUES = [203, 39, 140, 135, 78, 61]  # Super Lig + buyuk 5 lig

@@ -195,3 +195,42 @@ def test_context_coefficients_adjust_and_espn_403_fail_fast(conn, monkeypatch):
     rep = espn.load_lineups(conn, date(2026, 12, 12))
     assert calls["n"] == 1
     assert any("403/429" in err for err in rep["hatalar"])
+
+
+def test_live_espn_403_fail_fast_and_batch_matrix_matches_scalar(conn, monkeypatch):
+    import numpy as np
+
+    from matchsim import live
+    from matchsim.ingest import control
+
+    # live.fetch_espn_live 403'te ilk istekte durur (8 ayri uyari basmaz)
+    hits = {"n": 0}
+
+    class Resp403:
+        ok = False
+        status_code = 403
+
+    def fake_get(*args, **kwargs):
+        hits["n"] += 1
+        return Resp403()
+
+    monkeypatch.setattr(live.requests, "get", fake_get)
+    monkeypatch.setattr(live, "ESPN_LIVE_MIN_INTERVAL", 0.0)
+    items, errs = live.fetch_espn_live(conn, leagues=["tur.1", "eng.1", "esp.1", "ita.1"])
+    assert items == []
+    assert hits["n"] == 1
+    assert len(errs) == 1 and "403" in errs[0]
+
+    # score_matrices_batch ile scalar score_matrix birebir ayni
+    lh = np.array([1.7, 0.9, 2.4])
+    la = np.array([1.1, 1.3, 0.6])
+    batch = analytic.score_matrices_batch(lh, la, -0.08)
+    for i in range(3):
+        expected = analytic.score_matrix(float(lh[i]), float(la[i]), -0.08)
+        np.testing.assert_allclose(batch[i], expected, atol=1e-9)
+
+    # control.wait_stop durdurma sinyaliyle aninda True doner
+    control.reset_stop()
+    control.request_stop()
+    assert control.wait_stop(5.0) is True
+    control.reset_stop()

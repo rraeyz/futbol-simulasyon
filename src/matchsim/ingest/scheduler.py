@@ -26,7 +26,15 @@ LAST_FREE_JOB = config.DATA_DIR / "son_ucretsiz_guncelleme.json"
 log = logging.getLogger("matchsim.collector")
 FINISHED = store.FINISHED
 _free_job_lock = threading.Lock()
-_free_job_state = {"running": False, "report": None, "error": None}
+_free_job_state = {
+    "running": False,
+    "stopping": False,
+    "step": "",
+    "step_index": 0,
+    "step_total": 13,
+    "report": None,
+    "error": None,
+}
 
 
 def prematch_job(conn: sqlite3.Connection, api: ApiFootball, fixture_api_id: int) -> None:
@@ -156,27 +164,32 @@ def free_job(conn: sqlite3.Connection) -> dict:
         control.reset_stop()
     soccerdata_adapter.reset_browser_batch()
     report = {}
-    for name, fn in (
-        ("kulup", free_sources.load_football_data_uk),
-        ("milli", free_sources.load_international),
-        ("fikstur", free_sources.load_fixtures),
-        ("sampiyonlar_ligi", free_sources.load_football_data_org),  # anahtar yoksa bos doner
-        ("oranlar", free_sources.load_odds_api),  # UEFA fiksturu + mac oncesi oranlar; anahtar yoksa bos
-        ("uefa_sonuclari", free_sources.load_odds_scores),  # yalnizca sonucu eksik mac varsa (2 kredi)
-        ("beyondelo", free_sources.load_beyondelo),  # UEFA lig asamasi sonuclari; anahtar yoksa bos
-        ("understat_xg", soccerdata_adapter.load_understat_xg),  # istege bagli; kapaliysa bos
-        # yedek kadrolar oncelik sirasiyla: once WhoScored, sonra FBref, en son ESPN (ingest/backup.py)
-        ("whoscored", soccerdata_adapter.load_whoscored),  # istege bagli; kapaliysa bos
-        ("whoscored_eksik", soccerdata_adapter.load_whoscored_missing),  # sakat/cezali (yaklasan maclar)
-        ("fbref", soccerdata_adapter.load_fbref),  # istege bagli; kapaliysa bos
-        ("espn_kadro", espn.load_lineups),  # istege bagli; Super Lig eksik 11 ve istatistik
-        ("sofascore", soccerdata_adapter.load_sofascore),  # istege bagli; eksik skor
-    ):
+    steps = (
+        ("kulup", "Kulüp sonuçları", free_sources.load_football_data_uk),
+        ("milli", "Milli maçlar", free_sources.load_international),
+        ("fikstur", "Haftalık fikstür", free_sources.load_fixtures),
+        ("sampiyonlar_ligi", "Şampiyonlar Ligi", free_sources.load_football_data_org),
+        ("oranlar", "Oranlar ve fikstür", free_sources.load_odds_api),
+        ("uefa_sonuclari", "UEFA sonuçları", free_sources.load_odds_scores),
+        ("beyondelo", "beyondELO", free_sources.load_beyondelo),
+        ("understat_xg", "Understat xG", soccerdata_adapter.load_understat_xg),
+        ("whoscored", "WhoScored kadroları", soccerdata_adapter.load_whoscored),
+        ("whoscored_eksik", "WhoScored sakat/cezalı", soccerdata_adapter.load_whoscored_missing),
+        ("fbref", "FBref kadroları", soccerdata_adapter.load_fbref),
+        ("espn_kadro", "ESPN kadroları", espn.load_lineups),
+        ("sofascore", "Sofascore skorları", soccerdata_adapter.load_sofascore),
+    )
+    for idx, (name, label, fn) in enumerate(steps, 1):
         if control.should_stop():
             report["stopped"] = "Durdurma isteği alındı; tamamlanan adımlar kaydedildi."
             break
+        with _free_job_lock:
+            _free_job_state.update(step=label, step_index=idx, step_total=len(steps))
         try:
             report[name] = fn(conn)
+        except InterruptedError:
+            report["stopped"] = f"'{label}' adımında durduruldu; tamamlanan kayıtlar kaydedildi."
+            break
         except Exception as e:  # ag hatasi toplayiciyi durdurmasin; bir sonraki gun yeniden denenir
             log.warning("%s sonuclari alinamadi: %s", name, e)
             # requests hatalari adresi (bazi kaynaklarda anahtar) icerir: ekrana yalnizca turu yazilir
@@ -215,7 +228,9 @@ def start_free_job() -> bool:
         if _free_job_state["running"]:
             return False
         control.reset_stop()
-        _free_job_state.update(running=True, report=None, error=None)
+        _free_job_state.update(
+            running=True, stopping=False, step="Başlatılıyor…", step_index=0, report=None, error=None
+        )
 
     def worker() -> None:
         conn = repo.connect()
@@ -224,10 +239,12 @@ def start_free_job() -> bool:
         except Exception as e:
             _free_job_state["error"] = f"{type(e).__name__}: {e}"
         finally:
-            conn.commit()
-            conn.close()
-            with _free_job_lock:
-                _free_job_state["running"] = False
+            try:
+                conn.commit()
+            finally:
+                conn.close()
+                with _free_job_lock:
+                    _free_job_state.update(running=False, stopping=False, step="")
 
     threading.Thread(target=worker, name="manual-free-update", daemon=True).start()
     return True
@@ -235,6 +252,9 @@ def start_free_job() -> bool:
 
 def stop_free_job() -> None:
     control.request_stop()
+    with _free_job_lock:
+        if _free_job_state["running"]:
+            _free_job_state["stopping"] = True
 
 
 def free_job_status() -> dict:
