@@ -77,6 +77,7 @@ jobs:
     needs: [check, windows, linux]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: {path: dist, merge-multiple: true}
       - uses: softprops/action-gh-release@v2
@@ -85,9 +86,4 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: Futbol Maç Simülasyonu ${{ needs.check.outputs.version }}
           files: dist/*
-          body: |
-            **Windows:** `FutbolSim-Kurulum.exe` dosyasını indirip çalıştırın. Başlat menüsüne ve masaüstüne kısayol eklenir.
-            **Linux:** `curl -fsSL https://github.com/rraeyz/futbol-simulasyon/releases/latest/download/install.sh | sh`
-
-            İlk kurulumda Python ve paketler indirilir (internet gerekir, birkaç dakika sürer).
-            Bu bir bahis tavsiyesi değildir.
+          body_path: packaging/release_notes.md
