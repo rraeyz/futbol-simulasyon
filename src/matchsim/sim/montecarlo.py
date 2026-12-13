@@ -101,6 +101,91 @@ def chunks(lh, la, n, seed, effects=DEFAULT, parts=10):
         yield i + 1, parts, simulate(lh, la, size, seed + i, effects)
 
 
+def simulate_live(
+    lh: float,
+    la: float,
+    minute: int,
+    hg: int,
+    ag: int,
+    home_red: int = 0,
+    away_red: int = 0,
+    n: int = 20_000,
+    seed: int = 0,
+    effects: Effects = DEFAULT,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Canli durumdan (dakika, mevcut skor, kirmizi kartlar) kalan sureyi simule eder."""
+    minute = max(0, min(90, int(minute)))
+    hg0, ag0 = max(0, int(hg)), max(0, int(ag))
+    hr, ar = max(0, int(home_red)), max(0, int(away_red))
+    if minute >= 90:
+        return np.full(n, hg0, np.int32), np.full(n, ag0, np.int32)
+    if minute == 0 and hg0 == 0 and ag0 == 0 and hr == 0 and ar == 0:
+        return simulate(lh, la, n, seed, effects, minutes=90)
+
+    cfg = config.settings()["simulation"]
+    if effects.game_state or effects.red_cards:
+        eff = Effects(effects.game_state, effects.red_cards, 0.0)
+        ph, pa = _play(lh, la, PILOT, np.random.default_rng(seed + 99991), eff, 90, cfg)
+        lh = lh * lh / max(ph.mean(), 1e-9)
+        la = la * la / max(pa.mean(), 1e-9)
+
+    total_slices = int(cfg["slices"])
+    full_curve = curve(total_slices, cfg["first_half_share"])
+    slice_len = 90.0 / total_slices
+    # Kalan dakika araligindaki dilim agirliklari (kesirli baslangic dilimi dahil)
+    rem_shares = []
+    for idx in range(total_slices):
+        s_start = idx * slice_len
+        s_end = (idx + 1) * slice_len
+        if s_end <= minute:
+            continue
+        frac = (s_end - max(minute, s_start)) / slice_len
+        rem_shares.append((idx, float(full_curve[idx]) * frac))
+    if not rem_shares:
+        return np.full(n, hg0, np.int32), np.full(n, ag0, np.int32)
+
+    rng = np.random.default_rng(seed)
+    lh_n = np.full(n, lh, float)
+    la_n = np.full(n, la, float)
+    if effects.lambda_sd:
+        s = effects.lambda_sd
+        lh_n *= rng.lognormal(-s * s / 2, s, n)
+        la_n *= rng.lognormal(-s * s / 2, s, n)
+
+    hg_arr = np.full(n, hg0, np.int32)
+    ag_arr = np.full(n, ag0, np.int32)
+    mult_h = np.full(n, (cfg["red_card_own"] ** hr) * (cfg["red_card_opp"] ** ar), float)
+    mult_a = np.full(n, (cfg["red_card_own"] ** ar) * (cfg["red_card_opp"] ** hr), float)
+    p_red_base = cfg["red_card_per_match"] / total_slices
+    sub_from = total_slices * 65 // 90
+    subs_applied = minute >= 65
+
+    for idx, w in rem_shares:
+        if not subs_applied and idx >= sub_from and effects.subs != (1.0, 1.0):
+            mult_h *= effects.subs[0]
+            mult_a *= effects.subs[1]
+            subs_applied = True
+        gh = lh_n * w * mult_h
+        ga = la_n * w * mult_a
+        if effects.game_state:
+            d = hg_arr - ag_arr
+            gh = gh * np.where(
+                d < 0, 1 + cfg["trailing_boost"], np.where(d > 0, 1 - cfg["leading_drop"], 1.0)
+            )
+            ga = ga * np.where(
+                d > 0, 1 + cfg["trailing_boost"], np.where(d < 0, 1 - cfg["leading_drop"], 1.0)
+            )
+        hg_arr += rng.poisson(gh)
+        ag_arr += rng.poisson(ga)
+        if effects.red_cards:
+            slice_frac = w / max(float(full_curve[idx]), 1e-9)
+            p_red = p_red_base * slice_frac
+            rh, ra = rng.random(n) < p_red, rng.random(n) < p_red
+            mult_h *= np.where(rh, cfg["red_card_own"], 1.0) * np.where(ra, cfg["red_card_opp"], 1.0)
+            mult_a *= np.where(ra, cfg["red_card_own"], 1.0) * np.where(rh, cfg["red_card_opp"], 1.0)
+    return hg_arr, ag_arr
+
+
 def knockout_single(lh, la, n, seed, effects=DEFAULT) -> dict:
     """Tek mac eleme: beraberlik -> 2x15 uzatma (lambda*30/90) -> penalti (%50)."""
     rng = np.random.default_rng(seed + 7)

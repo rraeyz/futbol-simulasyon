@@ -158,6 +158,42 @@ elif log:
 else:
     st.info("Henüz kilitli tahmin yok. Program açık kaldıkça yaklaşan maçların tahminleri kaydedilir.")
 
+retro = service.retrospective_log(conn)
+if retro:
+    st.subheader("Geriye dönük simülasyonlar (dondurulmuş tahminlerden ayrı)")
+    st.caption(
+        "Maç başladıktan sonra çalıştırılan ve yalnızca o maçın başlama saatinden önceki veriyi kullanan "
+        "sızıntısız simülasyonlar. Gerçek zamanlı tahmin günlüğüne karıştırılmaz."
+    )
+    rc1, rc2 = st.columns(2)
+    rc1.metric("Geriye dönük maç", len(retro))
+    rc2.metric("Ortalama RPS", f"{sum(r['rps'] for r in retro) / len(retro):.4f}")
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {
+                    "Maç": f"{r['home']} – {r['away']}",
+                    "Lig": r["league"],
+                    "Kademe": r["data_tier"],
+                    "1": r["p_home"],
+                    "X": r["p_draw"],
+                    "2": r["p_away"],
+                    "Skor": f"{r['home_goals']}-{r['away_goals']}",
+                    "RPS": r["rps"],
+                }
+                for r in reversed(retro[-200:])
+            ]
+        ),
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "1": st.column_config.NumberColumn(format="percent"),
+            "X": st.column_config.NumberColumn(format="percent"),
+            "2": st.column_config.NumberColumn(format="percent"),
+            "RPS": st.column_config.NumberColumn(format="%.3f"),
+        },
+    )
+
 st.subheader("Geçmiş sezon testi")
 leagues = conn.execute(
     "SELECT l.id, l.name, l.country FROM leagues l WHERE coalesce(l.country, 'World') != 'World'"

@@ -74,6 +74,22 @@ def refit(conn: sqlite3.Connection) -> dict:
     return res
 
 
+def fit_retrospective(conn: sqlite3.Connection) -> dict:
+    """Geriye donuk (sizintisiz) simulasyonlar icin ayri kalibrasyon olcumu; predictions'a karismaz."""
+    from matchsim import service
+
+    rows = [
+        (
+            r["lambda_home"],
+            r["lambda_away"],
+            r["rho"] or 0.0,
+            0 if r["home_goals"] > r["away_goals"] else 1 if r["home_goals"] == r["away_goals"] else 2,
+        )
+        for r in service.retrospective_log(conn)
+    ]
+    return fit(rows)
+
+
 def status() -> dict | None:
     path = _path()
     try:

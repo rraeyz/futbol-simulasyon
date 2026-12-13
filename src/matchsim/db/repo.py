@@ -55,6 +55,7 @@ COLUMNS = {
         )
     },
     "predictions": {"rho": "REAL"},
+    "simulations": {"retrospective": "INTEGER NOT NULL DEFAULT 0", "fingerprint": "TEXT"},
     "odds": {"source": "TEXT"},
     "unavailable": {"source": "TEXT"},
     "matches": {"home_xg": "REAL", "away_xg": "REAL", "xg_source": "TEXT", "source": "TEXT"}
@@ -89,6 +90,10 @@ def migrate(conn: sqlite3.Connection) -> None:
     conn.execute(
         "UPDATE player_match_stats SET rating_ws = rating, rating = NULL"
         " WHERE source = 'whoscored' AND rating IS NOT NULL AND rating_ws IS NULL"
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pms_source ON player_match_stats (source)")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_simulations_retro ON simulations (match_id, retrospective, id DESC)"
     )
     conn.commit()
 

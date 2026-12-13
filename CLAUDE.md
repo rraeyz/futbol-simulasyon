@@ -464,6 +464,7 @@ Sonuç: saf Dixon-Coles Elo'yu geçemedi, bu yüzden kullanılan model **karma**
 | 2026-12-11 | Öncelik: Süper Lig, ŞL, AL | Kullanıcı kararı |
 | 2026-12-11 | Yerel program, arayüz Streamlit; Windows + Linux | Kullanıcı kararı |
 | 2026-12-13 | Commit author adı İdris Avlar olmalıdır; bulut committer `GitHub <noreply@github.com>` ve otomatik Co-authored-by satırları serbesttir, bunlar için ayrıca onay istenmez | Kullanıcının açık kararı |
+| 2026-12-13 | Canlı maç takibi (`live.py`, `montecarlo.simulate_live`, `app/views/canli.py`), toplu geriye dönük simülasyon (`retrospective = 1`), SQLite 50k+ indeksleme, tarayıcı seçici (Edge/Chrome/Chromium/Brave/Vivaldi/Opera) ve Takım/Oyuncu/Piyasa grafiği arayüz iyileştirmeleri eklendi | Kullanıcı kararı (`YAPILACAKLAR.md` #1–#6) |
 | 2026-12-11 | Faz 3'te saha çizimi yerine mevki açılır listeleri; sonuçlar üç sekmede | Streamlit sürükle-bırak için uygun değil; tek ekran kalabalık |
 | 2026-12-11 | Olasılık katmanları + kupon olasılık hesabı; "garanti" yok; "değer" etiketi piyasa kapısından sonra | Kullanıcı isteği; yanıltıcı kesinlikten kaçınmak |
 | 2026-12-11 | Dil modeli sadece JSON'u yorumlar, sayı üretmez; önce şablon metin | Uydurma istatistik riski; sıfır maliyet |

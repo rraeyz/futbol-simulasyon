@@ -6,7 +6,9 @@ from streamlit.testing.v1 import AppTest
 from matchsim import config
 
 
-@pytest.mark.parametrize("page", ["sezon", "performans", "turnuva", "veri_durumu", "kesfet"])
+@pytest.mark.parametrize(
+    "page", ["sezon", "performans", "turnuva", "veri_durumu", "kesfet", "canli", "takim", "oyuncu"]
+)
 def test_pages_on_empty_database(tmp_path, monkeypatch, page):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "bos.sqlite")
     monkeypatch.syspath_prepend(str(config.ROOT / "app"))  # sayfalarin ortak modulu (ui)
@@ -272,3 +274,107 @@ def test_explore_page_filters_players_teams_leagues(tmp_path, monkeypatch):
     at = AppTest.from_file("../app/views/kesfet.py", default_timeout=60).run()
     assert not at.exception, at.exception
     assert len(at.dataframe) >= 1
+
+
+def test_team_player_and_live_pages_with_data(tmp_path, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    import streamlit as st
+
+    from matchsim.db import repo
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "tpo.sqlite")
+    monkeypatch.setattr(config, "LOCAL_SETTINGS_PATH", tmp_path / "settings.local.yaml")
+    monkeypatch.syspath_prepend(str(config.ROOT / "app"))
+    conn = repo.connect()
+    conn.execute("INSERT INTO leagues (id, name, country) VALUES (203, 'Süper Lig', 'Turkey')")
+    conn.execute("INSERT INTO teams (id, name, country, national) VALUES (1, 'Fenerbahçe', 'Turkey', 0)")
+    conn.execute("INSERT INTO teams (id, name, country, national) VALUES (2, 'Galatasaray', 'Turkey', 0)")
+    conn.execute("INSERT INTO players (id, team_id, name, position) VALUES (10, 1, 'Forvet A', 'FW')")
+    ko = (datetime.now(UTC) - timedelta(days=2)).isoformat(timespec="seconds")
+    conn.execute(
+        "INSERT INTO matches (id, competition, season, kickoff_utc, home_team_id, away_team_id,"
+        " home_goals, away_goals) VALUES (1, 203, 2026, ?, 1, 2, 2, 1)",
+        (ko,),
+    )
+    conn.execute(
+        "INSERT INTO player_match_stats (match_id, player_id, team_id, minutes, goals, assists,"
+        " rating, position, substitute) VALUES (1, 10, 1, 90, 2, 0, 8.4, 'FW', 0)"
+    )
+    conn.execute(
+        "INSERT INTO elo (team_id, date, elo, source) VALUES (1, '2026-12-01', 1650, 'clubelo')"
+    )
+    conn.commit()
+    st.cache_resource.clear()
+
+    for view in ("takim", "oyuncu", "canli"):
+        at = AppTest.from_file(f"../app/views/{view}.py", default_timeout=60).run()
+        assert not at.exception, f"{view}: {at.exception}"
+
+    # Canli manuel simulasyon dugmesi hatasiz calismali
+    at_live = AppTest.from_file("../app/views/canli.py", default_timeout=60).run()
+    at_live = at_live.button(key="lv_manual_btn").click().run()
+    assert not at_live.exception, at_live.exception
+    assert any("Dakika" in c.value for c in at_live.caption)
+
+
+def test_settings_started_and_favorites_controls(tmp_path, monkeypatch):
+    import streamlit as st
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "st.sqlite")
+    monkeypatch.setattr(config, "LOCAL_SETTINGS_PATH", tmp_path / "settings.local.yaml")
+    monkeypatch.syspath_prepend(str(config.ROOT / "app"))
+    st.cache_resource.clear()
+    at = AppTest.from_file("../app/views/ayarlar.py", default_timeout=60).run()
+    assert not at.exception, at.exception
+    toggle_labels = [t.label for t in at.toggle]
+    assert "Maçlar ekranında 'Başlayan ve biten maçlar' bölümünü göster" in toggle_labels
+    assert "'Yalnızca tahmini olanlar' varsayılan olarak açık olsun" in toggle_labels
+    ms_labels = [m.label for m in at.multiselect]
+    assert "Favori ligler (Maçlar ekranında en üstte gösterilir)" in ms_labels
+    assert "Favori takımlar (Maçlar ekranında en üstte gösterilir)" in ms_labels
+
+
+def test_batch_simulation_ui_and_retrospective_performance_separation(tmp_path, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    import streamlit as st
+
+    from matchsim.db import repo
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "batch_ui.sqlite")
+    monkeypatch.setattr(config, "LOCAL_SETTINGS_PATH", tmp_path / "settings.local.yaml")
+    monkeypatch.syspath_prepend(str(config.ROOT / "app"))
+    conn = repo.connect()
+    conn.execute("INSERT INTO leagues (id, name, country) VALUES (203, 'Süper Lig', 'Turkey')")
+    conn.execute("INSERT INTO teams (id, name, country, national) VALUES (1, 'Fenerbahçe', 'Turkey', 0)")
+    conn.execute("INSERT INTO teams (id, name, country, national) VALUES (2, 'Beşiktaş', 'Turkey', 0)")
+    now = datetime.now(UTC)
+    conn.execute(
+        "INSERT INTO matches (id, competition, season, kickoff_utc, home_team_id, away_team_id,"
+        " home_goals, away_goals) VALUES (1, 203, 2026, ?, 1, 2, 2, 1)",
+        ((now - timedelta(days=1)).isoformat(timespec="seconds"),),
+    )
+    conn.execute(
+        "INSERT INTO matches (id, competition, season, kickoff_utc, home_team_id, away_team_id,"
+        " status) VALUES (2, 203, 2026, ?, 2, 1, 'NS')",
+        ((now + timedelta(days=2)).isoformat(timespec="seconds"),),
+    )
+    conn.commit()
+    st.cache_resource.clear()
+
+    at = AppTest.from_file("../app/views/maclar.py", default_timeout=60).run()
+    assert not at.exception, at.exception
+    at = at.button(key="run_batch_btn").click().run()
+    assert not at.exception, at.exception
+    assert any("2 maç işlendi" in s.value for s in at.success)
+
+    # Performans sayfasinda geriye donuk simulasyonlar ayri bolumde gorunmeli
+    at_perf = AppTest.from_file("../app/views/performans.py", default_timeout=60).run()
+    assert not at_perf.exception, at_perf.exception
+    assert any("Geriye dönük simülasyonlar" in h.value for h in at_perf.subheader)
+
+    # Baslayan ve biten maclar ayardan kapatilinca gizlenmeli
+    config.save_local("app.show_started_matches", False)
+    at_hidden = AppTest.from_file("../app/views/maclar.py", default_timeout=60).run()
+    assert "Başlayan ve biten maçlar" not in [h.value for h in at_hidden.subheader]

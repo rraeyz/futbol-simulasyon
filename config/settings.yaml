@@ -185,3 +185,10 @@ simulation:
 # gunlugu) devam eder; kapatmak icin sol menudeki "Programi kapat". true: son sekme kapaninca ~1 dakikada kapanir.
 app:
   close_with_tab: false
+  show_started_matches: true
+  started_hours: 48
+  started_only_predicted: true
+
+favorites:
+  teams: []
+  leagues: []

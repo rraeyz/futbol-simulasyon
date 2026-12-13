@@ -315,17 +315,26 @@ def load_football_data_uk(conn: sqlite3.Connection, only: set[int] | None = None
     first = current - cfg["seasons_back"]
     report = {}
     for code, (league, country, title) in cfg["divisions"].items():
+        if control.should_stop():
+            break
         if only and league not in only:
             continue
         for season in range(first, current + 1):
+            if control.should_stop():
+                break
             yy = f"{season % 100:02d}{(season + 1) % 100:02d}"
-            text = _download(
-                f"{FD_BASE}/mmz4281/{yy}/{code}.csv",
-                f"{code}_{yy}.csv",
-                cfg["refresh_hours"] if season == current else None,
-                conn,
-                "football_data_uk",
-            )
+            try:
+                text = _download(
+                    f"{FD_BASE}/mmz4281/{yy}/{code}.csv",
+                    f"{code}_{yy}.csv",
+                    cfg["refresh_hours"] if season == current else None,
+                    conn,
+                    "football_data_uk",
+                )
+            except Exception as e:
+                log.warning("football-data.co.uk %s %s alinamadi: %s", code, yy, e)
+                report.setdefault("hatalar", []).append(f"{code}-{season}: {e}")
+                continue
             rows = list(csv.DictReader(io.StringIO(text)))
             if not rows:
                 continue
@@ -333,11 +342,18 @@ def load_football_data_uk(conn: sqlite3.Connection, only: set[int] | None = None
             r = _load_rows(conn, rows, league, country, lambda _r, s=season: s, code)
             report[f"{code}-{season}"] = r["new"]
     for code, (league, country, title) in cfg.get("extra", {}).items():
+        if control.should_stop():
+            break
         if only and league not in only:
             continue
-        text = _download(
-            f"{FD_BASE}/new/{code}.csv", f"{code}.csv", cfg["refresh_hours"], conn, "football_data_uk"
-        )
+        try:
+            text = _download(
+                f"{FD_BASE}/new/{code}.csv", f"{code}.csv", cfg["refresh_hours"], conn, "football_data_uk"
+            )
+        except Exception as e:
+            log.warning("football-data.co.uk %s alinamadi: %s", code, e)
+            report.setdefault("hatalar", []).append(f"{code}: {e}")
+            continue
         rows = list(csv.DictReader(io.StringIO(text)))
         if not rows:
             continue

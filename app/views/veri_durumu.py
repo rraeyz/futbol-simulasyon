@@ -95,32 +95,45 @@ for table, column in (
             f"SELECT DISTINCT {column} FROM {table} WHERE {column} IS NOT NULL AND {column} != ''"
         )
     )
-source_rows = []
-for source in sorted(source_keys, key=lambda value: source_names.get(value, value).casefold()):
-    source_rows.append(
-        {
-            "Kaynak": source_names.get(source, source),
-            "Maç": conn.execute(
-                "SELECT count(DISTINCT id) FROM matches WHERE source = ? OR xg_source = ?"
-                " OR id IN (SELECT match_id FROM lineups WHERE source = ?)"
-                " OR id IN (SELECT match_id FROM player_match_stats WHERE source = ?)",
-                (source, source, source, source),
-            ).fetchone()[0],
-            "Kadro satırı": conn.execute(
-                "SELECT count(*) FROM lineups WHERE source = ?", (source,)
-            ).fetchone()[0],
-            "Oyuncu istatistiği": conn.execute(
-                "SELECT count(*) FROM player_match_stats WHERE source = ?", (source,)
-            ).fetchone()[0],
-            "xG": conn.execute(
-                "SELECT count(*) FROM matches WHERE xg_source = ?", (source,)
-            ).fetchone()[0],
-            "scanned_empty": conn.execute(
-                "SELECT count(*) FROM soccerdata_scans WHERE source = ? AND status = 'scanned_empty'",
-                (source,),
-            ).fetchone()[0],
-        }
-    )
+match_counts = dict(
+    conn.execute(
+        "SELECT src, count(DISTINCT mid) FROM ("
+        " SELECT id AS mid, source AS src FROM matches WHERE source IS NOT NULL AND source != ''"
+        " UNION ALL SELECT id AS mid, xg_source AS src FROM matches"
+        " WHERE xg_source IS NOT NULL AND xg_source != ''"
+        " UNION ALL SELECT match_id AS mid, source AS src FROM lineups WHERE source != ''"
+        " UNION ALL SELECT match_id AS mid, source AS src FROM player_match_stats"
+        " WHERE source IS NOT NULL AND source != ''"
+        ") GROUP BY src"
+    ).fetchall()
+)
+lineup_counts = dict(conn.execute("SELECT source, count(*) FROM lineups GROUP BY source").fetchall())
+pms_counts = dict(
+    conn.execute(
+        "SELECT source, count(*) FROM player_match_stats WHERE source IS NOT NULL GROUP BY source"
+    ).fetchall()
+)
+xg_counts = dict(
+    conn.execute(
+        "SELECT xg_source, count(*) FROM matches WHERE xg_source IS NOT NULL GROUP BY xg_source"
+    ).fetchall()
+)
+empty_counts = dict(
+    conn.execute(
+        "SELECT source, count(*) FROM soccerdata_scans WHERE status = 'scanned_empty' GROUP BY source"
+    ).fetchall()
+)
+source_rows = [
+    {
+        "Kaynak": source_names.get(source, source),
+        "Maç": match_counts.get(source, 0),
+        "Kadro satırı": lineup_counts.get(source, 0),
+        "Oyuncu istatistiği": pms_counts.get(source, 0),
+        "xG": xg_counts.get(source, 0),
+        "scanned_empty": empty_counts.get(source, 0),
+    }
+    for source in sorted(source_keys, key=lambda value: source_names.get(value, value).casefold())
+]
 st.dataframe(pd.DataFrame(source_rows).set_index("Kaynak"), width="stretch")
 
 st.subheader("Tahmin günlüğü (son 14 gün)")

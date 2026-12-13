@@ -16,6 +16,7 @@ import json
 import logging
 import re
 import sqlite3
+import time
 from datetime import UTC, date, datetime, timedelta
 
 from matchsim import config
@@ -160,9 +161,10 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
     """
     if not enabled():
         return {}
+    started = time.monotonic()
     today = today or datetime.now(UTC).date()
     cfg = config.settings().get("espn") or {}
-    out = {**backup.new_report(), "skor": 0, "tarayilan_mac": 0}
+    out = {**backup.new_report(), "skor": 0, "tarayilan_mac": 0, "hatalar": [], "sure_sn": 0.0}
     selected = set(cfg.get("leagues", list(LEAGUES)))
     limit = min(500, max(1, int(cfg.get("batch_limit", 20))))
     details = cfg.get("details", "lineup_stats") == "lineup_stats"
@@ -195,15 +197,19 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
             if control.should_stop() or out["tarayilan_mac"] >= limit:
                 break
             recent = (today - day).days <= 3
-            board = json.loads(
-                _request(
-                    f"{BASE}/{code}/scoreboard?dates={day:%Y%m%d}",
-                    f"{code}_{day:%Y%m%d}.json",
-                    6 if recent else None,
-                    conn,
+            try:
+                board = json.loads(
+                    _request(
+                        f"{BASE}/{code}/scoreboard?dates={day:%Y%m%d}",
+                        f"{code}_{day:%Y%m%d}.json",
+                        6 if recent else None,
+                        conn,
+                    )
+                    or "{}"
                 )
-                or "{}"
-            )
+            except Exception as e:
+                out["hatalar"].append(f"ESPN {code} {day}: {type(e).__name__}: {e}")
+                continue
             for ev in board.get("events") or []:
                 if control.should_stop() or out["tarayilan_mac"] >= limit:
                     break
@@ -243,15 +249,19 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
                     if out["tarayilan_mac"] % 10 == 0:
                         conn.commit()
                     continue
-                summary = json.loads(
-                    _request(
-                        f"{BASE}/{code}/summary?event={ev['id']}",
-                        f"summary_{ev['id']}.json",
-                        None,
-                        conn,
+                try:
+                    summary = json.loads(
+                        _request(
+                            f"{BASE}/{code}/summary?event={ev['id']}",
+                            f"summary_{ev['id']}.json",
+                            None,
+                            conn,
+                        )
+                        or "{}"
                     )
-                    or "{}"
-                )
+                except Exception as e:
+                    out["hatalar"].append(f"ESPN {code} mac {ev['id']}: {type(e).__name__}: {e}")
+                    continue
                 for roster in summary.get("rosters") or []:
                     team_id = ids.get(roster.get("homeAway"))
                     if team_id is not None:
@@ -260,4 +270,5 @@ def load_lineups(conn: sqlite3.Connection, today: date | None = None) -> dict:
                     conn.commit()
         conn.commit()
     conn.commit()
+    out["sure_sn"] = round(time.monotonic() - started, 2)
     return backup.finish(out)

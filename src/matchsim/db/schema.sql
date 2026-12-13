@@ -56,6 +56,10 @@ CREATE INDEX IF NOT EXISTS idx_matches_kickoff ON matches (kickoff_utc);
 -- takim bazli sayimlar (kademe, son maclar) tum tabloyu taramasin
 CREATE INDEX IF NOT EXISTS idx_matches_home ON matches (home_team_id, kickoff_utc);
 CREATE INDEX IF NOT EXISTS idx_matches_away ON matches (away_team_id, kickoff_utc);
+CREATE INDEX IF NOT EXISTS idx_matches_comp_season ON matches (competition, season);
+CREATE INDEX IF NOT EXISTS idx_matches_comp_kickoff ON matches (competition, kickoff_utc);
+CREATE INDEX IF NOT EXISTS idx_matches_goals_kickoff ON matches (home_goals, kickoff_utc);
+CREATE INDEX IF NOT EXISTS idx_matches_source ON matches (source);
 CREATE TABLE IF NOT EXISTS lineups (
     match_id INTEGER NOT NULL REFERENCES matches(id),
     team_id INTEGER NOT NULL REFERENCES teams(id),
@@ -69,6 +73,8 @@ CREATE TABLE IF NOT EXISTS lineups (
     formation TEXT,
     UNIQUE (match_id, player_id, source)
 );
+CREATE INDEX IF NOT EXISTS idx_lineups_match_team ON lineups (match_id, team_id);
+CREATE INDEX IF NOT EXISTS idx_lineups_source ON lineups (source);
 CREATE TABLE IF NOT EXISTS player_match_stats (
     match_id INTEGER NOT NULL REFERENCES matches(id),
     player_id INTEGER NOT NULL REFERENCES players(id),
@@ -79,6 +85,8 @@ CREATE TABLE IF NOT EXISTS player_match_stats (
     team_id INTEGER REFERENCES teams(id),  -- macta oynadigi takim (transferden etkilenmez)
     UNIQUE (match_id, player_id)
 );
+CREATE INDEX IF NOT EXISTS idx_pms_match_team ON player_match_stats (match_id, team_id);
+CREATE INDEX IF NOT EXISTS idx_pms_player_match ON player_match_stats (player_id, match_id);
 CREATE TABLE IF NOT EXISTS soccerdata_scans (
     match_id INTEGER NOT NULL REFERENCES matches(id),
     source TEXT NOT NULL,
@@ -96,6 +104,7 @@ CREATE TABLE IF NOT EXISTS unavailable (
     fetched_at_utc TEXT NOT NULL,
     UNIQUE (match_id, player_id)
 );
+CREATE INDEX IF NOT EXISTS idx_unavailable_match_team ON unavailable (match_id, team_id);
 CREATE TABLE IF NOT EXISTS elo (
     team_id INTEGER NOT NULL REFERENCES teams(id),
     date TEXT NOT NULL,
@@ -128,6 +137,7 @@ CREATE TABLE IF NOT EXISTS predictions (
     data_tier TEXT,
     locked INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS idx_predictions_match_locked ON predictions (match_id, locked);
 -- Dondurulmus tahmin degistirilemez (CLAUDE.md 0.3).
 CREATE TRIGGER IF NOT EXISTS predictions_frozen BEFORE UPDATE ON predictions
 WHEN OLD.locked = 1
@@ -163,8 +173,29 @@ CREATE TABLE IF NOT EXISTS simulations (
     match_id INTEGER REFERENCES matches(id),
     kickoff_utc TEXT NOT NULL,
     match_type TEXT NOT NULL DEFAULT 'league',
-    result_json TEXT NOT NULL
+    result_json TEXT NOT NULL,
+    retrospective INTEGER NOT NULL DEFAULT 0,
+    fingerprint TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_simulations_match ON simulations (match_id, id DESC);
+
+-- Canli mac takibi: mac ici anlik skor, kirmizi kart ve olasilik zaman serisi
+CREATE TABLE IF NOT EXISTS live_snapshots (
+    id INTEGER PRIMARY KEY,
+    match_id INTEGER NOT NULL REFERENCES matches(id),
+    captured_at_utc TEXT NOT NULL,
+    minute INTEGER NOT NULL,
+    home_goals INTEGER NOT NULL,
+    away_goals INTEGER NOT NULL,
+    home_red INTEGER NOT NULL DEFAULT 0,
+    away_red INTEGER NOT NULL DEFAULT 0,
+    p_home REAL NOT NULL,
+    p_draw REAL NOT NULL,
+    p_away REAL NOT NULL,
+    p_over25 REAL NOT NULL,
+    p_btts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_live_snapshots_match ON live_snapshots (match_id, captured_at_utc);
 
 -- Elle girilen puan durumu (otomatik sonucu olmayan turnuvalar): bu andan onceki maclar tabloda sayilir.
 CREATE TABLE IF NOT EXISTS standings_base (

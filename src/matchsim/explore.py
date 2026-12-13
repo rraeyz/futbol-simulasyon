@@ -58,9 +58,11 @@ def options(conn: sqlite3.Connection) -> dict:
     teams = [
         dict(r)
         for r in conn.execute(
-            "SELECT t.id, t.name, t.country, t.national, group_concat(DISTINCT m.competition) AS comps"
-            " FROM teams t JOIN matches m ON t.id IN (m.home_team_id, m.away_team_id)"
-            " WHERE m.home_goals IS NOT NULL GROUP BY t.id ORDER BY t.name"
+            "SELECT t.id, t.name, t.country, t.national, group_concat(DISTINCT c.competition) AS comps"
+            " FROM teams t JOIN ("
+            "  SELECT home_team_id AS tid, competition FROM matches WHERE home_goals IS NOT NULL"
+            "  UNION SELECT away_team_id AS tid, competition FROM matches WHERE home_goals IS NOT NULL"
+            " ) c ON c.tid = t.id GROUP BY t.id ORDER BY t.name"
         )
     ]
     for t in teams:
@@ -257,10 +259,14 @@ def fixture_options(conn: sqlite3.Connection, since: str, until: str) -> dict:
     teams = [
         dict(r)
         for r in conn.execute(
-            "SELECT t.id, t.name, t.country, t.national, group_concat(DISTINCT m.competition) AS comps"
-            " FROM teams t JOIN matches m ON t.id IN (m.home_team_id, m.away_team_id)"
-            " WHERE m.kickoff_utc >= ? AND m.kickoff_utc < ? GROUP BY t.id ORDER BY t.name",
-            (since, until),
+            "SELECT t.id, t.name, t.country, t.national, group_concat(DISTINCT c.competition) AS comps"
+            " FROM teams t JOIN ("
+            "  SELECT home_team_id AS tid, competition FROM matches"
+            "  WHERE kickoff_utc >= ? AND kickoff_utc < ?"
+            "  UNION SELECT away_team_id AS tid, competition FROM matches"
+            "  WHERE kickoff_utc >= ? AND kickoff_utc < ?"
+            " ) c ON c.tid = t.id GROUP BY t.id ORDER BY t.name",
+            (since, until, since, until),
         )
     ]
     for t in teams:

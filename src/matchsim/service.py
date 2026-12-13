@@ -1,5 +1,6 @@
 """Arayuz ve komut satiri icin tek giris: tahmin + simulasyon + kalici gecmis."""
 
+import hashlib
 import json
 import re
 import sqlite3
@@ -83,6 +84,25 @@ def predict_full(
     p.method += " + kadro"
     info["applied"] = True
     return p, info
+
+
+def lineup_explanation(conn: sqlite3.Connection, res: dict) -> dict[str, dict]:
+    """'Bu 11 olasiligi neden degistirdi': ev/deplasman oyuncu bazli katki dokumu."""
+    lu = res.get("lineup") or {}
+    xi = lu.get("xi") or {}
+    if not any(xi.get(s) for s in ("home", "away")):
+        return {}
+    values = lineup_adjust.values(conn, res["kickoff_utc"], [res["home"]["id"], res["away"]["id"]])
+    return {
+        side: lineup_adjust.explain_lineup(
+            conn,
+            values,
+            res[side]["id"],
+            [tuple(x) for x in xi.get(side) or []],
+            res["kickoff_utc"],
+        )
+        for side in ("home", "away")
+    }
 
 
 def _jsonable(x):
@@ -232,6 +252,38 @@ def scenario(res: dict, att_h: float, def_h: float, att_a: float, def_a: float) 
     return res | analyse(p, res["match_type"]) | {"lambda_home": lh, "lambda_away": la, "scenario": True}
 
 
+def _match_fingerprint(
+    conn: sqlite3.Connection,
+    match_id: int | None,
+    kickoff_utc: str,
+    match_type: str,
+    p: Prediction,
+    lu: dict,
+) -> str:
+    goals = None
+    if match_id is not None:
+        row = conn.execute("SELECT home_goals, away_goals FROM matches WHERE id = ?", (match_id,)).fetchone()
+        if row is not None:
+            goals = (row[0], row[1])
+    raw = json.dumps(
+        {
+            "match_id": match_id,
+            "kickoff_utc": kickoff_utc,
+            "match_type": match_type,
+            "model_version": p.model_version,
+            "method": p.method,
+            "lh": round(float(p.lambda_home), 6),
+            "la": round(float(p.lambda_away), 6),
+            "rho": round(float(p.rho), 6),
+            "sources": lu.get("sources"),
+            "xi": lu.get("xi"),
+            "goals": goals,
+        },
+        sort_keys=True,
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
 def run(
     conn: sqlite3.Connection,
     home_id: int,
@@ -242,15 +294,18 @@ def run(
     save: bool = True,
     xis: dict | None = None,
 ) -> dict:
-    kickoff_utc = kickoff_utc or datetime.now(UTC).isoformat(timespec="seconds")
+    now_utc = datetime.now(UTC).isoformat(timespec="seconds")
+    kickoff_utc = kickoff_utc or now_utc
+    retrospective = int(bool(match_id is not None and kickoff_utc <= now_utc))
     p, lu = predict_full(conn, home_id, away_id, kickoff_utc, match_type == "neutral", match_id, xis)
+    fp = _match_fingerprint(conn, match_id, kickoff_utc, match_type, p, lu)
     res = {
         "home": team_info(conn, home_id),
         "away": team_info(conn, away_id),
         "match_type": match_type,
         "match_id": match_id,
         "kickoff_utc": kickoff_utc,
-        "created_at_utc": datetime.now(UTC).isoformat(timespec="seconds"),
+        "created_at_utc": now_utc,
         "method": p.method,
         "model_version": p.model_version,
         "lambda_home": p.lambda_home,
@@ -260,20 +315,74 @@ def run(
         "notes": p.notes,
         "contributions": p.contributions,
         "lineup": lu,
+        "retrospective": bool(retrospective),
+        "fingerprint": fp,
         "seed": config.settings()["simulation"]["seed"],
         **analyse(p, match_type),
         "mc": None,
     }
     res = _jsonable(res)
     if save:
-        res["id"] = conn.execute(
-            "INSERT INTO simulations (created_at_utc, home_team_id, away_team_id, match_id, kickoff_utc,"
-            " match_type, result_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (res["created_at_utc"], home_id, away_id, match_id, kickoff_utc, match_type, json.dumps(res)),
-        ).lastrowid
-        conn.execute("UPDATE simulations SET result_json = ? WHERE id = ?", (json.dumps(res), res["id"]))
+        existing = (
+            conn.execute(
+                "SELECT id, fingerprint FROM simulations WHERE match_id = ? AND retrospective = ?"
+                " ORDER BY id DESC LIMIT 1",
+                (match_id, retrospective),
+            ).fetchone()
+            if match_id is not None
+            else None
+        )
+        if existing is not None and existing["fingerprint"] == fp:
+            res["id"] = existing["id"]
+            res["updated_existing"] = True
+            conn.execute(
+                "UPDATE simulations SET created_at_utc = ?, result_json = ?, fingerprint = ? WHERE id = ?",
+                (res["created_at_utc"], json.dumps(res), fp, existing["id"]),
+            )
+        else:
+            res["id"] = conn.execute(
+                "INSERT INTO simulations (created_at_utc, home_team_id, away_team_id, match_id,"
+                " kickoff_utc, match_type, result_json, retrospective, fingerprint)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    res["created_at_utc"],
+                    home_id,
+                    away_id,
+                    match_id,
+                    kickoff_utc,
+                    match_type,
+                    json.dumps(res),
+                    retrospective,
+                    fp,
+                ),
+            ).lastrowid
+            conn.execute("UPDATE simulations SET result_json = ? WHERE id = ?", (json.dumps(res), res["id"]))
         conn.commit()
     return res
+
+
+def run_batch(conn: sqlite3.Connection, matches: list[dict], progress=None) -> dict:
+    """Filtredeki maclari parca parca simule eder; ayni mac/veri kaydini gunceller."""
+    total = len(matches)
+    created, updated, retrospective, ids = 0, 0, 0, []
+    for i, m in enumerate(matches, start=1):
+        res = run_fixture(conn, m)
+        ids.append(res["id"])
+        if res.get("updated_existing"):
+            updated += 1
+        else:
+            created += 1
+        if res.get("retrospective"):
+            retrospective += 1
+        if progress:
+            progress(i / max(1, total))
+    return {
+        "total": total,
+        "created": created,
+        "updated": updated,
+        "retrospective": retrospective,
+        "ids": ids,
+    }
 
 
 def monte_carlo(conn, res: dict, progress=None) -> dict:
@@ -376,13 +485,21 @@ def recent(conn, hours: int = 48, limit: int = 200) -> list[dict]:
         " WHERE m.kickoff_utc < ? AND m.kickoff_utc >= ? ORDER BY m.kickoff_utc DESC LIMIT ?",
         (now.isoformat(timespec="seconds"), (now - timedelta(hours=hours)).isoformat(), limit),
     ).fetchall()
+    mids = [r["id"] for r in rows]
+    latest_sims: dict[int, tuple[int, str]] = {}
+    if mids:
+        placeholders = ",".join("?" * len(mids))
+        for sr in conn.execute(
+            f"SELECT id, match_id, result_json FROM simulations WHERE match_id IN ({placeholders})"
+            " ORDER BY id DESC",
+            mids,
+        ):
+            latest_sims.setdefault(sr["match_id"], (sr["id"], sr["result_json"]))
     out = []
     for r in rows:
         d = dict(r)
-        sim = conn.execute(
-            "SELECT id, result_json FROM simulations WHERE match_id = ? ORDER BY id DESC LIMIT 1", (r["id"],)
-        ).fetchone()
-        d["sim_id"] = sim["id"] if sim else None
+        sim = latest_sims.get(r["id"])
+        d["sim_id"] = sim[0] if sim else None
         if r["p_home"] is not None:
             d["pred"] = {
                 "1x2": {"1": r["p_home"], "X": r["p_draw"], "2": r["p_away"]},
@@ -393,7 +510,7 @@ def recent(conn, hours: int = 48, limit: int = 200) -> list[dict]:
                 "source": "Maç önü dondurulmuş tahmin",
             }
         elif sim:
-            res = json.loads(sim["result_json"])
+            res = json.loads(sim[1])
             k = res["markets"]
             d["pred"] = {
                 "1x2": k["1x2"],
@@ -402,6 +519,7 @@ def recent(conn, hours: int = 48, limit: int = 200) -> list[dict]:
                 "exp": (res["lambda_home"], res["lambda_away"]),
                 "scores": k["top_scores"],
                 "source": "Senin simülasyonun",
+                "retrospective": bool(res.get("retrospective")),
             }
         else:
             d["pred"] = None
@@ -755,6 +873,54 @@ def prediction_log(conn: sqlite3.Connection) -> list[dict]:
             if len(odds) == 3:
                 d["market_rps"] = metrics.rps(analytic.shin([odds["Home"], odds["Draw"], odds["Away"]]), o)
         out.append(d)
+    return out
+
+
+def retrospective_log(conn: sqlite3.Connection) -> list[dict]:
+    """Mac basladiktan sonra sizintisiz calistirilan geriye donuk simulasyonlar (dondurulmuslerden ayri)."""
+    from matchsim.eval import metrics
+
+    rows = conn.execute(
+        "SELECT s.id, s.match_id, s.result_json, m.kickoff_utc, l.name AS league,"
+        " th.name AS home, ta.name AS away, m.home_goals, m.away_goals"
+        " FROM simulations s"
+        " JOIN matches m ON m.id = s.match_id"
+        " JOIN teams th ON th.id = m.home_team_id"
+        " JOIN teams ta ON ta.id = m.away_team_id"
+        " LEFT JOIN leagues l ON l.id = m.competition"
+        " WHERE s.retrospective = 1 AND s.match_id IS NOT NULL AND m.home_goals IS NOT NULL"
+        " ORDER BY m.kickoff_utc, s.id DESC"
+    ).fetchall()
+    seen: set[int] = set()
+    out: list[dict] = []
+    for r in rows:
+        if r["match_id"] in seen:
+            continue
+        seen.add(r["match_id"])
+        res = json.loads(r["result_json"])
+        k = res["markets"]["1x2"]
+        o = 0 if r["home_goals"] > r["away_goals"] else 1 if r["home_goals"] == r["away_goals"] else 2
+        tier = max(res["tiers"]["home"][0], res["tiers"]["away"][0], key="ABCM".index)
+        out.append(
+            {
+                "sim_id": r["id"],
+                "match_id": r["match_id"],
+                "kickoff_utc": r["kickoff_utc"],
+                "league": r["league"],
+                "home": r["home"],
+                "away": r["away"],
+                "home_goals": r["home_goals"],
+                "away_goals": r["away_goals"],
+                "p_home": k["1"],
+                "p_draw": k["X"],
+                "p_away": k["2"],
+                "lambda_home": res["lambda_home"],
+                "lambda_away": res["lambda_away"],
+                "rho": res["rho"],
+                "data_tier": tier,
+                "rps": metrics.rps([k["1"], k["X"], k["2"]], o),
+            }
+        )
     return out
 
 

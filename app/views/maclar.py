@@ -29,8 +29,9 @@ def close_sim():
 @st.cache_data(ttl=600)
 def team_options() -> list[tuple[int, str]]:
     rows = conn.execute(
-        "SELECT t.id, t.name, t.country, t.national FROM teams t WHERE EXISTS (SELECT 1 FROM matches m"
-        " WHERE t.id IN (m.home_team_id, m.away_team_id)) ORDER BY t.national, t.name COLLATE NOCASE"
+        "SELECT t.id, t.name, t.country, t.national FROM teams t WHERE t.id IN ("
+        " SELECT home_team_id FROM matches UNION SELECT away_team_id FROM matches"
+        ") ORDER BY t.national, t.name COLLATE NOCASE"
     ).fetchall()
 
     def label(r):
@@ -127,9 +128,14 @@ def review_tag(rv: dict) -> str:
 def started_box(sel: dict):
     """Baslamis ve bitmis maclar: listeden kaybolmaz; maca kilitli tahmin ve sonucla karsilastirma.
     Ustteki filtrenin lig ve takim secimi burada da uygulanir."""
+    app_cfg = config.settings().get("app") or {}
+    if not app_cfg.get("show_started_matches", True):
+        return
+    hours = int(app_cfg.get("started_hours", 48))
+    only_default = bool(app_cfg.get("started_only_predicted", True))
     games = [
         g
-        for g in service.recent(conn, hours=48)
+        for g in service.recent(conn, hours=hours)
         if (not sel["leagues"] or g["competition"] in sel["leagues"])
         and (not sel["teams"] or {g["home_team_id"], g["away_team_id"]} & set(sel["teams"]))
     ]
@@ -137,11 +143,11 @@ def started_box(sel: dict):
         return
     st.subheader("Başlayan ve biten maçlar")
     st.caption(
-        "Son 48 saat (üstteki lig ve takım filtresiyle). Maç bitince tahmin gerçek sonuçla karşılaştırılır; "
-        "bu karşılaştırmalar birikince "
+        f"Son {hours} saat (üstteki lig ve takım filtresiyle; Ayarlar → Görünüm'den değiştirilebilir). "
+        "Maç bitince tahmin gerçek sonuçla karşılaştırılır; bu karşılaştırmalar birikince "
         "model kendini kalibre eder (Performans sayfası)."
     )
-    only_pred = st.toggle("Yalnızca tahmini olanlar", value=True, key="started_pred")
+    only_pred = st.toggle("Yalnızca tahmini olanlar", value=only_default, key="started_pred")
     if only_pred:
         games = [g for g in games if g["pred"]]
     cols = st.columns(3)
@@ -218,6 +224,21 @@ def home_screen():
     )
     shown = st.session_state.get("up_n", 24)
     up = explore.fixtures(conn, fx, "upcoming", limit=500)
+    fav_cfg = config.settings().get("favorites") or {}
+    fav_teams = set(fav_cfg.get("teams") or [])
+    fav_leagues = set(fav_cfg.get("leagues") or [])
+    if fav_teams or fav_leagues:
+        up = sorted(
+            up,
+            key=lambda m: (
+                not (
+                    m["competition"] in fav_leagues
+                    or m["home_team_id"] in fav_teams
+                    or m["away_team_id"] in fav_teams
+                ),
+                m["kickoff_utc"],
+            ),
+        )
     if not opts["teams"]:
         st.info(
             "Kayıtlı yaklaşan maç yok. Program açıkken fikstür her gün kendiliğinden güncellenir "
@@ -227,13 +248,64 @@ def home_screen():
         st.info("Bu filtreyle yaklaşan maç yok; filtreyi genişlet ya da gün sayısını artır.")
     else:
         st.caption(f"{len(up)} maç. Kupon önerisi de bu filtredeki maçlardan yapılır.")
+    with st.expander("⚡ Toplu simülasyon: filtredeki tüm maçları simüle et"):
+        st.caption(
+            "Seçili filtreye (ülke, kulüp/milli, lig, takım) uyan maçlar tek düğmeyle parça parça "
+            "simüle edilir. Başlamış/bitmiş maçlar yalnızca kendi başlama saatinden önceki veriyle "
+            "(sızıntısız) hesaplanır ve 'geriye dönük' etiketi alır; aynı maç ve veri için önceki "
+            "simülasyon güncellenir."
+        )
+        b_col1, b_col2 = st.columns([3, 2])
+        batch_when = b_col1.segmented_control(
+            "Kapsam",
+            ["upcoming", "played", "all"],
+            default="all",
+            format_func={"upcoming": "Yaklaşan", "played": "Başlamış / bitmiş", "all": "Hepsi"}.get,
+            key="batch_when",
+        ) or "all"
+        batch_days = b_col2.slider("Geçmiş/gelecek gün penceresi", 1, 30, days, key="batch_days")
+        batch_fx = explore.Filter(
+            countries=sel["countries"],
+            kind=sel["kind"],
+            leagues=sel["leagues"],
+            teams=sel["teams"],
+            since=(now - timedelta(days=batch_days)).isoformat(timespec="seconds")
+            if batch_when != "upcoming"
+            else now.isoformat(timespec="seconds"),
+            until=(now + timedelta(days=batch_days)).isoformat(timespec="seconds"),
+        )
+        batch_rows = explore.fixtures(conn, batch_fx, batch_when, limit=200)
+        st.caption(f"Bu kapsamda {len(batch_rows)} maç bulundu.")
+        if st.button(
+            f"Filtredeki {len(batch_rows)} maçı simüle et",
+            disabled=not batch_rows,
+            key="run_batch_btn",
+        ):
+            bar = st.progress(0.0, text="Toplu simülasyon başlatılıyor…")
+            rep = service.run_batch(
+                conn,
+                batch_rows,
+                progress=lambda frac: bar.progress(frac, text=f"Simüle ediliyor… {ui.pct(frac, 0)}"),
+            )
+            bar.empty()
+            st.success(
+                f"{rep['total']} maç işlendi: {rep['created']} yeni, {rep['updated']} güncellendi "
+                f"({rep['retrospective']} geriye dönük)."
+            )
     coupon_suggestion(fx)
     cols = st.columns(3)
     for i, m in enumerate(up[:shown]):
         h, a = service.team_info(conn, m["home_team_id"]), service.team_info(conn, m["away_team_id"])
+        is_fav = (
+            m["competition"] in fav_leagues
+            or m["home_team_id"] in fav_teams
+            or m["away_team_id"] in fav_teams
+        )
+        star = "⭐ " if is_fav else ""
         with cols[i % 3]:
             st.html(
-                f'<div class="ms-card"><div class="ms-muted">{html.escape(m["league"] or "")} · '
+                f'<div class="ms-card"><div class="ms-muted">{star}'
+                f'{html.escape(m["league"] or "")} · '
                 f"{ui.local_time(m['kickoff_utc'])}</div>"
                 f"{ui.team_html(h)}{ui.team_html(a)}</div>"
             )
@@ -491,7 +563,10 @@ def market_box(res: dict) -> None:
         rows.append(("2.5 Üst", k["over_under"]["2.5"]["ust"], mk["ou"][0]))
     src = "Pinnacle" if mk["bookmaker"] == "Pinnacle" else "bahisçi ortalaması"
     st.markdown(f"**Piyasa ile karşılaştırma** ({src}, {ui.local_time(mk['captured_utc'])})")
-    st.dataframe(
+    import altair as alt
+
+    c_tbl, c_cht = st.columns([3, 3])
+    c_tbl.dataframe(
         pd.DataFrame(
             [
                 {
@@ -504,7 +579,30 @@ def market_box(res: dict) -> None:
             ]
         ),
         hide_index=True,
-        width="content",
+        width="stretch",
+    )
+    chart_df = pd.DataFrame(
+        [
+            {"Seçenek": lab, "Kaynak": "Model", "Olasılık": m}
+            for lab, m, _ in rows
+        ]
+        + [
+            {"Seçenek": lab, "Kaynak": "Piyasa", "Olasılık": p}
+            for lab, _, p in rows
+        ]
+    )
+    c_cht.altair_chart(
+        alt.Chart(chart_df)
+        .mark_bar()
+        .encode(
+            x=alt.X("Seçenek:N", sort=[r[0] for r in rows], axis=alt.Axis(labelAngle=0), title=None),
+            xOffset="Kaynak:N",
+            y=alt.Y("Olasılık:Q", axis=alt.Axis(format="%"), scale=alt.Scale(domain=[0, 1]), title=None),
+            color=alt.Color("Kaynak:N", scale=alt.Scale(range=["#1f8a5b", "#3c7dd9"])),
+            tooltip=["Seçenek", "Kaynak", alt.Tooltip("Olasılık:Q", format=".1%")],
+        )
+        .properties(height=210),
+        width="stretch",
     )
     st.caption(
         "Piyasa olasılığı bahis oranlarından, bahisçi payı Shin yöntemiyle çıkarılarak hesaplanır. Geçmiş "
@@ -658,6 +756,32 @@ def transparency_tab(res: dict):
                 "ancak ayrı bir test sezonunda skoru iyileştirirse açılır. Oyuncu verisi biriktikçe "
                 "`matchsim calibrate-lineup` ile yeniden ölçülür."
             )
+    exp = service.lineup_explanation(conn, res)
+    if exp and any(exp[s].get("players") for s in ("home", "away")):
+        with st.expander("🔍 Bu 11 olasılığı neden değiştirdi? (Oyuncu oyuncu katkı)"):
+            e1, e2 = st.columns(2)
+            for ecol, side in ((e1, "home"), (e2, "away")):
+                ecol.markdown(f"**{html.escape(res[side]['name'])}**")
+                pl_rows = exp[side].get("players") or []
+                if not pl_rows:
+                    ecol.caption("Kadro oyuncu verisi yok.")
+                    continue
+                ecol.dataframe(
+                    pd.DataFrame(
+                        [
+                            {
+                                "Oyuncu": r["name"],
+                                "Mevki": r["position"],
+                                "Puan": r["rating"],
+                                "Mevki farkı": r["diff_pos"],
+                                "λ katkısı": r["impact"],
+                            }
+                            for r in pl_rows
+                        ]
+                    ),
+                    hide_index=True,
+                    width="stretch",
+                )
     if res["notes"]:
         st.markdown("**Eksik veri ve nedenleri**")
         for n in res["notes"]:

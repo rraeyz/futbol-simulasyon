@@ -483,3 +483,25 @@ def test_whoscored_missing_players_feed_estimated_xi(db, monkeypatch):
     assert lu["source"] == "Tahmini 11" and "Tammy Abraham" not in [r["name"] for r in lu["starters"]]
     assert sda.load_whoscored_missing(conn)["eksik"] == 2  # ikinci gun: eski satirlar silinip yenilenir
     assert conn.execute("SELECT count(*) FROM unavailable WHERE match_id = ?", (nxt,)).fetchone()[0] == 2
+
+
+def test_available_browsers_includes_edge_vivaldi_opera(monkeypatch):
+    monkeypatch.setattr(config, "settings", lambda: {"soccerdata": {"browser_path": ""}})
+    fake_bins = {
+        "microsoft-edge": "/usr/bin/microsoft-edge",
+        "vivaldi": "/usr/bin/vivaldi",
+        "opera": "/usr/bin/opera",
+    }
+    monkeypatch.setattr(sda.shutil, "which", lambda n: fake_bins.get(n))
+    orig_exists = sda.Path.exists
+    monkeypatch.setattr(sda.Path, "exists", lambda self: str(self) in fake_bins.values() or orig_exists(self))
+    found = sda.available_browsers()
+    names = [b["name"] for b in found]
+    assert "Microsoft Edge" in names and "Vivaldi" in names and "Opera" in names
+    path, msg = sda.find_browser()
+    assert path == "/usr/bin/microsoft-edge" and "Microsoft Edge" in msg
+
+    monkeypatch.setattr(sda.shutil, "which", lambda n: None)
+    monkeypatch.setattr(sda.Path, "exists", lambda self: False)
+    path_none, msg_none = sda.find_browser()
+    assert path_none is None and "Firefox desteklenmez" in msg_none

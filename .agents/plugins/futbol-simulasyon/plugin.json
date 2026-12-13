@@ -1,0 +1,12 @@
+{
+  "name": "futbol-simulasyon",
+  "displayName": "Futbol Simülasyon Otomasyonu",
+  "version": "1.0.0",
+  "description": "CLAUDE.md, .claude/settings.json ve .githooks kurallarını Antigravity yapısına taşıyan proje kuralları ve ruff/pytest doğrulama kancaları.",
+  "author": "İdris Avlar",
+  "suggestedPrompts": [
+    "Streamlit arayüzünü başlat ve /browser ile tüm sekmeleri doğrula",
+    "Veritabanı sorgu ve indeks performansını incele",
+    "ESPN ve soccerdata kaynaklarında parçalı veri kaydını kontrol et"
+  ]
+}

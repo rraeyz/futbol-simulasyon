@@ -9,7 +9,10 @@ st.set_page_config(page_title="Maç Simülasyonu", page_icon="⚽", layout="wide
 nav = st.navigation(
     [
         st.Page("views/maclar.py", title="Maçlar", icon="⚽", default=True),
+        st.Page("views/canli.py", title="Canlı takip", icon="🔴"),
         st.Page("views/kesfet.py", title="Keşfet", icon="🔎"),
+        st.Page("views/takim.py", title="Takım", icon="🛡️"),
+        st.Page("views/oyuncu.py", title="Oyuncu", icon="🏃"),
         st.Page("views/sezon.py", title="Sezon", icon="🏆"),
         st.Page("views/turnuva.py", title="Avrupa kupaları", icon="🌍"),
         st.Page("views/performans.py", title="Performans", icon="📈"),

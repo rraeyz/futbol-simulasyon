@@ -279,3 +279,11 @@ def test_espn_date_windows_and_request_headers(monkeypatch, conn):
     assert seen["Accept"] == "application/json"
     assert seen["Referer"] == "https://www.espn.com/"
     assert "Mozilla" in seen["User-Agent"]
+
+
+def test_espn_error_isolation_and_duration(db, monkeypatch):
+    conn, *_ = db
+    monkeypatch.setattr(espn, "_download", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("ağ koptu")))
+    rep = espn.load_lineups(conn, DAY)
+    assert rep["hatalar"] and "RuntimeError" in rep["hatalar"][0]
+    assert isinstance(rep["sure_sn"], float)

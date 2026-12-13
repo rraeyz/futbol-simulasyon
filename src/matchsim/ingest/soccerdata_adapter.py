@@ -123,46 +123,92 @@ def leagues() -> dict[str, int]:
     return {k: v["id"] for k, v in league_info().items()}
 
 
-def find_browser() -> tuple[str | None, str]:
-    """(kutuphaneye verilecek yol, ekranda gosterilecek durum). Sira: Ayarlar'daki yol, Chrome, Brave.
+def _first_existing(candidates: list[str | Path | None]) -> str | None:
+    return next((str(p) for p in candidates if p and Path(p).exists()), None)
 
-    Yol None ise kutuphane Chrome'u kendisi bulur. Brave de Chromium tabanli oldugu icin yolu verilerek
-    calisir.
+
+def available_browsers() -> list[dict]:
+    """Chromium tabanli tarayicilari bulur: Chrome, Microsoft Edge, Chromium, Vivaldi, Opera, Brave.
+
+    Firefox desteklenmez (soccerdata tarayici modu yalnizca Chromium tabanlilarla calisir).
+    """
+    env = os.environ
+    pf = [Path(env.get(v, "-")) for v in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
+    specs = [
+        (
+            "Google Chrome",
+            True,
+            [shutil.which(n) for n in ("google-chrome", "google-chrome-stable", "chrome")]
+            + [p / "Google/Chrome/Application/chrome.exe" for p in pf]
+            + [Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")],
+        ),
+        (
+            "Microsoft Edge",
+            False,
+            [shutil.which(n) for n in ("microsoft-edge", "microsoft-edge-stable", "msedge")]
+            + [p / "Microsoft/Edge/Application/msedge.exe" for p in pf]
+            + [Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")],
+        ),
+        (
+            "Chromium",
+            False,
+            [shutil.which(n) for n in ("chromium", "chromium-browser")]
+            + [p / "Chromium/Application/chrome.exe" for p in pf]
+            + [Path("/snap/bin/chromium"), Path("/Applications/Chromium.app/Contents/MacOS/Chromium")],
+        ),
+        (
+            "Brave",
+            False,
+            [shutil.which(n) for n in ("brave-browser", "brave", "brave-browser-stable")]
+            + [p / "BraveSoftware/Brave-Browser/Application/brave.exe" for p in pf]
+            + [
+                Path("/opt/brave.com/brave/brave"),
+                Path("/snap/bin/brave"),
+                Path("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
+            ],
+        ),
+        (
+            "Vivaldi",
+            False,
+            [shutil.which(n) for n in ("vivaldi", "vivaldi-stable")]
+            + [p / "Vivaldi/Application/vivaldi.exe" for p in pf]
+            + [Path("/Applications/Vivaldi.app/Contents/MacOS/Vivaldi")],
+        ),
+        (
+            "Opera",
+            False,
+            [shutil.which(n) for n in ("opera", "opera-stable")]
+            + [p / "Opera/opera.exe" for p in pf]
+            + [Path("/Applications/Opera.app/Contents/MacOS/Opera")],
+        ),
+    ]
+    found = []
+    for label, auto_none, candidates in specs:
+        hit = _first_existing(candidates)
+        if hit:
+            found.append({"name": label, "path": hit, "auto_none": auto_none})
+    return found
+
+
+def find_browser() -> tuple[str | None, str]:
+    """(kutuphaneye verilecek yol, ekranda gosterilecek durum).
+
+    Desteklenenler: Chrome, Microsoft Edge, Chromium, Brave, Vivaldi, Opera (Firefox desteklenmez).
     """
     custom = (_cfg().get("browser_path") or "").strip()
     if custom:
         return custom, (
             f"Ayarlanan tarayıcı: {custom}" if Path(custom).exists() else f"Yol bulunamadı: {custom}"
         )
-    env = os.environ
-    names = ("google-chrome", "google-chrome-stable", "chrome", "chromium", "chromium-browser")
-    chrome = (
-        [shutil.which(n) for n in names]
-        + [
-            Path(env.get(v, "-")) / "Google/Chrome/Application/chrome.exe"
-            for v in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")
-        ]
-        + [Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")]
+    browsers = available_browsers()
+    if browsers:
+        first = browsers[0]
+        return (None if first["auto_none"] else first["path"]), f"{first['name']} bulundu: {first['path']}"
+    return (
+        None,
+        "Chromium tabanlı tarayıcı bulunamadı (Chrome, Edge, Chromium, Brave, Vivaldi veya Opera; "
+        "Firefox desteklenmez)",
     )
-    found = next((str(c) for c in chrome if c and Path(c).exists()), None)
-    if found:
-        return None, f"Chrome bulundu: {found}"
-    brave = (
-        [shutil.which(n) for n in ("brave-browser", "brave", "brave-browser-stable")]
-        + [
-            Path(env.get(v, "-")) / "BraveSoftware/Brave-Browser/Application/brave.exe"
-            for v in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")
-        ]
-        + [
-            Path("/opt/brave.com/brave/brave"),
-            Path("/snap/bin/brave"),
-            Path("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
-        ]
-    )
-    found = next((str(b) for b in brave if b and Path(b).exists()), None)
-    if found:
-        return found, f"Brave bulundu: {found}"
-    return None, "Chrome ya da Brave bulunamadı: WhoScored ve FBref çalışmaz (yolu aşağıya girin)"
 
 
 def browser_path() -> str | None:
@@ -316,7 +362,10 @@ def load_understat_xg(conn: sqlite3.Connection) -> dict:
         ]
         for lg in UNDERSTAT_LEAGUES.values()
     }
+    processed = 0
     for r in records:
+        if control.should_stop():
+            break
         league = UNDERSTAT_LEAGUES.get(r["league"])
         xg = (_num(r.get("home_xg")), _num(r.get("away_xg")))
         if not teams.get(league) or r.get("is_result") is not True or None in xg:
@@ -333,6 +382,9 @@ def load_understat_xg(conn: sqlite3.Connection) -> dict:
         if match is None:
             continue
         out["xg"] += repo.set_xg(conn, match, *xg, "understat")
+        processed += 1
+        if processed % 10 == 0:
+            conn.commit()
     conn.commit()
     out["eslesmeyen"] = sorted(set(out["eslesmeyen"]))
     return out
@@ -800,8 +852,13 @@ def load_sofascore(conn: sqlite3.Connection) -> dict:
     if not (on("sofascore") and installed()):
         return {}
     out = {"sonuc": 0, "yeni_mac": 0, "eslesmeyen_takim": [], "hatalar": [], "notlar": []}
+    processed = 0
     for _info, _init, _df, games in _each_league(conn, "Sofascore", "sofascore", out, finished=False):
+        if control.should_stop():
+            break
         for r, match, _, _ in games:
+            if control.should_stop():
+                break
             hg, ag = _score(r)
             if hg is None or ag is None:
                 continue
@@ -811,6 +868,9 @@ def load_sofascore(conn: sqlite3.Connection) -> dict:
                 (hg, ag, match),
             )
             out["sonuc"] += cur.rowcount
+            processed += 1
+            if processed % 10 == 0:
+                conn.commit()
     conn.commit()
     out["eslesmeyen_takim"] = sorted(set(out["eslesmeyen_takim"]))
     return out

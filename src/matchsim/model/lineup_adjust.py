@@ -97,3 +97,65 @@ def sub_multipliers(values, xi: dict, bench: dict, beta: dict | None = None) -> 
     ma = float(np.exp(features(d["away"], d["home"]) @ b))
     g = np.sqrt(mh * ma)
     return mh / g, ma / g
+
+
+def explain_lineup(conn, values, team_id: int, xi_players: list[tuple[int, str]], before_utc: str) -> dict:
+    """'Bu 11 olasiligi neden degistirdi?' Oyuncu oyuncu referans 11'e gore katki dokumu."""
+    if not xi_players:
+        return {"delta": None, "players": []}
+    ref = player_value.reference_index(conn, values, team_id, before_utc)
+    beta = coefficients()
+    pos_avg = {}
+    for pos in ("GK", "DF", "MF", "FW"):
+        pos_avg[pos] = np.array(
+            [
+                values.r(-1, pos),
+                values.a(-1, pos),
+                values.r(-1, "GK") if pos == "GK" else 0.0,
+            ]
+        )
+    names = {}
+    pids = [int(pid) for pid, _ in xi_players if pid is not None]
+    if pids:
+        ph = ",".join("?" * len(pids))
+        names = {
+            r[0]: r[1]
+            for r in conn.execute(f"SELECT id, name FROM players WHERE id IN ({ph})", pids).fetchall()
+        }
+    rows = []
+    for pid, pos in xi_players:
+        r_val = float(values.r(pid, pos))
+        a_val = float(values.a(pid, pos))
+        g_val = float(values.r(pid, "GK")) if pos == "GK" else 0.0
+        base = pos_avg.get(pos, pos_avg["MF"])
+        diff_r = r_val - float(base[0])
+        diff_a = a_val - float(base[1])
+        diff_g = g_val - float(base[2])
+        impact = (
+            beta["r_att"] * diff_r + beta["a_att"] * diff_a + beta["gk"] * diff_g
+            if any(beta.values())
+            else (diff_r + diff_a + diff_g)
+        )
+        rows.append(
+            {
+                "player_id": pid,
+                "name": names.get(pid, f"#{pid}"),
+                "position": pos,
+                "rating": round(r_val, 3),
+                "attack": round(a_val, 3),
+                "gk": round(g_val, 3) if pos == "GK" else None,
+                "diff_pos": round(diff_r + diff_a + diff_g, 3),
+                "impact": round(float(impact), 4),
+            }
+        )
+    rows.sort(key=lambda r: -abs(r["diff_pos"]))
+    d_team = (
+        player_value.index(values, xi_players) - ref
+        if (ref is not None and len(xi_players) == 11)
+        else None
+    )
+    return {
+        "delta": d_team.tolist() if d_team is not None else None,
+        "applied": bool(any(beta.values()) and d_team is not None),
+        "players": rows,
+    }

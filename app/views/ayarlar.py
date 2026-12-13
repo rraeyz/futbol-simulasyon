@@ -219,7 +219,36 @@ with tab_src:
         with st.container(border=True):
             st.markdown("**Tarayıcı (WhoScored ve FBref)**")
             st.caption(soccerdata_adapter.find_browser()[1])
+            st.caption(
+                "Desteklenenler: Microsoft Edge, Google Chrome, Chromium, Brave, Vivaldi, Opera. "
+                "Firefox desteklenmez (tarayıcı modu yalnız Chromium tabanlılarla çalışır)."
+            )
+            found_browsers = soccerdata_adapter.available_browsers()
+            if found_browsers:
+                st.dataframe(
+                    [{"Tarayıcı": b["name"], "Yol": b["path"]} for b in found_browsers],
+                    hide_index=True,
+                    width="stretch",
+                )
             sd_cfg = cfg.get("soccerdata") or {}
+            browser_choices = ["", *[b["path"] for b in found_browsers]]
+            cur_path = (sd_cfg.get("browser_path") or "").strip()
+            if cur_path and cur_path not in browser_choices:
+                browser_choices.append(cur_path)
+            if len(browser_choices) > 1:
+                picked_browser = st.selectbox(
+                    "Bulunan tarayıcıyı seç",
+                    browser_choices,
+                    index=browser_choices.index(cur_path) if cur_path in browser_choices else 0,
+                    format_func=lambda p: (
+                        "Otomatik (önerilen)"
+                        if not p
+                        else next((f"{b['name']} ({b['path']})" for b in found_browsers if b["path"] == p), p)
+                    ),
+                    key="detected_browser_pick",
+                )
+                if picked_browser != cur_path:
+                    saved("soccerdata.browser_path", picked_browser)
             league_info = soccerdata_adapter.league_info()
             default_browser = sd_cfg.get("browser_leagues", [203, 39, 140, 78, 135, 61, 2, 3])
             browser_leagues = st.multiselect(
@@ -464,6 +493,58 @@ with tab_view:
     )
     if close != cfg.get("app", {}).get("close_with_tab", False):
         saved("app.close_with_tab", close)
+
+    st.divider()
+    st.markdown("**Başlayan ve biten maçlar**")
+    app_cfg = cfg.get("app") or {}
+    show_started = st.toggle(
+        "Maçlar ekranında 'Başlayan ve biten maçlar' bölümünü göster",
+        bool(app_cfg.get("show_started_matches", True)),
+        key="cfg_show_started",
+    )
+    if show_started != bool(app_cfg.get("show_started_matches", True)):
+        saved("app.show_started_matches", show_started)
+    started_hours = st.slider(
+        "Kaç saat geriye bakılsın",
+        6,
+        168,
+        int(app_cfg.get("started_hours", 48)),
+        6,
+        key="cfg_started_hours",
+    )
+    if started_hours != int(app_cfg.get("started_hours", 48)):
+        saved("app.started_hours", int(started_hours))
+    only_pred_default = st.toggle(
+        "'Yalnızca tahmini olanlar' varsayılan olarak açık olsun",
+        bool(app_cfg.get("started_only_predicted", True)),
+        key="cfg_started_only_pred",
+    )
+    if only_pred_default != bool(app_cfg.get("started_only_predicted", True)):
+        saved("app.started_only_predicted", only_pred_default)
+
+    st.divider()
+    st.markdown("**Favori ligler ve takımlar**")
+    fav_cfg = cfg.get("favorites") or {}
+    all_leagues = dict(conn.execute("SELECT id, name FROM leagues ORDER BY name").fetchall())
+    fav_leagues = st.multiselect(
+        "Favori ligler (Maçlar ekranında en üstte gösterilir)",
+        list(all_leagues),
+        default=[lid for lid in (fav_cfg.get("leagues") or []) if lid in all_leagues],
+        format_func=all_leagues.get,
+        key="cfg_fav_leagues",
+    )
+    if fav_leagues != (fav_cfg.get("leagues") or []):
+        saved("favorites.leagues", fav_leagues)
+    all_teams = dict(conn.execute("SELECT id, name FROM teams ORDER BY name COLLATE NOCASE").fetchall())
+    fav_teams = st.multiselect(
+        "Favori takımlar (Maçlar ekranında en üstte gösterilir)",
+        list(all_teams),
+        default=[tid for tid in (fav_cfg.get("teams") or []) if tid in all_teams],
+        format_func=all_teams.get,
+        key="cfg_fav_teams",
+    )
+    if fav_teams != (fav_cfg.get("teams") or []):
+        saved("favorites.teams", fav_teams)
     if updater.installed():
         auto = st.toggle(
             "Bilgisayar açılınca programı arka planda başlat",
