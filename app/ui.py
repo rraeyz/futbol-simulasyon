@@ -278,9 +278,15 @@ fmt_odds = odds
 
 
 def fmt_num(x: float | None, digits: int = 2) -> str:
-    if x is None or (isinstance(x, float) and math.isnan(x)):
+    if x is None or pd.isna(x):
         return "—"
-    return f"{float(x):.{digits}f}".replace(".", ",")
+    try:
+        val = float(x)
+    except (TypeError, ValueError):
+        return "—"
+    if math.isnan(val):
+        return "—"
+    return f"{val:.{digits}f}".replace(".", ",")
 
 
 def fmt_int(n: int | float | None) -> str:

@@ -1,6 +1,6 @@
 [project]
 name = "matchsim"
-version = "0.14.0"
+version = "0.15.0"
 description = "Futbol maç simülasyon motoru (yerel analiz aracı; bahis tavsiyesi değildir)"
 requires-python = ">=3.12"
 dependencies = [

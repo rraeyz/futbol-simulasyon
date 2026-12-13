@@ -130,10 +130,25 @@ with tab_p:
     pos = st.pills("Mevki", list(POS), format_func=POS.get, selection_mode="multi", key="kf_pos")
     rows = explore.players(conn, f, list(pos or []), int(min_min), name.strip())
     if not rows:
-        st.info(
-            "Bu filtreyle oyuncu yok. Oyuncu istatistiği kadro kaynaklarından (API-Football, ESPN, "
-            "WhoScored, FBref) gelir; filtreyi genişlet ya da kaynakları Ayarlar'dan aç."
-        )
+        if name.strip() and int(min_min) > 0:
+            relaxed = explore.players(conn, f, list(pos or []), 0, name.strip())
+            if relaxed:
+                st.info(
+                    f"'{name.strip()}' için '{int(min_min)} dk' sınırı altında "
+                    f"**{len(relaxed)}** oyuncu bulundu. Görmek için yukarıdaki **En az dakika** "
+                    "değerini **0** yapın (daha fazla maç verisi için Ayarlar'dan veri çekebilirsiniz)."
+                )
+            else:
+                st.info(
+                    "Bu filtreyle oyuncu yok. Oyuncu istatistiği kadro kaynaklarından "
+                    "(API-Football, ESPN, WhoScored, FBref) gelir; filtreyi genişlet ya da kaynakları "
+                    "Ayarlar'dan aç."
+                )
+        else:
+            st.info(
+                "Bu filtreyle oyuncu yok. Oyuncu istatistiği kadro kaynaklarından (API-Football, ESPN, "
+                "WhoScored, FBref) gelir; filtreyi genişlet ya da kaynakları Ayarlar'dan aç."
+            )
     else:
         df = pd.DataFrame(rows).sort_values(sort, ascending=False, na_position="last").reset_index(drop=True)
         drop_cols = [c for c in ("id", "xg_source_kind") if c in df.columns]
@@ -161,9 +176,9 @@ with tab_p:
         view["Mevki"] = view["Mevki"].map(lambda v: ui.pos_label(v, long=True))
         for num_col in ("G+A/90", "xG", "~xG (vekil)", "xG/90", "Puan"):
             if num_col in view.columns:
-                view[num_col] = pd.to_numeric(view[num_col], errors="coerce")
+                view[num_col] = view[num_col].map(ui.fmt_num)
         for int_col in ("Maç", "İlk 11", "Dakika", "Gol", "Asist", "Şut", "İsabetli", "Kart"):
-            view[int_col] = pd.to_numeric(view[int_col], errors="coerce")
+            view[int_col] = pd.to_numeric(view[int_col], errors="coerce").fillna(0).astype(int)
         st.caption(f"{ui.fmt_int(len(df))} oyuncu. Bir satıra tıklayınca maç maç dökümü açılır.")
         sel = st.dataframe(
             view,
@@ -174,13 +189,15 @@ with tab_p:
             selection_mode="single-row",
             key="players_table",
             column_config={
-                "G+A/90": st.column_config.NumberColumn("G+A/90", format="%.2f"),
-                "xG": st.column_config.NumberColumn("xG", format="%.2f"),
-                "~xG (vekil)": st.column_config.NumberColumn(
-                    "~xG (vekil)", format="%.2f", help="Gerçek xG yoksa şut/isabetli şuttan tahmini vekil"
+                "G+A/90": st.column_config.TextColumn("G+A/90"),
+                "xG": st.column_config.TextColumn(
+                    "xG", help="Gerçek oyuncu xG'si (Understat / FBref); yoksa — gösterilir"
                 ),
-                "xG/90": st.column_config.NumberColumn("xG/90", format="%.2f"),
-                "Puan": st.column_config.NumberColumn("Puan", format="%.2f"),
+                "~xG (vekil)": st.column_config.TextColumn(
+                    "~xG (vekil)", help="Gerçek xG yoksa şut/isabetli şuttan tahmini vekil"
+                ),
+                "xG/90": st.column_config.TextColumn("xG/90"),
+                "Puan": st.column_config.TextColumn("Puan"),
             },
         )
         picked = sel.selection.rows if sel else []
@@ -211,6 +228,8 @@ with tab_p:
                 )
                 games["league"] = games["league"].fillna("—")
                 games["source"] = games["source"].fillna("—")
+                games["xg"] = games["xg"].map(ui.fmt_num)
+                games["rating"] = games["rating"].map(ui.fmt_num)
                 st.dataframe(
                     games[
                         [
@@ -242,8 +261,8 @@ with tab_p:
                     hide_index=True,
                     width="stretch",
                     column_config={
-                        "xG": st.column_config.NumberColumn("xG", format="%.2f"),
-                        "Puan": st.column_config.NumberColumn("Puan", format="%.2f"),
+                        "xG": st.column_config.TextColumn("xG"),
+                        "Puan": st.column_config.TextColumn("Puan"),
                     },
                 )
 
@@ -254,6 +273,9 @@ with tab_t:
     else:
         df = pd.DataFrame(rows).drop(columns=["id"])
         df["country"] = df["country"].map(ui.country_tr)
+        for c in ("xgf", "xga"):
+            if c in df.columns:
+                df[c] = df[c].map(ui.fmt_num)
         st.caption(
             f"{ui.fmt_int(len(df))} takım. xG sütunları maç başına; kadro % = ilk 11'i bilinen maçların payı."
         )
@@ -282,8 +304,8 @@ with tab_t:
                 "Puan/maç": st.column_config.NumberColumn(format="%.2f"),
                 "AG/maç": st.column_config.NumberColumn(format="%.2f"),
                 "YG/maç": st.column_config.NumberColumn(format="%.2f"),
-                "xG": st.column_config.NumberColumn(format="%.2f"),
-                "Rakip xG": st.column_config.NumberColumn(format="%.2f"),
+                "xG": st.column_config.TextColumn("xG"),
+                "Rakip xG": st.column_config.TextColumn("Rakip xG"),
                 "Kadro %": st.column_config.NumberColumn(format="%d%%"),
             },
         )

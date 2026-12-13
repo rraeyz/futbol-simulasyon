@@ -187,12 +187,13 @@ with tab_squad:
         squad_df = pd.DataFrame(squad_rows).sort_values(
             ["Dakika", "Maç", "Oyuncu"], ascending=[False, False, True]
         )
+        squad_df["Puan"] = squad_df["Puan"].map(ui.fmt_num)
         st.dataframe(
             squad_df,
             hide_index=True,
             width="stretch",
             column_config={
-                "Puan": st.column_config.NumberColumn("Puan", format="%.2f"),
+                "Puan": st.column_config.TextColumn("Puan"),
             },
         )
 

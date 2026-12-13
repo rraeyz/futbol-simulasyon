@@ -71,8 +71,16 @@ def _score(text: str, name: str) -> float:
     r = lambda x, y: difflib.SequenceMatcher(None, x, y).ratio()  # noqa: E731
     full = r(" ".join(a), " ".join(b))
     last = r(a[-1], b[-1])  # "Icardi" ~ "M. Icardi"
+    # On-ad kisaltmasi <-> tam ad eslesmesi: 'A. Bardakci' ~ 'Abdülkerim Bardakcı'
+    initial_bonus = 0.0
+    if len(a) >= 2 and len(b) >= 2 and len(a[-1]) >= 3 and a[-1] == b[-1]:
+        if a[0][0] == b[0][0]:
+            initial_bonus = 0.99
+        else:
+            # Ayni soyad ama farkli on-ad bas harfi (or. 'A. Ayew' vs 'J. Ayew') -> yanlis eslesmeyi onle
+            last = min(last, 0.72)
     words = min(max(r(x, y) for y in b) for x in a)  # "Barış Alper" ~ "Barış Alper Yılmaz"
-    return max(full, 0.97 * last, 0.95 * words if words >= 0.85 else 0.0)
+    return max(full, initial_bonus, 0.97 * last, 0.95 * words if words >= 0.85 else 0.0)
 
 
 def match_text(text: str, players: list[dict]) -> list[dict]:

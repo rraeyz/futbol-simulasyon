@@ -387,6 +387,18 @@ def free_job(conn: sqlite3.Connection, force_full: bool = False) -> dict:
             _save_checkpoints(checkpoints)
             if not control.should_stop():
                 try:
+                    from matchsim.db import aliases as db_aliases
+
+                    rep_pl = db_aliases.repair_duplicate_players(conn)
+                    if rep_pl.get("merged_players") or rep_pl.get("filled_positions"):
+                        report["oyuncu_birlestirme"] = rep_pl
+                        logs = _append_log(
+                            f"🧩 Oyuncu eşleştirme: {rep_pl['merged_players']} ikiz birleştirildi, "
+                            f"{rep_pl['filled_positions']} mevki tamamlandı."
+                        )
+                except Exception as e:
+                    log.warning("oyuncu birlestirme kontrolu basarisiz: %s", e)
+                try:
                     from matchsim.eval import lineup_calibration
 
                     lc = lineup_calibration.status(conn, run_if_missing=True)

@@ -767,9 +767,96 @@ def _norm_pos(pos: str | None) -> str | None:
     return _POS_MAP.get(first)
 
 
-def repair_duplicate_players(conn: sqlite3.Connection) -> dict[str, int]:
-    """Ayni takimdaki mukerrer oyunculari birlestirir ve bos position alanlarini doldurur."""
-    rows = conn.execute(
+def player_initial_key(name: str) -> tuple[str, str] | None:
+    """Turkce/aksan sadelestirmeli (ilk harf, soyadi) anahtari; or. 'A. Bardakci' -> ('a', 'bardakci')."""
+    toks = normalize(name).split()
+    if len(toks) < 2 or len(toks[-1]) < 3:
+        return None
+    return (toks[0][0], toks[-1])
+
+
+def _is_initial_abbrev(name: str) -> bool:
+    """'A. Bardakci' / 'M. Greenwood' gibi tek harfli on-ad kisaltmasi mi."""
+    toks = normalize(name).split()
+    return len(toks) >= 2 and len(toks[0]) == 1
+
+
+def _best_display_name(members: list[sqlite3.Row]) -> str:
+    """Birlestirilen kayitlar arasindan kisaltmasiz ve en acik oyuncu adini secer."""
+    return max(
+        (m["name"] for m in members if m["name"]),
+        key=lambda n: (not _is_initial_abbrev(n), len(normalize(n)), len(n)),
+    )
+
+
+def _merge_player_group(
+    conn: sqlite3.Connection, members: list[sqlite3.Row], pms_cols: list[str]
+) -> int:
+    if len(members) < 2:
+        return 0
+    members_sorted = sorted(
+        members,
+        key=lambda r: (
+            r["api_id"] is not None,
+            r["position"] is not None,
+            r["stat_n"],
+            r["lineup_n"],
+            -r["id"],
+        ),
+        reverse=True,
+    )
+    keep = members_sorted[0]
+    keep_id = keep["id"]
+    keep_api = keep["api_id"]
+    keep_pos = keep["position"]
+    best_name = _best_display_name(members_sorted)
+    if best_name and best_name != keep["name"]:
+        conn.execute("UPDATE players SET name = ? WHERE id = ?", (best_name, keep_id))
+
+    merged = 0
+    for drop in members_sorted[1:]:
+        drop_id = drop["id"]
+        if keep_api is None and drop["api_id"] is not None:
+            conn.execute("UPDATE players SET api_id = NULL WHERE id = ?", (drop_id,))
+            conn.execute("UPDATE players SET api_id = ? WHERE id = ?", (drop["api_id"], keep_id))
+            keep_api = drop["api_id"]
+        if keep_pos is None and drop["position"] is not None:
+            conn.execute("UPDATE players SET position = ? WHERE id = ?", (drop["position"], keep_id))
+            keep_pos = drop["position"]
+
+        # Cakisan (match_id, keep_id) satirlarinda eksik istatistik sutunlarini drop'tan tamamla
+        overlap = conn.execute(
+            "SELECT a.match_id FROM player_match_stats a"
+            " JOIN player_match_stats b ON b.match_id = a.match_id"
+            " WHERE a.player_id = ? AND b.player_id = ?",
+            (keep_id, drop_id),
+        ).fetchall()
+        for (mid,) in overlap:
+            k_row = conn.execute(
+                "SELECT * FROM player_match_stats WHERE match_id = ? AND player_id = ?", (mid, keep_id)
+            ).fetchone()
+            d_row = conn.execute(
+                "SELECT * FROM player_match_stats WHERE match_id = ? AND player_id = ?", (mid, drop_id)
+            ).fetchone()
+            updates = {c: d_row[c] for c in pms_cols if k_row[c] is None and d_row[c] is not None}
+            if updates:
+                sets = ", ".join(f"{c} = ?" for c in updates)
+                conn.execute(
+                    f"UPDATE player_match_stats SET {sets} WHERE match_id = ? AND player_id = ?",
+                    (*updates.values(), mid, keep_id),
+                )
+        for table in ("player_match_stats", "lineups", "unavailable"):
+            conn.execute(
+                f"UPDATE OR IGNORE {table} SET player_id = ? WHERE player_id = ?", (keep_id, drop_id)
+            )
+            conn.execute(f"DELETE FROM {table} WHERE player_id = ?", (drop_id,))
+        conn.execute("DELETE FROM players WHERE id = ?", (drop_id,))
+        merged += 1
+    return merged
+
+
+def _load_team_players(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute(
         "SELECT p.id, p.api_id, p.team_id, p.name, p.position,"
         " coalesce(s.n, 0) AS stat_n, coalesce(l.n, 0) AS lineup_n"
         " FROM players p"
@@ -779,74 +866,45 @@ def repair_duplicate_players(conn: sqlite3.Connection) -> dict[str, int]:
         "   ON l.player_id = p.id"
         " WHERE p.team_id IS NOT NULL"
     ).fetchall()
-    groups: dict[tuple[int, str], list[sqlite3.Row]] = {}
-    for r in rows:
-        nk = normalize(r["name"])
-        if nk:
-            groups.setdefault((r["team_id"], nk), []).append(r)
 
+
+def repair_duplicate_players(conn: sqlite3.Connection) -> dict[str, int]:
+    """Ayni takimdaki mukerrer oyunculari birlestirir ve bos position alanlarini doldurur.
+
+    Iki asamali calisir:
+    1) Turkce/aksan sadelestirmeli tam ad eslesmesi ('Arda Güler' == 'Arda Guler').
+    2) Takim ici tekil on-ad kisaltmasi <-> tam ad eslesmesi ('A. Bardakci' <-> 'Abdülkerim Bardakcı');
+       ayni takimda ayni (ilk harf, soyadi) tasiyan birden fazla tam ad varsa birlestirme yapilmaz.
+    """
     pms_cols = [
         c[1]
         for c in conn.execute("PRAGMA table_info(player_match_stats)")
         if c[1] not in ("match_id", "player_id")
     ]
     merged = 0
-    for members in groups.values():
+
+    # Asama 1: birebir normalize ad
+    exact_groups: dict[tuple[int, str], list[sqlite3.Row]] = {}
+    for r in _load_team_players(conn):
+        nk = normalize(r["name"])
+        if nk:
+            exact_groups.setdefault((r["team_id"], nk), []).append(r)
+    for members in exact_groups.values():
+        merged += _merge_player_group(conn, members, pms_cols)
+
+    # Asama 2: ayni takimda kisaltilmis on-ad ('A. Bardakci') <-> tekil tam ad ('Abdülkerim Bardakcı')
+    init_groups: dict[tuple[int, str, str], list[sqlite3.Row]] = {}
+    for r in _load_team_players(conn):
+        ik = player_initial_key(r["name"])
+        if ik:
+            init_groups.setdefault((r["team_id"], ik[0], ik[1]), []).append(r)
+    for members in init_groups.values():
         if len(members) < 2:
             continue
-        members_sorted = sorted(
-            members,
-            key=lambda r: (
-                r["api_id"] is not None,
-                r["position"] is not None,
-                r["stat_n"],
-                r["lineup_n"],
-                -r["id"],
-            ),
-            reverse=True,
-        )
-        keep = members_sorted[0]
-        keep_id = keep["id"]
-        keep_api = keep["api_id"]
-        keep_pos = keep["position"]
-        for drop in members_sorted[1:]:
-            drop_id = drop["id"]
-            if keep_api is None and drop["api_id"] is not None:
-                conn.execute("UPDATE players SET api_id = NULL WHERE id = ?", (drop_id,))
-                conn.execute("UPDATE players SET api_id = ? WHERE id = ?", (drop["api_id"], keep_id))
-                keep_api = drop["api_id"]
-            if keep_pos is None and drop["position"] is not None:
-                conn.execute("UPDATE players SET position = ? WHERE id = ?", (drop["position"], keep_id))
-                keep_pos = drop["position"]
-
-            # Cakisan (match_id, keep_id) satirlarinda eksik istatistik sutunlarini drop'tan tamamla
-            overlap = conn.execute(
-                "SELECT a.match_id FROM player_match_stats a"
-                " JOIN player_match_stats b ON b.match_id = a.match_id"
-                " WHERE a.player_id = ? AND b.player_id = ?",
-                (keep_id, drop_id),
-            ).fetchall()
-            for (mid,) in overlap:
-                k_row = conn.execute(
-                    "SELECT * FROM player_match_stats WHERE match_id = ? AND player_id = ?", (mid, keep_id)
-                ).fetchone()
-                d_row = conn.execute(
-                    "SELECT * FROM player_match_stats WHERE match_id = ? AND player_id = ?", (mid, drop_id)
-                ).fetchone()
-                updates = {c: d_row[c] for c in pms_cols if k_row[c] is None and d_row[c] is not None}
-                if updates:
-                    sets = ", ".join(f"{c} = ?" for c in updates)
-                    conn.execute(
-                        f"UPDATE player_match_stats SET {sets} WHERE match_id = ? AND player_id = ?",
-                        (*updates.values(), mid, keep_id),
-                    )
-            for table in ("player_match_stats", "lineups", "unavailable"):
-                conn.execute(
-                    f"UPDATE OR IGNORE {table} SET player_id = ? WHERE player_id = ?", (keep_id, drop_id)
-                )
-                conn.execute(f"DELETE FROM {table} WHERE player_id = ?", (drop_id,))
-            conn.execute("DELETE FROM players WHERE id = ?", (drop_id,))
-            merged += 1
+        full_members = [m for m in members if not _is_initial_abbrev(m["name"])]
+        abbrev_members = [m for m in members if _is_initial_abbrev(m["name"])]
+        if len(full_members) == 1 and abbrev_members:
+            merged += _merge_player_group(conn, full_members + abbrev_members, pms_cols)
 
     # Bos players.position alanlarini lineups.position ve player_match_stats.position uzerinden tamamla
     filled_pos = 0

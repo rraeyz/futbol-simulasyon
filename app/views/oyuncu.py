@@ -147,10 +147,11 @@ if picked["team_id"] is not None:
     if not mdf.empty:
         mdf["G+A/90"] = ((mdf["goals"] + mdf["assists"]) * 90 / mdf["minutes"]).round(2)
         mdf["pos"] = mdf["pos"].map(ui.pos_label)
-        mdf["rating"] = pd.to_numeric(mdf["rating"], errors="coerce").round(2)
         min_rank = int((mdf["minutes"] > total_min).sum()) + 1
         ga90_val = (total_goals + total_assists) * 90 / max(1, total_min)
         ga_rank = int((mdf["G+A/90"] > ga90_val).sum()) + 1
+        mdf["G+A/90"] = mdf["G+A/90"].map(ui.fmt_num)
+        mdf["rating"] = mdf["rating"].map(ui.fmt_num)
         st.caption(
             f"Takımda süre sıralaması: **{min_rank}. / {len(mdf)}** · "
             f"G+A/90 sıralaması: **{ga_rank}. / {len(mdf)}**"
@@ -169,8 +170,8 @@ if picked["team_id"] is not None:
             hide_index=True,
             width="stretch",
             column_config={
-                "G+A/90": st.column_config.NumberColumn(format="%.2f"),
-                "Puan": st.column_config.NumberColumn(format="%.2f"),
+                "G+A/90": st.column_config.TextColumn("G+A/90"),
+                "Puan": st.column_config.TextColumn("Puan"),
             },
         )
 
@@ -194,7 +195,7 @@ match_view = df[
 match_view["league"] = match_view["league"].fillna("—")
 match_view["source"] = match_view["source"].fillna("—")
 for col in ("xg", "rating"):
-    match_view[col] = pd.to_numeric(match_view[col], errors="coerce")
+    match_view[col] = match_view[col].map(ui.fmt_num)
 st.dataframe(
     match_view.rename(
         columns={
@@ -214,7 +215,7 @@ st.dataframe(
     hide_index=True,
     width="stretch",
     column_config={
-        "xG": st.column_config.NumberColumn(format="%.2f"),
-        "Puan": st.column_config.NumberColumn(format="%.2f"),
+        "xG": st.column_config.TextColumn("xG"),
+        "Puan": st.column_config.TextColumn("Puan"),
     },
 )

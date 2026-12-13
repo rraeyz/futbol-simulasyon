@@ -371,8 +371,14 @@ def _parse_understat_dates(league: str, data: list) -> list[dict]:
         xg = row.get("xG") or {}
         if not home.get("title") or not away.get("title") or not xg:
             continue
+        raw_gid = row.get("id")
+        try:
+            gid = int(raw_gid) if raw_gid is not None else None
+        except (TypeError, ValueError):
+            gid = None
         out.append({
             "league": league,
+            "game_id": gid,
             "is_result": bool(row.get("isResult")),
             "home_team": home["title"],
             "away_team": away["title"],
@@ -444,10 +450,213 @@ def _understat_embedded(league: str, year: int) -> list[dict]:
     return _understat_http_fallback(league, year)
 
 
-def load_understat_xg(conn: sqlite3.Connection) -> dict:
-    """Buyuk 5 ligde var olan maclarin bos xG alanlarini Understat'tan doldurur (var olan xG ezilmez).
+def _parse_understat_rosters(data: dict) -> list[dict]:
+    """Understat rostersData / getMatchData.rosters yapisindan oyuncu xG listesi uretir."""
+    out = []
+    if not isinstance(data, dict):
+        return out
+    for side in ("h", "a"):
+        bucket = data.get(side)
+        items = bucket.values() if isinstance(bucket, dict) else (bucket if isinstance(bucket, list) else ())
+        for row in items:
+            if not isinstance(row, dict):
+                continue
+            name = str(row.get("player") or "").strip()
+            xg_val = _num(row.get("xG") if "xG" in row else row.get("xg"))
+            if name and xg_val is not None:
+                out.append({"side": side, "player": name, "xg": xg_val})
+    return out
 
-    Mac eklenmez: sonuclarin kaynagi football-data.co.uk kalir. Eslesmeyen takimlar raporda listelenir.
+
+def _understat_match_players_http(game_id: int) -> list[dict]:
+    """Understat tek mac oyuncu xG okuyucusu (30 gun disk onbellekli, HTML + XHR yedekli)."""
+    import requests
+
+    cache_dir = config.RAW_DIR / "understat"
+    cache_path = cache_dir / f"match_{int(game_id)}.json"
+    now_ts = datetime.now(UTC).timestamp()
+    if cache_path.exists() and now_ts - cache_path.stat().st_mtime < 30 * 86400:
+        try:
+            cached = json.loads(cache_path.read_text(encoding="utf-8"))
+            parsed = _parse_understat_rosters(cached)
+            if parsed:
+                return parsed
+        except ValueError:
+            pass
+
+    match_url = f"https://understat.com/match/{int(game_id)}"
+    xhr_url = f"https://understat.com/getMatchData/{int(game_id)}"
+    rosters = None
+    with requests.Session() as sess:
+        page_resp = sess.get(match_url, headers=_UNDERSTAT_HEADERS, timeout=30)
+        page_resp.raise_for_status()
+        rosters = _embedded_json(page_resp.text, "rostersData")
+        if not (isinstance(rosters, dict) and _parse_understat_rosters(rosters)):
+            xhr_headers = {
+                **_UNDERSTAT_HEADERS,
+                "Accept": "application/json, text/javascript, */*; q=0.01",
+                "X-Requested-With": "XMLHttpRequest",
+                "Referer": match_url,
+            }
+            xhr_resp = sess.get(xhr_url, headers=xhr_headers, timeout=30)
+            xhr_resp.raise_for_status()
+            payload = xhr_resp.json()
+            if isinstance(payload, dict) and isinstance(payload.get("rosters"), dict):
+                rosters = payload["rosters"]
+    parsed = _parse_understat_rosters(rosters or {})
+    if not parsed:
+        raise ValueError(f"Understat match {game_id} rostersData yanıtı alınamadı")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(json.dumps(rosters, ensure_ascii=False), encoding="utf-8")
+    return parsed
+
+
+def _fetch_understat_match_players(league: str, year: int, game_id: int, use_sd: bool) -> list[dict]:
+    """Tek macin Understat oyuncu xG listesini dondurur (once disk onbellek, sonra soccerdata, sonra HTTP)."""
+    cache_path = config.RAW_DIR / "understat" / f"match_{int(game_id)}.json"
+    if cache_path.exists():
+        try:
+            parsed = _parse_understat_rosters(json.loads(cache_path.read_text(encoding="utf-8")))
+            if parsed:
+                return parsed
+        except ValueError:
+            pass
+    if use_sd and installed():
+        pdf, _err = _call(
+            "Understat",
+            "read_player_match_stats",
+            {"leagues": [league], "seasons": year},
+            match_id=int(game_id),
+        )
+        if pdf is not None and len(pdf):
+            recs = pdf.reset_index().to_dict("records")
+            rows = []
+            for rec in recs:
+                name = str(rec.get("player") or "").strip()
+                xg_val = _num(rec.get("xg") if "xg" in rec else rec.get("xG"))
+                if name and xg_val is not None:
+                    rows.append({
+                        "team": str(rec.get("team") or "").strip(),
+                        "player": name,
+                        "xg": xg_val,
+                    })
+            if rows:
+                return rows
+    return _understat_match_players_http(int(game_id))
+
+
+def _apply_understat_player_xg(
+    conn: sqlite3.Connection,
+    match_id: int,
+    home_id: int,
+    away_id: int,
+    rows: list[dict],
+) -> int:
+    """Understat oyuncu xG satirlarini ilgili macin bos player_match_stats.xg alanlarina yazar."""
+    from matchsim.features import lineup_editor
+
+    by_team: dict[int, list[dict]] = {home_id: [], away_id: []}
+    for r in rows:
+        side = r.get("side")
+        if side == "h":
+            tid = home_id
+        elif side == "a":
+            tid = away_id
+        else:
+            tid = _resolve_team(conn, str(r.get("team") or ""), [home_id, away_id], source="understat")
+        if tid in by_team:
+            by_team[tid].append(r)
+
+    updated = 0
+    for tid, plist in by_team.items():
+        if not plist:
+            continue
+        # Oncelik o macta istatistigi olan oyuncular; yoksa tum takim kadrosu
+        squad_rows = conn.execute(
+            "SELECT DISTINCT p.id AS player_id, p.api_id, p.name, p.position"
+            " FROM player_match_stats s JOIN players p ON p.id = s.player_id"
+            " WHERE s.match_id = ? AND s.team_id = ?",
+            (match_id, tid),
+        ).fetchall()
+        squad = [dict(x) for x in squad_rows] or lineup_editor.squad(conn, tid)
+        if not squad:
+            continue
+        names = [p["player"] for p in plist if p.get("player")]
+        if not names:
+            continue
+        matched = {
+            res["input"]: (res["status"], res["player"])
+            for res in lineup_editor.match_text("\n".join(names), squad)
+        }
+        for p in plist:
+            status, hit = matched.get(p["player"].strip(" .-\t"), ("yok", None))
+            if status != "ok" or not hit:
+                continue
+            cur = conn.execute(
+                "UPDATE player_match_stats SET xg = ? WHERE match_id = ? AND player_id = ? AND xg IS NULL",
+                (float(p["xg"]), match_id, hit["player_id"]),
+            )
+            updated += cur.rowcount
+    return updated
+
+
+def _load_understat_player_xg(
+    conn: sqlite3.Connection,
+    matched_games: list[tuple[str, int, int, int, int, str]],
+    season: int,
+    use_sd: bool,
+    out: dict,
+) -> int:
+    """Eslesen 5 buyuk lig maclarinda xg'si bos kalan oyuncular icin Understat oyuncu xG'sini doldurur."""
+    use_empty_cache = _use_scanned_empty_cache()
+    candidates = []
+    for ko_date, match_id, home_id, away_id, game_id, league_key in matched_games:
+        has_gap = conn.execute(
+            "SELECT 1 FROM player_match_stats WHERE match_id = ? AND minutes > 0 AND xg IS NULL LIMIT 1",
+            (match_id,),
+        ).fetchone()
+        if not has_gap:
+            continue
+        if use_empty_cache:
+            empty = conn.execute(
+                "SELECT 1 FROM soccerdata_scans WHERE match_id = ? AND source = 'understat_player'"
+                " AND status = 'scanned_empty'",
+                (match_id,),
+            ).fetchone()
+            if empty:
+                continue
+        candidates.append((ko_date, match_id, home_id, away_id, game_id, league_key))
+
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    total_updated = 0
+    consecutive_errors = 0
+    for _ko, match_id, home_id, away_id, game_id, league_key in candidates:
+        if control.should_stop():
+            break
+        try:
+            rows = _fetch_understat_match_players(league_key, season, game_id, use_sd=use_sd)
+            consecutive_errors = 0
+        except Exception as e:
+            consecutive_errors += 1
+            log.warning("Understat oyuncu xG alinamadi (game_id=%s): %s", game_id, e)
+            if consecutive_errors >= 3:
+                out.setdefault("hatalar", []).append(
+                    f"Understat oyuncu xG durduruldu (3 ardışık hata): {_short(e)}"
+                )
+                break
+            continue
+        n = _apply_understat_player_xg(conn, match_id, home_id, away_id, rows)
+        total_updated += n
+        _record_scan(conn, match_id, "understat_player", empty=(n == 0))
+        conn.commit()
+    return total_updated
+
+
+def load_understat_xg(conn: sqlite3.Connection) -> dict:
+    """Buyuk 5 ligde var olan maclarin bos mac ve oyuncu xG alanlarini Understat'tan doldurur.
+
+    Var olan xG ezilmez; mac eklenmez (sonuclarin kaynagi football-data.co.uk kalir).
+    Eslesmeyen takimlar raporda listelenir.
     """
     if not enabled():
         return {}
@@ -459,7 +668,7 @@ def load_understat_xg(conn: sqlite3.Connection) -> dict:
         else dict(UNDERSTAT_LEAGUES)
     )
     if not selected_leagues:
-        return {"xg": 0, "eslesmeyen": []}
+        return {"xg": 0, "oyuncu_xg": 0, "eslesmeyen": []}
     cutoff = _date_cutoff()
     df, reader_error = (
         _call("Understat", "read_schedule", {"leagues": list(selected_leagues), "seasons": s})
@@ -485,7 +694,7 @@ def load_understat_xg(conn: sqlite3.Connection) -> dict:
             return {"hatalar": [first_err]}
     else:
         records = df.reset_index().to_dict("records")
-    out = {"xg": 0, "eslesmeyen": []}
+    out: dict = {"xg": 0, "oyuncu_xg": 0, "eslesmeyen": []}
     teams = {  # lig -> bu sezon o ligde oynayan takimlar (bulanik esleme yalnizca bunlar arasinda)
         lg: [
             t
@@ -498,14 +707,17 @@ def load_understat_xg(conn: sqlite3.Connection) -> dict:
         for lg in selected_leagues.values()
     }
     processed = 0
+    matched_games: list[tuple[str, int, int, int, int, str]] = []
     for r in records:
         if control.should_stop():
             break
-        league = selected_leagues.get(r["league"])
+        league_key = r["league"]
+        league = selected_leagues.get(league_key)
         xg = (_num(r.get("home_xg")), _num(r.get("away_xg")))
         if not teams.get(league) or r.get("is_result") is not True or None in xg:
             continue
-        if cutoff and str(r.get("date") or "")[:10] < cutoff:
+        date_str = str(r.get("date") or "")
+        if cutoff and date_str[:10] < cutoff:
             continue
         ids = [
             _resolve_team(conn, r[k], teams[league], source="understat") for k in ("home_team", "away_team")
@@ -515,14 +727,25 @@ def load_understat_xg(conn: sqlite3.Connection) -> dict:
                 r[k] for k, i in zip(("home_team", "away_team"), ids, strict=True) if i is None
             ]
             continue
-        match = find_duplicate(conn, ids[0], ids[1], str(r["date"]))
+        match = find_duplicate(conn, ids[0], ids[1], date_str)
         if match is None:
             continue
         out["xg"] += repo.set_xg(conn, match, *xg, "understat")
+        raw_gid = r.get("game_id")
+        try:
+            gid = int(raw_gid) if raw_gid is not None and raw_gid == raw_gid else None
+        except (TypeError, ValueError):
+            gid = None
+        if gid is not None:
+            matched_games.append((date_str, match, ids[0], ids[1], gid, league_key))
         processed += 1
         if processed % 10 == 0:
             conn.commit()
     conn.commit()
+    if matched_games and not control.should_stop():
+        out["oyuncu_xg"] = _load_understat_player_xg(
+            conn, matched_games, s, use_sd=(df is not None), out=out
+        )
     out["eslesmeyen"] = sorted(set(out["eslesmeyen"]))
     return out
 
