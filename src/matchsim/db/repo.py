@@ -43,8 +43,6 @@ def write_retry(conn: sqlite3.Connection, fn, retries: int = 6):
     delays = (0.15, 0.3, 0.6, 1.0, 1.5, 2.5)
     for i in range(max(1, retries)):
         try:
-            if conn.in_transaction:
-                conn.rollback()
             out = fn()
             conn.commit()
             return out

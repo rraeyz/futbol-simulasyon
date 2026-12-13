@@ -1,4 +1,4 @@
-## Futbol Maç Simülasyonu v0.15.1
+## Futbol Maç Simülasyonu v0.15.2
 
 > **Bu bir bahis tavsiyesi değildir.** Program olasılık ve senaryo hesaplar; hiçbir spor sonucu önceden bilinemez.
 
