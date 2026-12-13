@@ -56,18 +56,25 @@ def power(m: np.ndarray, a: float) -> np.ndarray:
     return out / out_sum if out_sum > 0 else arr
 
 
-def _metrics(rows, a: float) -> tuple[float, float | None]:
+def _metrics(rows, a: float) -> tuple[float, float | None, float | None]:
     rps_vals = []
     ou_vals = []
+    dc12_vals = []
     for row in rows:
         lh, la, rho, o = row[:4]
         ou_hit = row[4] if len(row) >= 5 else None
+        dc12_hit = row[5] if len(row) >= 6 else (o != 1)
         mk = analytic.markets(power(analytic.score_matrix(lh, la, rho), a))
         k = mk["1x2"]
         rps_vals.append(metrics.rps([k["1"], k["X"], k["2"]], o))
+        dc12_vals.append(metrics.brier(mk["double_chance"]["12"], bool(dc12_hit)))
         if ou_hit is not None:
             ou_vals.append(metrics.brier(mk["over_under"]["2.5"]["ust"], bool(ou_hit)))
-    return float(np.mean(rps_vals)), (float(np.mean(ou_vals)) if ou_vals else None)
+    return (
+        float(np.mean(rps_vals)),
+        (float(np.mean(ou_vals)) if ou_vals else None),
+        (float(np.mean(dc12_vals)) if dc12_vals else None),
+    )
 
 
 def _rps(rows, a: float) -> float:
@@ -75,14 +82,14 @@ def _rps(rows, a: float) -> float:
 
 
 def fit(rows: list[tuple]) -> dict:
-    """rows: zaman sirasiyla (lambda_ev, lambda_dep, rho, sonuc 0/1/2[, over25_hit])."""
+    """rows: zaman sirasiyla (lambda_ev, lambda_dep, rho, sonuc 0/1/2[, over25_hit[, dc12_hit]])."""
     if len(rows) < MIN_N:
         return {"a": 1.0, "n": len(rows), "active": False, "reason": f"{MIN_N} maç gerekli"}
     cut = len(rows) * 2 // 3
     train, test = rows[:cut], rows[cut:]
     best = min(GRID, key=lambda a: _rps(train, float(a)))
-    raw, ou_raw = _metrics(test, 1.0)
-    cal, ou_cal = _metrics(test, float(best))
+    raw, ou_raw, dc_raw = _metrics(test, 1.0)
+    cal, ou_cal, dc_cal = _metrics(test, float(best))
     ou_ok = ou_raw is None or ou_cal is None or ou_cal <= ou_raw + 1e-4
     ok = cal < raw and best != 1.0 and ou_ok
     out = {
@@ -96,7 +103,75 @@ def fit(rows: list[tuple]) -> dict:
     if ou_raw is not None and ou_cal is not None:
         out["brier_ou25_raw"] = ou_raw
         out["brier_ou25_cal"] = ou_cal
+    if dc_raw is not None and dc_cal is not None:
+        out["brier_dc12_raw"] = dc_raw
+        out["brier_dc12_cal"] = dc_cal
     return out
+
+
+def market_diagnostics(rows: list[tuple]) -> dict:
+    """1-X-2, 2.5 Alt/Ust, Cifte Sans 12 ve yuksek guven dilimleri icin ayrintili kalibrasyon denetimi.
+
+    rows: (lambda_ev, lambda_dep, rho, home_goals, away_goals)
+    """
+    if not rows:
+        return {"n": 0, "buckets": []}
+    rps_list, ou_brier, dc12_brier = [], [], []
+    ou_preds, ou_hits, dc12_preds, dc12_hits = [], [], [], []
+    pairs: list[tuple[float, int]] = []
+    for lh, la, rho, hg, ag in rows:
+        o = 0 if hg > ag else 1 if hg == ag else 2
+        m = apply(analytic.score_matrix(float(lh), float(la), float(rho or 0.0)))
+        mk = analytic.markets(m)
+        k = mk["1x2"]
+        rps_list.append(metrics.rps([k["1"], k["X"], k["2"]], o))
+        ou_p = float(mk["over_under"]["2.5"]["ust"])
+        ou_h = int((hg + ag) > 2)
+        dc_p = float(mk["double_chance"]["12"])
+        dc_h = int(hg != ag)
+        ou_brier.append(metrics.brier(ou_p, bool(ou_h)))
+        dc12_brier.append(metrics.brier(dc_p, bool(dc_h)))
+        ou_preds.append(ou_p)
+        ou_hits.append(ou_h)
+        dc12_preds.append(dc_p)
+        dc12_hits.append(dc_h)
+        pairs.extend([
+            (float(k["1"]), int(o == 0)),
+            (float(k["2"]), int(o == 2)),
+            (dc_p, dc_h),
+            (ou_p, ou_h),
+            (float(mk["over_under"]["2.5"]["alt"]), 1 - ou_h),
+        ])
+    buckets = []
+    for lo, hi, label in (
+        (0.60, 0.70, "%60–70"),
+        (0.70, 0.80, "%70–80"),
+        (0.80, 0.90, "%80–90"),
+        (0.90, 1.01, "%90+"),
+    ):
+        sub = [(p, h) for p, h in pairs if lo <= p < hi]
+        if sub:
+            avg_p = float(np.mean([p for p, _ in sub]))
+            avg_h = float(np.mean([h for _, h in sub]))
+            buckets.append({
+                "dilim": label,
+                "adet": len(sub),
+                "tahmin": avg_p,
+                "gercek": avg_h,
+                "sapma": avg_h - avg_p,
+                "asiri_emin": len(sub) >= 10 and (avg_p - avg_h) > 0.06,
+            })
+    return {
+        "n": len(rows),
+        "rps": float(np.mean(rps_list)),
+        "brier_ou25": float(np.mean(ou_brier)),
+        "ou25_pred": float(np.mean(ou_preds)),
+        "ou25_actual": float(np.mean(ou_hits)),
+        "brier_dc12": float(np.mean(dc12_brier)),
+        "dc12_pred": float(np.mean(dc12_preds)),
+        "dc12_actual": float(np.mean(dc12_hits)),
+        "buckets": buckets,
+    }
 
 
 def refit(conn: sqlite3.Connection) -> dict:
@@ -107,6 +182,7 @@ def refit(conn: sqlite3.Connection) -> dict:
             r[2] or 0.0,
             0 if r[3] > r[4] else 1 if r[3] == r[4] else 2,
             int((r[3] + r[4]) > 2),
+            int(r[3] != r[4]),
         )
         for r in conn.execute(
             "SELECT p.lambda_home, p.lambda_away, p.rho, m.home_goals, m.away_goals FROM predictions p"

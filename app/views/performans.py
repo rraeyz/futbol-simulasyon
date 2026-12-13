@@ -4,9 +4,10 @@ import pandas as pd
 import streamlit as st
 import ui
 
-from matchsim import service
+from matchsim import export, service
 from matchsim.db import repo
 from matchsim.eval import backtest, calibration, lineup_calibration, metrics
+from matchsim.features import context
 
 conn = repo.connect()
 ui.css()
@@ -260,6 +261,90 @@ with st.container(border=True):
                     "için kapalı kaldı."
                 )
             st.rerun()
+
+# Pazar bazli kalibrasyon denetimi (2.5 Alt/Ust, Cifte Sans 12, yuksek guven dilimleri) ve baglam ablasyonu
+diag_rows = [
+    (
+        r["lambda_home"],
+        r["lambda_away"],
+        r.get("rho") or 0.0,
+        r["home_goals"],
+        r["away_goals"],
+    )
+    for r in done
+    if r.get("lambda_home") is not None and r.get("lambda_away") is not None
+]
+diag = calibration.market_diagnostics(diag_rows)
+ctx_ab = context.ablation(conn)
+
+st.subheader("Pazar kalibrasyonu ve bağlam ablasyonu")
+if diag["n"]:
+    d1, d2, d3 = st.columns(3)
+    d1.html(
+        ui.stat_card(
+            "2,5 Üst Brier",
+            ui.fmt_num(diag["brier_ou25"], 4),
+            f"tahmin {ui.pct(diag['ou25_pred'])} · gerçek {ui.pct(diag['ou25_actual'])}",
+        )
+    )
+    d2.html(
+        ui.stat_card(
+            "Çifte Şans 12 Brier",
+            ui.fmt_num(diag["brier_dc12"], 4),
+            f"tahmin {ui.pct(diag['dc12_pred'])} · gerçek {ui.pct(diag['dc12_actual'])}",
+        )
+    )
+    d3.html(ui.stat_card("Değerlendirilen maç", ui.fmt_int(diag["n"]), "kilitli tahmin"))
+    if diag["buckets"]:
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Olasılık dilimi": b["dilim"],
+                        "Adet": b["adet"],
+                        "Model ort.": b["tahmin"],
+                        "Gerçekleşen": b["gercek"],
+                        "Sapma (puan)": round(b["sapma"] * 100, 1),
+                        "Durum": "⚠️ Aşırı emin" if b["asiri_emin"] else "✅ Dengeli",
+                    }
+                    for b in diag["buckets"]
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+            column_config={
+                "Model ort.": st.column_config.NumberColumn(format="percent"),
+                "Gerçekleşen": st.column_config.NumberColumn(format="percent"),
+                "Sapma (puan)": st.column_config.NumberColumn(format="%+.1f"),
+            },
+        )
+else:
+    st.caption(
+        "Kilitli sonuçlanan tahmin biriktikçe 2,5 Üst, Çifte Şans 12 ve yüksek güven dilimleri ölçülür."
+    )
+
+with st.container(border=True):
+    st.markdown("**Katman 3 — Bağlam faktörleri ablasyonu (dinlenme günü + Avrupa fikstürü)**")
+    if not ctx_ab["ready"]:
+        st.caption(f"{ctx_ab['n']} / {ctx_ab['min_matches']} maç · {ctx_ab['reason']}")
+    elif ctx_ab["improved"]:
+        st.success(
+            f"Görülmemiş maçlarda RPS {ui.fmt_num(ctx_ab['rps_test_raw'], 4)} → "
+            f"{ui.fmt_num(ctx_ab['rps_test_ctx'], 4)} iyileşti "
+            f"(dinlenme={ctx_ab['beta_rest']:+.3f}, Avrupa={ctx_ab['beta_europe']:+.3f})."
+        )
+    else:
+        st.caption(
+            f"{ctx_ab['n']} maç ölçüldü (RPS {ui.fmt_num(ctx_ab['rps_test_raw'], 4)} → "
+            f"{ui.fmt_num(ctx_ab['rps_test_ctx'], 4)}). {ctx_ab['reason']}"
+        )
+
+st.download_button(
+    "📄 Açık Performans Karnesini indir (Markdown)",
+    export.performance_markdown(done, diag, cal, lc, ctx_ab),
+    file_name="performans-karnesi.md",
+    mime="text/markdown",
+)
 
 retro = service.retrospective_log(conn)
 if retro:

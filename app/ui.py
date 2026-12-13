@@ -116,6 +116,7 @@ SOCCERDATA_LEAGUE_TR = {
     "GER-2. Bundesliga": "2. Bundesliga",
     "FRA-Ligue 1": "Ligue 1",
     "FRA-Ligue 2": "Ligue 2",
+    "RUS-Premier League": "Rusya Premier Ligi",
     "NED-Eredivisie": "Eredivisie",
     "POR-Primeira Liga": "Primeira Liga",
     "BEL-Pro League": "Belçika Pro Lig",

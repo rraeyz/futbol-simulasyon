@@ -1,0 +1,225 @@
+"""Coklu mac olasilik senaryosu (kombine) ve tekil mac kupon olasilik kutusu."""
+
+import html
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+
+import numpy as np
+import streamlit as st
+import ui
+
+from matchsim import explore, service
+
+# risk -> secim basina olasilik araligi (adil oran = 1 / olasilik)
+RISK = {"Düşük": (0.75, 0.92), "Orta": (0.55, 0.75), "Yüksek": (0.40, 0.55), "Çok yüksek": (0.20, 0.40)}
+
+COUPON_GROUPS = {
+    "Maç sonucu": {
+        "MS 1": lambda i, j: i > j,
+        "MS X": lambda i, j: i == j,
+        "MS 2": lambda i, j: i < j,
+    },
+    "Çifte şans": {
+        "1X": lambda i, j: i >= j,
+        "X2": lambda i, j: i <= j,
+        "12": lambda i, j: i != j,
+    },
+    "Alt / Üst": {
+        f"{line} {side}": (lambda i, j, t=t: i + j > t) if side == "Üst" else (lambda i, j, t=t: i + j < t)
+        for t, line in ((0.5, "0.5"), (1.5, "1.5"), (2.5, "2.5"), (3.5, "3.5"), (4.5, "4.5"))
+        for side in ("Alt", "Üst")
+    },
+    "Karşılıklı gol": {
+        "KG Var": lambda i, j: (i > 0) & (j > 0),
+        "KG Yok": lambda i, j: (i == 0) | (j == 0),
+    },
+}
+
+
+@st.cache_data(ttl=900, show_spinner="Yaklaşan maçlar hesaplanıyor…")
+def _candidates(
+    _conn,
+    days: int,
+    band: tuple[float, float],
+    ids: tuple[int, ...],
+    exclude_uncertain: bool,
+) -> list[dict]:
+    return service.coupon_candidates(
+        _conn, days, band[0], band[1], match_ids=set(ids), exclude_uncertain=exclude_uncertain
+    )
+
+
+def coupon_options(res: dict) -> dict[str, dict]:
+    """Grup -> {secenek: skor matrisinde maske}; tam skor icin en olasi skorlar."""
+    m = np.array(res["matrix"])
+    i, j = np.indices(m.shape)
+    groups = {g: {k: f(i, j) for k, f in opts.items()} for g, opts in COUPON_GROUPS.items()}
+    groups["Tam skor"] = {f"Skor {a}-{b}": (i == a) & (j == b) for a, b, _ in res["markets"]["top_scores"]}
+    return groups
+
+
+def coupon_suggestion(conn, fx) -> None:
+    """Coklu mac olasilik senaryosu: veri kalitesi kapisi, pazar cesitliligi ve bilesik risk uyarisi."""
+    with st.expander("🎫 Çoklu maç olasılık senaryosu (kombine)"):
+        st.caption(
+            "Yukarıdaki filtreye uyan yaklaşan maçlardan seçtiğin olasılık bandında örnek çoklu senaryo "
+            "kurar. Her maçtan en fazla bir seçenek alınır; aynı pazarın (ör. Çifte Şans 12) art arda "
+            "yığılması çeşitlilik sınırıyla engellenir. Bu bir istatistiksel olasılık hesabıdır, "
+            "piyasa kıyası değildir."
+        )
+        c1, c2, c3 = st.columns(3)
+        days = c1.slider("Kaç gün içindeki maçlar", 1, 7, 3, key="cs_days")
+        picks = c2.slider("Maç sayısı", 1, 6, 3, key="cs_picks")
+        max_same = c3.slider(
+            "Aynı pazardan en fazla",
+            1,
+            3,
+            2,
+            key="cs_max_same",
+            help="Örneğin 2 seçildiğinde Çifte Şans 12 gibi aynı tür pazar en fazla 2 maçta yer alır.",
+        )
+        exclude_unc = st.toggle(
+            "Yüksek belirsizlikli maçları hariç tut (Kademe M, farklı lig/kupa veya az maçlı takımlar)",
+            True,
+            key="cs_excl_unc",
+        )
+        risk = st.segmented_control("Olasılık bandı", list(RISK), default="Orta", key="cs_risk") or "Orta"
+        band = st.slider(
+            "Seçim başına olasılık aralığı",
+            0.10,
+            0.95,
+            RISK[risk],
+            0.01,
+            format="%.2f",
+            key=f"band_{risk}",
+        )
+        st.caption(
+            f"Seçim başına adil oran {ui.odds(band[1])} – {ui.odds(band[0])}. "
+            "Parametre belirsizliği her olasılığa dahildir."
+        )
+        mode = st.segmented_control("Seçim", ["Rastgele", "En olası"], default="Rastgele") or "Rastgele"
+        label = "Yeni senaryo oluştur" if st.session_state.get("coupon_suggestion") else "Senaryo oluştur"
+        if st.button(label, type="primary", key="cs_run"):
+            seed = None
+            if mode == "Rastgele":
+                seed = st.session_state["coupon_seed"] = st.session_state.get("coupon_seed", 0) + 1
+            until = (datetime.now(UTC) + timedelta(days=days)).isoformat(timespec="seconds")
+            ids = tuple(
+                sorted(m["id"] for m in explore.fixtures(conn, replace(fx, until=until), "upcoming", 500))
+            )
+            cands = _candidates(conn, days, band, ids, exclude_unc)
+            st.session_state["coupon_suggestion"] = service.pick_coupon(
+                cands, picks, seed, max_same_market=max_same
+            )
+        res = st.session_state.get("coupon_suggestion")
+        if not res:
+            return
+        if not res["picks"]:
+            st.warning(
+                "Bu ayarlarla uygun seçenek bulunamadı; olasılık aralığını genişletmeyi, gün sayısını "
+                "artırmayı veya yüksek belirsizlik filtresini gevşetmeyi deneyin."
+            )
+            return
+        for c in res["picks"]:
+            tier = c.get("tier", "C")
+            unc_tag = " · ⚠️ yüksek belirsizlik" if c.get("high_uncertainty") else ""
+            st.html(
+                f'<div class="ms-card" style="display:flex;justify-content:space-between;gap:1rem">'
+                f"<div><b>{html.escape(c['home'])} – {html.escape(c['away'])}</b><br>"
+                f'<span class="ms-muted">{html.escape(c["league"] or "")} · {ui.local_time(c["kickoff_utc"])}'
+                f" · Kademe {html.escape(tier)}{unc_tag}"
+                f'</span></div><div style="text-align:right"><b>{html.escape(c["pick"])}</b><br>'
+                f"{ui.pct(c['p'])} · adil oran {ui.odds(c['p'])}</div></div>"
+            )
+        st.markdown(
+            f"**Hepsinin birlikte gerçekleşme olasılığı: {ui.pct(res['p'])}** · "
+            f"adil bileşik oran {ui.odds(res['p'])}"
+        )
+        if len(res["picks"]) >= 4:
+            st.warning(
+                f"{len(res['picks'])} maçlık kombinede her maç yüksek olasılıklı görünse bile bileşik "
+                "olasılık hızla düşer ve dış piyasa marjı her maçta katlanarak büyür. " + ui.DISCLAIMER
+            )
+        st.caption(
+            f"{res['candidates']} uygun maç tarandı. Örneğin %80 olasılıklı 5 bağımsız seçimin "
+            f"hepsinin birlikte tutma şansı yaklaşık %33'tür ($0,80^5$). " + ui.DISCLAIMER
+        )
+
+
+def coupon_box(res: dict) -> None:
+    """Ayni mactaki secenekler skor matrisinden ortak hesaplanir; farkli maclar carpilir (mac bazli tekil)."""
+    m = np.array(res["matrix"])
+    groups = coupon_options(res)
+    masks = {k: v for g in groups.values() for k, v in g.items()}
+    coupon = st.session_state.setdefault("coupon", {})
+    mkey = service.coupon_match_key(res)
+    if res["id"] in coupon and mkey not in coupon:
+        coupon[mkey] = coupon.pop(res["id"])
+    saved = coupon.get(mkey, {}).get("picks", [])
+    label = f"{res['home']['name']} – {res['away']['name']}"
+    with st.expander("🎫 Kupon olasılığı hesapla", expanded=bool(coupon)):
+        st.caption(
+            f"Bu maçtan ({label}) seçenek ekleyin; her seçeneğin yanında modelin olasılığı yazar. "
+            "MS 1 ev sahibi, MS 2 deplasman takımıdır. Aynı maça yeni seçim eklendiğinde önceki seçim "
+            "güncellenir (kendisiyle çarpılmaz)."
+        )
+        picks = []
+        for g, opts in groups.items():
+            picks += st.pills(
+                g,
+                list(opts),
+                format_func=lambda k: f"{k} · {ui.pct(float(m[masks[k]].sum()), 0)}",
+                selection_mode="multi",
+                default=[k for k in saved if k in opts],
+                key=f"cp_{mkey}_{g}",
+            )
+        if picks:
+            mask = np.logical_and.reduce([masks[k] for k in picks])
+            coupon[mkey] = {
+                "match_key": mkey,
+                "match_id": res.get("match_id"),
+                "sim_id": res.get("id"),
+                "picks": picks,
+                "p": float(m[mask].sum()),
+                "label": label,
+            }
+        else:
+            coupon.pop(mkey, None)
+        if not coupon:
+            return
+        st.divider()
+        st.markdown("**Seçili Senaryo**")
+        total = 1.0
+        for sid, v in list(coupon.items()):
+            c1, c2, c3 = st.columns([6, 2, 1], vertical_alignment="center")
+            v_lbl = v.get("label") or v.get("match") or "Maç"
+            v_picks = ", ".join(v.get("picks") or ([v["pick"]] if v.get("pick") else []))
+            c1.markdown(f"**{html.escape(v_lbl)}**  \n{v_picks}")
+            c2.markdown(f"{ui.pct(v['p'])} · adil oran {ui.odds(v['p'])}")
+            if c3.button("✕", key=f"cp_del_{sid}", help="Bu maçı listeden çıkar"):
+                coupon.pop(sid)
+                for g in COUPON_GROUPS.keys() | {"Tam skor"}:
+                    st.session_state.pop(f"cp_{sid}_{g}", None)
+                st.rerun()
+            total *= v["p"]
+        if any(v["p"] < 1e-9 for v in coupon.values()):
+            st.warning("Bir maçtaki seçenekler birlikte gerçekleşemez (ör. MS 1 ve MS 2); olasılık sıfır.")
+        c1, c2, c3 = st.columns(3)
+        c1.html(ui.stat_card("Maç sayısı", ui.fmt_int(len(coupon)), "tekil maç"))
+        c2.html(ui.stat_card("Hepsinin tutma olasılığı", ui.pct(total), "bağımsız bileşik"))
+        c3.html(ui.stat_card("Adil bileşik oran", ui.odds(total), "marjsız karşılık"))
+        if len(coupon) >= 4:
+            st.warning(
+                "4+ maçlı kombinelerde tek tek maçlar yüksek olasılıklı olsa da birlikte tutma şansı "
+                "hızla düşer. " + ui.DISCLAIMER
+            )
+        st.caption(
+            "Aynı maçtaki seçenekler skor dağılımından birlikte hesaplanır (bağımsız sayılıp çarpılmaz); "
+            "farklı maçlar bağımsız kabul edilip çarpılır. " + ui.DISCLAIMER
+        )
+        if st.button("Listeyi temizle"):
+            for sid in list(coupon):
+                for g in COUPON_GROUPS.keys() | {"Tam skor"}:
+                    st.session_state.pop(f"cp_{sid}_{g}", None)
+            coupon.clear()
+            st.rerun()

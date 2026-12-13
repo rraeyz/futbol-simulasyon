@@ -47,6 +47,7 @@ UNDERSTAT_LEAGUES = {
     "ITA-Serie A": 135,
     "GER-Bundesliga": 78,
     "FRA-Ligue 1": 61,
+    "RUS-Premier League": 235,
 }
 UNDERSTAT_SLUGS = {
     "ENG-Premier League": "EPL",
@@ -54,6 +55,7 @@ UNDERSTAT_SLUGS = {
     "ITA-Serie A": "Serie_A",
     "GER-Bundesliga": "Bundesliga",
     "FRA-Ligue 1": "Ligue_1",
+    "RUS-Premier League": "RFPL",
 }
 _BROWSER_BATCH_USED = 0
 

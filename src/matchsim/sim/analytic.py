@@ -7,6 +7,9 @@ from matchsim.model.dixon_coles import tau
 
 MAX_GOALS = 10
 GOALS = np.arange(MAX_GOALS + 1)
+_GH_X, _GH_W = np.polynomial.hermite.hermgauss(5)
+_GH_Z = np.sqrt(2.0) * _GH_X
+_GH_P = _GH_W / np.sqrt(np.pi)
 
 
 def score_matrix(lh: float, la: float, rho: float = 0.0) -> np.ndarray:
@@ -14,6 +17,45 @@ def score_matrix(lh: float, la: float, rho: float = 0.0) -> np.ndarray:
     x, y = np.meshgrid(GOALS, GOALS, indexing="ij")
     m *= tau(x, y, np.full_like(m, lh), np.full_like(m, la), rho)
     return m / m.sum()
+
+
+def tier_lambda_sd(tiers: dict | None, method: str = "") -> tuple[float, float]:
+    """Veri kademesi ve model yontemine gore log-normal lambda belirsizligi (ev, deplasman)."""
+    from matchsim import config
+
+    sd_map = (config.settings().get("simulation") or {}).get(
+        "lambda_sd", {"A": 0.06, "B": 0.08, "C": 0.12, "M": 0.18}
+    )
+    t_home = ((tiers or {}).get("home") or ("C",))[0]
+    t_away = ((tiers or {}).get("away") or ("C",))[0]
+    extra = 0.04 if "Elo köprüsü" in (method or "") else 0.0
+    return float(sd_map.get(t_home, 0.12)) + extra, float(sd_map.get(t_away, 0.12)) + extra
+
+
+def score_matrix_uncertain(
+    lh: float, la: float, rho: float = 0.0, sd_h: float = 0.0, sd_a: float = 0.0
+) -> np.ndarray:
+    """Parametre belirsizligini (log-normal lambda) 5 noktali Gauss-Hermite ile analitik entegre eder.
+
+    Beklenen gol ortalamasi korunur (exp(-sd^2/2 + sd*z)); verisi zayif (Kademe C/M) veya ligler arasi
+    maclarda asiri emin olasiliklar yumusar ve beraberlik olasiligi gercekci banda gelir.
+    """
+    if sd_h <= 1e-9 and sd_a <= 1e-9:
+        return score_matrix(lh, la, rho)
+    lh_nodes = (
+        np.maximum(lh * np.exp(-0.5 * sd_h * sd_h + sd_h * _GH_Z), 0.05) if sd_h > 1e-9 else np.array([lh])
+    )
+    la_nodes = (
+        np.maximum(la * np.exp(-0.5 * sd_a * sd_a + sd_a * _GH_Z), 0.05) if sd_a > 1e-9 else np.array([la])
+    )
+    wh = _GH_P if sd_h > 1e-9 else np.array([1.0])
+    wa = _GH_P if sd_a > 1e-9 else np.array([1.0])
+    out = np.zeros((MAX_GOALS + 1, MAX_GOALS + 1), dtype=float)
+    for lhi, wi in zip(lh_nodes, wh, strict=True):
+        for laj, wj in zip(la_nodes, wa, strict=True):
+            out += (wi * wj) * score_matrix(float(lhi), float(laj), rho)
+    s = float(out.sum())
+    return out / s if s > 0 else score_matrix(lh, la, rho)
 
 
 def markets(m: np.ndarray) -> dict:

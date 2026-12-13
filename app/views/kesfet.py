@@ -136,7 +136,8 @@ with tab_p:
         )
     else:
         df = pd.DataFrame(rows).sort_values(sort, ascending=False, na_position="last").reset_index(drop=True)
-        view = df.rename(
+        drop_cols = [c for c in ("id", "xg_source_kind") if c in df.columns]
+        view = df.drop(columns=drop_cols).rename(
             columns={
                 "name": "Oyuncu",
                 "team": "Takım",
@@ -150,15 +151,17 @@ with tab_p:
                 "shots": "Şut",
                 "sot": "İsabetli",
                 "xg": "xG",
+                "xg_est": "~xG (vekil)",
                 "xg90": "xG/90",
                 "rating": "Puan",
                 "cards": "Kart",
             }
-        ).drop(columns=["id"])
+        )
         view["Takım"] = view["Takım"].fillna("—")
         view["Mevki"] = view["Mevki"].map(lambda v: ui.pos_label(v, long=True))
-        for num_col in ("G+A/90", "xG", "xG/90", "Puan"):
-            view[num_col] = pd.to_numeric(view[num_col], errors="coerce")
+        for num_col in ("G+A/90", "xG", "~xG (vekil)", "xG/90", "Puan"):
+            if num_col in view.columns:
+                view[num_col] = pd.to_numeric(view[num_col], errors="coerce")
         for int_col in ("Maç", "İlk 11", "Dakika", "Gol", "Asist", "Şut", "İsabetli", "Kart"):
             view[int_col] = pd.to_numeric(view[int_col], errors="coerce")
         st.caption(f"{ui.fmt_int(len(df))} oyuncu. Bir satıra tıklayınca maç maç dökümü açılır.")
@@ -173,6 +176,9 @@ with tab_p:
             column_config={
                 "G+A/90": st.column_config.NumberColumn("G+A/90", format="%.2f"),
                 "xG": st.column_config.NumberColumn("xG", format="%.2f"),
+                "~xG (vekil)": st.column_config.NumberColumn(
+                    "~xG (vekil)", format="%.2f", help="Gerçek xG yoksa şut/isabetli şuttan tahmini vekil"
+                ),
                 "xG/90": st.column_config.NumberColumn("xG/90", format="%.2f"),
                 "Puan": st.column_config.NumberColumn("Puan", format="%.2f"),
             },

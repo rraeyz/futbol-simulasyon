@@ -54,3 +54,4 @@ Bu dosya Antigravity oturumları için kök kural dosyasıdır. Ayrıntılı pro
   .venv/bin/pytest
   ```
 - **Push Sonrası CI Doğrulama (Kalıcı Kural):** Her `git push` işleminden sonra görevi bitirmeden önce `gh run watch` veya ~2 dakika bekleyip `gh run list` ile GitHub Actions `CI` sonucunu doğrula; kırmızıya düşen iş akışı varsa `gh run view --log-failed` ile hatayı çözüp yeniden pushla.
+- **Tam Teslim ve Açık Madde Bildirimi (Kalıcı Kural):** Öncelik hiçbir işi yarım bırakmamaktır. Eğer dış bağımlılık, canlı veri/hesap eksikliği veya mecburiyet nedeniyle yarım/açık kalan bir madde olursa, iş bitiminde kullanıcıya mutlaka gerekçesiyle açıkça bildirilir; sessizce bırakılmaz.

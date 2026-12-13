@@ -1,33 +1,42 @@
-## Kurulum
+## Futbol Maç Simülasyonu v0.10.0
 
-- **Windows:** `FutbolSim-Kurulum.exe` dosyasını indirip çalıştırın. Başlat menüsüne ve masaüstüne kısayol eklenir.
-- **Linux:** `curl -fsSL https://github.com/rraeyz/futbol-simulasyon/releases/latest/download/install.sh | sh`
+> **Bu bir bahis tavsiyesi değildir.** Program olasılık ve senaryo hesaplar; hiçbir spor sonucu önceden bilinemez.
 
-İlk kurulumda Python ve paketler indirilir (internet bağlantısı gerekir, birkaç dakika sürer).
+### Öne Çıkan Yenilikler
 
----
+#### Model, Belirsizlik ve Kalibrasyon
+- **Analitik parametre belirsizliği entegrasyonu:** Veri kademesine (`A/B/C/M`) ve model yöntemine göre log-normal $\lambda$ belirsizliği 5 noktalı Gauss-Hermite yöntemiyle skor matrisine analitik olarak entegre edildi; verisi zayıf veya ligler arası maçlarda aşırı emin olasılıklar yumuşar.
+- **Elo köprüsü alt-lig / kupa sönümlemesi:** Farklı ligden gelen kupa veya yeni yükselen takımların alt ligdeki yüksek hücum/savunma oranları lig farkına göre sönümlenerek toplam gol şişmesi önlendi ve beraberlik katsayısı ($\rho = -0{,}08$) gerçekçi banda çekildi.
+- **Ayrıntılı pazar kalibrasyonu ve yüksek güven denetimi:** Performans sayfasına **2,5 Üst Brier**, **Çifte Şans 12 Brier** ve `%60–70 / %70–80 / %80–90 / %90+` dilimlerinde model tahmini vs. gerçekleşen isabet denetimi (aşırı güven uyarılı) eklendi.
+- **Katman 3 — Bağlam faktörleri ve Open-Meteo:** Dinlenme günü farkı, son 4 günde Avrupa maçı bayrağı, stadyum koordinatından deplasman mesafesi/rakım ve ücretsiz **Open-Meteo** maç saati hava durumu eklendi; bağlam ablasyonu Performans sayfasında şeffaf biçimde raporlanır.
 
-## v0.9.0 Yenilikleri ve Düzeltmeleri
+#### Çoklu Maç Olasılık Senaryosu ve Veri Kaynakları
+- **Çoklu maç senaryosu reformu:** Pazar çeşitliliği sınırı (aynı pazardan en fazla 1–3 seçim, varsayılan 2), yüksek belirsizlikli maç filtresi (Kademe M, farklı lig/kupa, az maçlı takımlar) ve 4+ maçlık kombinelerde bileşik olasılık/marj uyarısı eklendi.
+- **ESPN ve `soccerdata` tam kapsam kontrolü:** ESPN özel tarih aralığı `future_days` hatası düzeltildi; **WhoScored, FBref, Understat (Rusya dahil 6 lig) ve Sofascore** için Ayarlar'a zaman aralığı, en güncel maç önceliği ve hızlı lig preset düğmeleri eklendi.
+- **Süper Lig oyuncu şut vekili xG:** Gerçek xG'si bulunmayan liglerdeki oyuncular için şut/isabetli şut tabanlı şeffaf `~xG (vekil)` sütunu eklendi.
 
-### Canlı Maç Takibi ve Toplu Simülasyon
-- **Canlı maç takibi ekranı (`Canlı takip`):** ESPN canlı skor tablosu, dakika/uzatma (`45+`, `90+`) ayrıştırması, kırmızı kart etkisi ve kalan süre Monte Carlo simülasyonu eklendi; canlı maçlarda uzatma dakikaları sahte `%100` kilidine düşmeden simüle edilir.
-- **Toplu ve geriye dönük simülasyon:** Filtredeki tüm yaklaşan veya oynanmış maçları tek düğmeyle simüle etme, `fingerprint` tekilleştirmesi ve sızıntısız geriye dönük kayıt ayrımı (`Performans` sayfasında ayrı raporlama).
-- **Kupon tekilleştirme:** Kupon kutusu maç bazlı kanonik anahtarla çalışır; aynı maç farklı simülasyonlardan eklendiğinde kendisiyle çarpılmak yerine güncellenir.
-
-### Veri Bütünlüğü, Takım Eşleme ve Ücretsiz Kaynaklar
-- **Takım adları ve onarım göçü:** Avrupa harfleri (`ø, ł, đ, ß, æ, œ`) ve kelime içi kesme işaretleri (`Be'er`, `d'Escaldes`) için gelişmiş normalizasyon, çift yönlü `team_variants` çözümlemesi ve yanlış kulüp birleşme korumaları (`DISTINCT_CLUB_TOKENS`) eklendi.
-- **Veritabanı veri onarımı ve indeksler:** Eski bozulmuş kulüp/UEFA maç eşleşmelerini ayıran `repair_corrupted_merges`, aynı takımdaki çift oyuncuları birleştiren `repair_duplicate_players` göçleri ve `idx_odds_closing`, `idx_players_team_pos` bileşik indeksleri eklendi.
-- **ESPN, Understat, Sofascore ve tarayıcı kaynakları:** 23 ESPN liginin Türkçe adları, yerel önbellekli maçların `batch_limit` muafiyeti, Understat çerezli XHR yedek okuyucu (bozuk HTML önbellek korumasıyla), Sofascore ilk-istek fail-fast koruması, `scanned_empty_cache` aç/kapat ayarı ve Chromium tabanlı tarayıcı seçimi (Edge, Chrome, Chromium, Brave, Vivaldi, Opera) eklendi.
-
-### İstatistik, Kalibrasyon ve Performans
-- **Toplam golü koruyan kalibrasyon:** Skor matrisi kalibrasyonu toplam gol marjinalini (`i + j = k`) ve 2.5 Alt/Üst piyasasını koruyacak şekilde güncellendi; `prob_ranges` ve `analyse` aynı kalibrasyon katmanıyla hizalandı.
-- **Sezon ve turnuva doğruluğu:** Sezon simülasyonuna log-normal ortalama düzeltmesi (`-strength_sd^2`), UEFA turnuva simülasyonuna 36 takım taşma koruması ve `ui.layers` olasılık katmanı sınır koruması eklendi.
-- **Hız iyileştirmeleri:** `media.py` bellek önbelleği ve sıfır-bloklamalı takım baş harfli SVG rozetler, `teams_info_bulk` toplu sorgusu, `explore` CTE sorguları, tek model uyumlu `predict_league_pairs` ve `Ayarlar` disk boyutu önbelleğiyle sayfa açılışları belirgin biçimde hızlandırıldı.
-
-### 10 Sayfalık Arayüz ve Türkçe UX Yenilemesi
-- **Yeni ve yenilenmiş görünümler:** `Takım`, `Oyuncu` ve `Canlı takip` sayfaları eklendi; tüm sayfalarda yanıltıcı yukarı okları kaldıran oksuz metrik kartları, Türkçe sayı/oran/ülke/turnuva/mevki (`KL/DF/OS/FV`) biçimleri, taşmayan saha çizimi ve PyArrow `NumberColumn` düzeltmesi uygulandı.
-- **Model şeffaflığı ve izleme:** `Performans` sayfasına `300` kilitli tahmin kalibrasyon ilerleme çubuğu ve kadro katmanı ablasyon raporu; `Veri durumu` sayfasına kırpılmayan `4 + 3` sayaç kartları ve tam eşleşmeyen takımlar listesi eklendi.
+#### Tasarım, Arayüz ve Paylaşılabilir Çıktılar
+- **Modüler arayüz ve 3 adımlı ilk kurulum (onboarding):** `maclar.py` alt bileşenlere (`app/components/`) ayrıldı; boş veritabanında ana ekranda 3 adımlı hızlı başlangıç rehberi açılır.
+- **Özet kartlarında %80 güven aralığı ve hızlı kadro senaryoları:** 1-X-2, 2,5 Üst ve KG kartlarında %80 güven bandı gösterilir; kadro editörüne **Forvet yok / Kaleci yok / Rotasyon / Sıfırla** tek tık düğmeleri eklendi.
+- **Paylaşılabilir analiz kartı ve açık karneler:** Maç ekranında **SVG analiz kartı** ve **Markdown özeti**, Sezon sayfasında **Markdown/CSV raporu**, Performans sayfasında **Açık Performans Karnesi (Markdown)** tek tıkla indirilebilir.
 
 ---
 
-Bu bir bahis tavsiyesi değildir.
+### Kurulum
+
+#### Windows
+1. Aşağıdaki `FutbolSim-Kurulum.exe` dosyasını indirip çalıştırın (yönetici izni istemez).
+2. SmartScreen uyarısı çıkarsa **Ek bilgi → Yine de çalıştır** seçin.
+3. Başlat menüsü veya masaüstü kısayolundan **Futbol Maç Simülasyonu** uygulamasını açın.
+
+#### Linux
+```bash
+curl -fsSL https://github.com/rraeyz/futbol-simulasyon/releases/latest/download/install.sh | sh
+```
+Kaldırmak için: `sh install.sh --uninstall`.
+
+---
+
+### Doğrulama
+- `ruff check .` temiz, `pytest` (253 geçti, 6 ağ testi anahtar yoksa atlandı).
+- GitHub Actions `CI` (`ubuntu-latest` + `windows-latest`) ve canlı tarayıcı arayüz doğrulaması tamamlandı.

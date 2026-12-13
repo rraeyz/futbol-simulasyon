@@ -13,3 +13,4 @@ Bu kurallar `.claude/settings.json`, `.githooks/` ve `CLAUDE.md` yapılandırmas
 4. **Kod ve Doğrulama:**
    - Tüm kullanıcı iletişimi ve commit mesajları Türkçe; kod tanımlayıcıları İngilizce olur.
    - Kod değişikliği sonrası `.venv/bin/ruff check .` ve `.venv/bin/pytest` geçmeden iş tamamlanmış sayılmaz.
+   - Hiçbir iş yarım bırakılmaz; mecburiyet veya dış bağımlılık nedeniyle açık kalan bir madde varsa iş sonunda gerekçesiyle açıkça bildirilir.

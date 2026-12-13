@@ -259,25 +259,37 @@ def predict(
             {k: [(n, float(v)) for n, v in c] for k, c in contrib.items()},
         )
 
-    # Elo koprusu: gol farki Elo'dan, toplam gol lig parametrelerinden
+    # Elo koprusu: gol farki Elo'dan, toplam gol lig parametrelerinden (alt-lig / kupa sonumlemeli)
     rel = {}
+    cross_league = not national and leagues[home_id] != leagues[away_id]
     for t in () if national else (home_id, away_id):
         lm = _cached(conn, "league", leagues[t], day) if leagues[t] is not None else None
         i = lm.index(t) if lm else None
-        rel[t] = (float(np.exp(lm.att[i])), float(np.exp(lm.defence[i]))) if i is not None else (1.0, 1.0)
-        if i is None:
+        if i is not None:
+            n_m = lm.n_matches.get(t, 0)
+            # Farkli lig / kupa / yeni yukselen takimda alt ligin sisik hucum/savunmasini ortalamaya cek
+            shrink = min(1.0, n_m / 20.0) * (0.55 if cross_league else 0.85)
+            rel[t] = (float(np.exp(lm.att[i] * shrink)), float(np.exp(lm.defence[i] * shrink)))
+        else:
+            rel[t] = (1.0, 1.0)
             notes.append(
                 f"{names[t]}: kendi liginin sonuç verisi yok; hücum/savunma lig ortalaması kabul edildi."
             )
+    if cross_league:
+        notes.append(
+            "Farklı lig eşleşmesi (kupa/Avrupa veya lig geçişi): hücum/savunma oranları lig farkına "
+            "göre sönümlendi ve parametre belirsizliği genişletildi."
+        )
     if national:
         rel = {home_id: (1.0, 1.0), away_id: (1.0, 1.0)}
-    total = goals_eu / 2 * (rel[home_id][0] / rel[away_id][1] + rel[away_id][0] / rel[home_id][1])
+    raw_total = goals_eu / 2 * (rel[home_id][0] / rel[away_id][1] + rel[away_id][0] / rel[home_id][1])
+    total = float(np.clip(raw_total, 1.45, 3.90))
     lh, la = max((total + sup) / 2, LAMBDA_MIN), max((total - sup) / 2, LAMBDA_MIN)
     contrib = {
         "home": [("Toplam gol seviyesi / 2", total / 2), (f"Elo farkı ({src})", lh - total / 2)],
         "away": [("Toplam gol seviyesi / 2", total / 2), (f"Elo farkı ({src})", la - total / 2)],
     }
-    return Prediction(lh, la, -0.05, f"Elo köprüsü ({src})", tiers, notes, contrib)
+    return Prediction(lh, la, -0.08, f"Elo köprüsü ({src})", tiers, notes, contrib)
 
 
 def predict_league_pairs(
@@ -343,7 +355,7 @@ def predict_league_pairs(
         else:
             rh = (1.0, 1.0) if national else rel[h]
             ra = (1.0, 1.0) if national else rel[a]
-            total = goals_eu / 2 * (rh[0] / ra[1] + ra[0] / rh[1])
+            total = float(np.clip(goals_eu / 2 * (rh[0] / ra[1] + ra[0] / rh[1]), 1.45, 3.90))
             lh, la = max((total + sup) / 2, LAMBDA_MIN), max((total - sup) / 2, LAMBDA_MIN)
         out[(h, a)] = (float(lh), float(la))
     return out
@@ -370,7 +382,9 @@ def pair_matrix(conn: sqlite3.Connection, teams: list[int], kickoff_utc: str) ->
         att.append(float(np.exp(lm.att[i])) if i is not None else 1.0)
         dfn.append(float(np.exp(lm.defence[i])) if i is not None else 1.0)
     e, att, dfn = np.array(e), np.array(att), np.array(dfn)
-    total = goal_levels["club"] / 2 * (att[:, None] / dfn[None, :] + att[None, :] / dfn[:, None])
+    total = np.clip(
+        goal_levels["club"] / 2 * (att[:, None] / dfn[None, :] + att[None, :] / dfn[:, None]), 1.45, 3.90
+    )
     out = {}
     for name, hfa in (("home", elo.HOME_ADV), ("neutral", 0.0)):
         sup = per_100 * (e[:, None] - e[None, :] + hfa) / 100

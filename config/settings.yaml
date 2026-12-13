@@ -73,7 +73,7 @@ soccerdata:
   sofascore: false
   window: "Tüm aktif sezon"
   past_days: 30
-  understat_leagues: [39, 140, 135, 78, 61]
+  understat_leagues: [39, 140, 135, 78, 61, 235]
   sofascore_leagues: [203, 39, 140, 78, 135, 61, 2, 3]
   browser_leagues: [203, 39, 140, 78, 135, 61, 2, 3]
   browser_batch_limit: 20

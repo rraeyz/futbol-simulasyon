@@ -145,6 +145,24 @@ with tab_src:
         st.markdown("**ESPN kapsamı**")
         league_choices = list(espn.LEAGUES)
         default_leagues = espn_cfg.get("leagues", league_choices)
+        ep1, ep2, ep3, ep4 = st.columns(4)
+        if ep1.button("İlk 6 lig", key="espn_p6", width="stretch"):
+            saved("espn.leagues", ["tur.1", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1"])
+        if ep2.button("İlk 8 (+Avrupa)", key="espn_p8", width="stretch"):
+            saved(
+                "espn.leagues",
+                ["tur.1", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "uefa.champions", "uefa.europa"],
+            )
+        if ep3.button("İlk 12 lig", key="espn_p12", width="stretch"):
+            saved(
+                "espn.leagues",
+                [
+                    "tur.1", "tur.2", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1",
+                    "ned.1", "por.1", "bel.1", "uefa.champions", "uefa.europa",
+                ],
+            )
+        if ep4.button(f"Tümü ({len(league_choices)})", key="espn_pall", width="stretch"):
+            saved("espn.leagues", league_choices)
         selected_leagues = st.multiselect(
             "ESPN ligleri ve Avrupa kupaları",
             league_choices,
@@ -263,8 +281,12 @@ with tab_src:
                 us_default_ids = sd_cfg.get(
                     "understat_leagues", list(soccerdata_adapter.UNDERSTAT_LEAGUES.values())
                 )
+                st.caption(
+                    "Not: Understat sitesi yalnızca 6 lig yayınlar (İngiltere, İspanya, İtalya, Almanya, "
+                    "Fransa, Rusya). Süper Lig xG ve şut verisi FBref, API-Football ve şut vekilinden gelir."
+                )
                 us_picked = st.multiselect(
-                    "Understat ligleri (xG)",
+                    "Understat ligleri (xG — sitedeki tüm 6 lig)",
                     us_keys,
                     default=[k for k in us_keys if soccerdata_adapter.UNDERSTAT_LEAGUES[k] in us_default_ids],
                     format_func=lambda k: ui.soccerdata_league_label(k, None),
@@ -325,6 +347,18 @@ with tab_src:
                     saved("soccerdata.browser_path", picked_browser)
             league_info = soccerdata_adapter.league_info()
             default_browser = sd_cfg.get("browser_leagues", [203, 39, 140, 78, 135, 61, 2, 3])
+            bp1, bp2, bp3, bp4 = st.columns(4)
+            if bp1.button("Süper Lig + Büyük 5", key="br_p6", width="stretch"):
+                saved("soccerdata.browser_leagues", [203, 39, 140, 78, 135, 61])
+            if bp2.button("İlk 8 (+ŞL/AL)", key="br_p8", width="stretch"):
+                saved("soccerdata.browser_leagues", [203, 39, 140, 78, 135, 61, 2, 3])
+            if bp3.button("İlk 15 lig", key="br_p15", width="stretch"):
+                saved(
+                    "soccerdata.browser_leagues",
+                    [203, 204, 39, 40, 140, 135, 78, 61, 88, 94, 144, 179, 2, 3, 848],
+                )
+            if bp4.button(f"Tümü ({len(league_info)})", key="br_pall", width="stretch"):
+                saved("soccerdata.browser_leagues", [info["id"] for info in league_info.values()])
             browser_leagues = st.multiselect(
                 "Tarayıcıyla taranacak ligler",
                 list(league_info),

@@ -105,7 +105,18 @@ def players(
         d = dict(r)
         per90 = 90 / d["minutes"] if d["minutes"] else 0
         d["ga90"] = round((d["goals"] + d["assists"]) * per90, 2)
-        d["xg90"] = round(d["xg"] * per90, 2) if d["xg"] is not None else None
+        # Gercek xG yoksa (ornegin Super Lig ESPN/WhoScored) isabetli/isabetsiz suttan sozde-xG vekili
+        if d["xg"] is None and (d["shots"] is not None or d["sot"] is not None):
+            sot = float(d["sot"] or 0)
+            sh = float(d["shots"] or sot)
+            off = max(0.0, sh - sot)
+            est = 0.31 * sot + 0.05 * off
+            d["xg_est"] = round(est, 2)
+            d["xg_source_kind"] = "şut vekili"
+        else:
+            d["xg_est"] = round(d["xg"], 2) if d["xg"] is not None else None
+            d["xg_source_kind"] = "gerçek xG" if d["xg"] is not None else None
+        d["xg90"] = round(d["xg_est"] * per90, 2) if d["xg_est"] is not None else None
         d["rating"] = round(d["rating"], 2) if d["rating"] is not None else None
         d["xg"] = round(d["xg"], 2) if d["xg"] is not None else None
         out.append(d)

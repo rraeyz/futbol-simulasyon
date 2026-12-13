@@ -1,0 +1,82 @@
+# Stadyum koordinatlari ve rakim (m): seyahat mesafesi ve Open-Meteo mac saati hava durumu icin.
+# Takim adlari aliases._key() ile normalize edilerek eslenir.
+stadiums:
+  # Turkiye (Super Lig & TFF 1. Lig)
+  Galatasaray: {city: İstanbul, lat: 41.1034, lon: 28.9911, alt: 90}
+  Fenerbahçe: {city: İstanbul, lat: 40.9876, lon: 29.0369, alt: 12}
+  Beşiktaş: {city: İstanbul, lat: 41.0392, lon: 28.9942, alt: 15}
+  Başakşehir: {city: İstanbul, lat: 41.1228, lon: 28.8087, alt: 135}
+  Kasımpaşa: {city: İstanbul, lat: 41.0329, lon: 28.9722, alt: 25}
+  Eyüpspor: {city: İstanbul, lat: 41.0480, lon: 28.9344, alt: 30}
+  Trabzonspor: {city: Trabzon, lat: 40.9966, lon: 39.6442, alt: 5}
+  Samsunspor: {city: Samsun, lat: 41.2275, lon: 36.4577, alt: 10}
+  Göztepe: {city: İzmir, lat: 38.3976, lon: 27.0751, alt: 15}
+  Alanyaspor: {city: Alanya, lat: 36.5567, lon: 32.0497, alt: 20}
+  Antalyaspor: {city: Antalya, lat: 36.8858, lon: 30.6716, alt: 40}
+  Konyaspor: {city: Konya, lat: 37.9462, lon: 32.4879, alt: 1020}
+  Kayserispor: {city: Kayseri, lat: 38.7374, lon: 35.4234, alt: 1055}
+  Sivasspor: {city: Sivas, lat: 39.7285, lon: 36.9844, alt: 1285}
+  Gaziantep FK: {city: Gaziantep, lat: 37.1223, lon: 37.3812, alt: 850}
+  Rizespor: {city: Rize, lat: 41.0315, lon: 40.5469, alt: 10}
+  Hatayspor: {city: Mersin, lat: 36.8292, lon: 34.5784, alt: 15}
+  Bodrum FK: {city: Bodrum, lat: 37.0398, lon: 27.4342, alt: 25}
+  Adana Demirspor: {city: Adana, lat: 37.0630, lon: 35.3746, alt: 45}
+  Erzurumspor FK: {city: Erzurum, lat: 39.8994, lon: 41.2423, alt: 1890}
+  Ankaragücü: {city: Ankara, lat: 39.9636, lon: 32.5877, alt: 860}
+  Gençlerbirliği: {city: Ankara, lat: 39.9636, lon: 32.5877, alt: 860}
+  Kocaelispor: {city: Kocaeli, lat: 40.7618, lon: 30.0156, alt: 40}
+
+  # Ingiltere
+  Arsenal: {city: Londra, lat: 51.5549, lon: -0.1084, alt: 35}
+  Chelsea: {city: Londra, lat: 51.4817, lon: -0.1910, alt: 10}
+  Tottenham: {city: Londra, lat: 51.6042, lon: -0.0662, alt: 20}
+  West Ham: {city: Londra, lat: 51.5387, lon: -0.0166, alt: 10}
+  Liverpool: {city: Liverpool, lat: 53.4308, lon: -2.9608, alt: 65}
+  Manchester City: {city: Manchester, lat: 53.4831, lon: -2.2004, alt: 60}
+  Manchester United: {city: Manchester, lat: 53.4631, lon: -2.2913, alt: 30}
+  Newcastle: {city: Newcastle, lat: 54.9756, lon: -1.6217, alt: 70}
+  Aston Villa: {city: Birmingham, lat: 52.5092, lon: -1.8848, alt: 105}
+  Leeds: {city: Leeds, lat: 53.7778, lon: -1.5721, alt: 55}
+  Ipswich: {city: Ipswich, lat: 52.0544, lon: 1.1447, alt: 15}
+
+  # Ispanya
+  Real Madrid: {city: Madrid, lat: 40.4531, lon: -3.6883, alt: 710}
+  Atlético Madrid: {city: Madrid, lat: 40.4362, lon: -3.5995, alt: 660}
+  Barcelona: {city: Barselona, lat: 41.3809, lon: 2.1228, alt: 55}
+  Real Betis: {city: Sevilla, lat: 37.3565, lon: -5.9818, alt: 15}
+  Sevilla: {city: Sevilla, lat: 37.3840, lon: -5.9706, alt: 15}
+  Athletic Club: {city: Bilbao, lat: 43.2641, lon: -2.9494, alt: 25}
+  Real Sociedad: {city: San Sebastián, lat: 43.3014, lon: -1.9736, alt: 15}
+
+  # Italya
+  Inter: {city: Milano, lat: 45.4781, lon: 9.1240, alt: 125}
+  Milan: {city: Milano, lat: 45.4781, lon: 9.1240, alt: 125}
+  Juventus: {city: Torino, lat: 45.1096, lon: 7.6413, alt: 270}
+  Napoli: {city: Napoli, lat: 40.8280, lon: 14.1931, alt: 25}
+  Roma: {city: Roma, lat: 41.9341, lon: 12.4547, alt: 20}
+  Lazio: {city: Roma, lat: 41.9341, lon: 12.4547, alt: 20}
+  Atalanta: {city: Bergamo, lat: 45.7091, lon: 9.6808, alt: 250}
+  Cagliari: {city: Cagliari, lat: 39.2000, lon: 9.1375, alt: 5}
+  Lecce: {city: Lecce, lat: 40.3653, lon: 18.2089, alt: 45}
+
+  # Almanya
+  Bayern Munich: {city: Münih, lat: 48.2188, lon: 11.6247, alt: 510}
+  Borussia Dortmund: {city: Dortmund, lat: 51.4926, lon: 7.4519, alt: 90}
+  RB Leipzig: {city: Leipzig, lat: 51.3458, lon: 12.3482, alt: 110}
+  Bayer Leverkusen: {city: Leverkusen, lat: 51.0383, lon: 7.0022, alt: 55}
+  Eintracht Frankfurt: {city: Frankfurt, lat: 50.0686, lon: 8.6455, alt: 115}
+  Köln: {city: Köln, lat: 50.9335, lon: 6.8750, alt: 55}
+
+  # Fransa & Avrupa
+  Paris Saint Germain: {city: Paris, lat: 48.8414, lon: 2.2530, alt: 35}
+  Marseille: {city: Marsilya, lat: 43.2698, lon: 5.3959, alt: 15}
+  Lyon: {city: Lyon, lat: 45.7653, lon: 4.9820, alt: 185}
+  Ajax: {city: Amsterdam, lat: 52.3144, lon: 4.9419, alt: 0}
+  PSV: {city: Eindhoven, lat: 51.4417, lon: 5.4674, alt: 20}
+  Benfica: {city: Lizbon, lat: 38.7527, lon: -9.1847, alt: 85}
+  Porto: {city: Porto, lat: 41.1618, lon: -8.5836, alt: 100}
+  Sporting CP: {city: Lizbon, lat: 38.7612, lon: -9.1608, alt: 95}
+  Celtic: {city: Glasgow, lat: 55.8497, lon: -4.2055, alt: 20}
+  Rangers: {city: Glasgow, lat: 55.8532, lon: -4.3093, alt: 15}
+  Olympiacos: {city: Pire, lat: 37.9464, lon: 23.6644, alt: 10}
+  PAOK: {city: Selanik, lat: 40.6138, lon: 22.9724, alt: 40}

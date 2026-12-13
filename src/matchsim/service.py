@@ -144,12 +144,16 @@ def _jsonable(x):
 
 
 def analyse(p: Prediction, match_type: str) -> dict:
-    """Analitik sonuc (aninda): tum pazarlar, ilk yari/mac sonu, eleme ise tur atlama."""
-    m = calibration.apply(analytic.score_matrix(p.lambda_home, p.lambda_away, p.rho))
+    """Analitik sonuc (aninda): kademe belirsizligi entegre skor matrisi, tum pazarlar, IY/MS, eleme."""
+    sd_h, sd_a = analytic.tier_lambda_sd(p.tiers, p.method)
+    m = calibration.apply(
+        analytic.score_matrix_uncertain(p.lambda_home, p.lambda_away, p.rho, sd_h, sd_a)
+    )
     out = {
         "markets": analytic.markets(m),
         "ht_ft": analytic.ht_ft(p.lambda_home, p.lambda_away),
         "matrix": m.tolist(),
+        "lambda_sd": [round(sd_h, 3), round(sd_a, 3)],
     }
     if match_type == "cup":
         cfg = config.settings()["simulation"]
@@ -159,13 +163,12 @@ def analyse(p: Prediction, match_type: str) -> dict:
 
 def prob_ranges(res: dict, n: int = 300) -> dict[str, tuple[float, float]]:
     """%80 olasilik araliklari: beklenen gol kademe belirsizligiyle (log-normal) yeniden cekilir."""
-    sd = config.settings()["simulation"]["lambda_sd"]
-    s = sd[max(res["tiers"]["home"][0], res["tiers"]["away"][0])]  # A < B < C < M
+    sd_h, sd_a = analytic.tier_lambda_sd(res.get("tiers"), res.get("method", ""))
     rng = np.random.default_rng(res["seed"])
-    lh = res["lambda_home"] * rng.lognormal(-s * s / 2, s, n)
-    la = res["lambda_away"] * rng.lognormal(-s * s / 2, s, n)
+    lh = res["lambda_home"] * rng.lognormal(-sd_h * sd_h / 2, sd_h, n)
+    la = res["lambda_away"] * rng.lognormal(-sd_a * sd_a / 2, sd_a, n)
     x, y = np.meshgrid(analytic.GOALS, analytic.GOALS, indexing="ij")
-    vals = {"1": [], "X": [], "2": [], "ust25": [], "kg": []}
+    vals = {"1": [], "X": [], "2": [], "ust25": [], "kg": [], "dc12": []}
     for a, b in zip(lh, la, strict=True):
         m = calibration.apply(analytic.score_matrix(a, b, res["rho"]))
         m = m / m.sum()
@@ -175,6 +178,7 @@ def prob_ranges(res: dict, n: int = 300) -> dict[str, tuple[float, float]]:
             ("2", x < y),
             ("ust25", x + y > 2),
             ("kg", (x > 0) & (y > 0)),
+            ("dc12", x != y),
         ):
             vals[k].append(m[mask].sum())
     return {k: (float(np.percentile(v, 10)), float(np.percentile(v, 90))) for k, v in vals.items()}
@@ -625,10 +629,13 @@ def coupon_candidates(
     max_prob: float = 0.95,
     leagues: list[int] | None = None,
     match_ids: set[int] | None = None,
+    exclude_uncertain: bool = False,
 ) -> list[dict]:
-    """Yaklasan maclar ve her macin olasilik araligina giren secenekleri (pahali kisim: mac basina tahmin).
+    """Yaklasan maclar ve her macin olasilik araligina giren secenekleri (belirsizlik + kalibrasyon dahil).
 
-    match_ids verilirse yalniz o maclar (ekrandaki filtre: ulke, takim, kulup/milli)."""
+    exclude_uncertain=True iken Kademe M, Elo koprusu (farkli lig / kupa / yeni yukselen) ya da az macli
+    yuksek belirsizlikli maclar otomatik senaryodan elenir.
+    """
     rows = [
         m
         for m in upcoming(conn, days=days, limit=500)
@@ -639,7 +646,24 @@ def coupon_candidates(
     cands = []
     for m in rows:
         p, _ = predict_full(conn, m["home_team_id"], m["away_team_id"], m["kickoff_utc"], match_id=m["id"])
-        k = analytic.markets(calibration.apply(analytic.score_matrix(p.lambda_home, p.lambda_away, p.rho)))
+        tiers = p.tiers or {}
+        tier = max((tiers.get("home") or ("C",))[0], (tiers.get("away") or ("C",))[0])
+        high_unc = (
+            tier == "M"
+            or "Elo köprüsü" in (p.method or "")
+            or any(
+                k in n
+                for n in (p.notes or [])
+                for k in ("az maç", "hiç maç", "son maç sonucu", "Farklı lig")
+            )
+        )
+        if exclude_uncertain and high_unc:
+            continue
+        sd_h, sd_a = analytic.tier_lambda_sd(p.tiers, p.method)
+        mat = calibration.apply(
+            analytic.score_matrix_uncertain(p.lambda_home, p.lambda_away, p.rho, sd_h, sd_a)
+        )
+        k = analytic.markets(mat)
         options = [(name, float(f(k))) for name, f in COUPON_MARKETS if min_prob <= f(k) <= max_prob]
         if options:
             cands.append(
@@ -649,33 +673,63 @@ def coupon_candidates(
                     "league": m["league"],
                     "home": tmap[m["home_team_id"]]["name"],
                     "away": tmap[m["away_team_id"]]["name"],
+                    "tier": tier,
+                    "method": p.method,
+                    "high_uncertainty": high_unc,
                     "options": options,
                 }
             )
     return cands
 
 
-def pick_coupon(cands: list[dict], picks: int = 3, seed: int | None = None) -> dict:
-    """Her mactan en fazla bir secenek; farkli maclar bagimsiz kabul edilip carpilir.
+def pick_coupon(
+    cands: list[dict],
+    picks: int = 3,
+    seed: int | None = None,
+    max_same_market: int = 2,
+) -> dict:
+    """Her mactan en fazla bir secenek; ayni pazar en fazla max_same_market kez secilir (cesitlilik).
 
-    seed None: en olasi secenekler. seed verilirse aralik icinden rastgele maclar ve secenekler (her seed
-    baska kupon). Olasilik siralamasidir, piyasa kiyasi (deger) degildir.
+    seed None: en olasi secenekler (cesitlilik siniriyla). seed verilirse aralik icinden rastgele maclar
+    ve secenekler. Olasilik siralamasidir, piyasa kiyasi (deger) degildir.
     """
+    cap = max(1, int(max_same_market)) if max_same_market else picks
+    counts: dict[str, int] = {}
+    chosen = []
     if seed is None:
-        chosen = [{**c, "pick": max(c["options"], key=lambda o: o[1])} for c in cands]
-        chosen = sorted(chosen, key=lambda c: -c["pick"][1])[:picks]
+        ordered = sorted(cands, key=lambda c: -max(o[1] for o in c["options"]))
+        for c in ordered:
+            if len(chosen) >= picks:
+                break
+            opts = sorted(c["options"], key=lambda o: -o[1])
+            pick = next((o for o in opts if counts.get(o[0], 0) < cap), None)
+            if pick is None:
+                continue
+            counts[pick[0]] = counts.get(pick[0], 0) + 1
+            chosen.append({**c, "pick": pick})
     else:
         rng = np.random.default_rng(seed)
-        idx = rng.permutation(len(cands))[:picks]
-        chosen = [
-            {**cands[i], "pick": cands[i]["options"][rng.integers(len(cands[i]["options"]))]} for i in idx
-        ]
+        for i in rng.permutation(len(cands)):
+            if len(chosen) >= picks:
+                break
+            c = cands[i]
+            avail = [o for o in c["options"] if counts.get(o[0], 0) < cap]
+            if not avail:
+                continue
+            pick = avail[int(rng.integers(len(avail)))]
+            counts[pick[0]] = counts.get(pick[0], 0) + 1
+            chosen.append({**c, "pick": pick})
     out = [
         {k: v for k, v in c.items() if k != "options"} | {"pick": c["pick"][0], "p": c["pick"][1]}
         for c in chosen
     ]
     total = float(np.prod([c["p"] for c in out])) if out else 0.0
-    return {"picks": sorted(out, key=lambda c: c["kickoff_utc"]), "p": total, "candidates": len(cands)}
+    return {
+        "picks": sorted(out, key=lambda c: c["kickoff_utc"]),
+        "p": total,
+        "candidates": len(cands),
+        "market_counts": counts,
+    }
 
 
 def coupon_match_key(res: dict) -> str | int:

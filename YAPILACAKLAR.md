@@ -1,17 +1,13 @@
 # Yapılacaklar
 
-Yalnızca açık kalan işler burada tutulur. Tamamlanan fazlar ve kararlar [CLAUDE.md](CLAUDE.md) dosyasındadır.
-Son güncelleme: 13.12.2026 (v0.9.0+).
+Yalnızca canlı veri/hesap birikimi veya kullanıcı kararı bekleyen dış bağımlılıklar burada tutulur.
+Tamamlanan tüm fazlar ve kararlar [CLAUDE.md](CLAUDE.md) dosyasındadır. Son güncelleme: 13.12.2026 (v0.10.0).
 
-## 1. Veri birikimine bağlı doğrulamalar
-- [ ] **API-Football oran tazeliği ölçümü:** API-Football anahtarı etkinleştirildiğinde maçtan 45 dk önceki oran güncelleme sıklığının `odds_freshness` ile ölçülmesi (ücretsiz modda pasif).
-- [ ] **Bağlam faktörleri ablasyonu:** Dinlenme günü, seyahat/iklim ve sezon motivasyonu için yeterli gerçek maç verisi biriktikten sonra yeniden ablasyon testi.
-- [ ] **Kadro katmanı canlı aktivasyonu:** Lig başına `≥ 80` çift kadrolu bitmiş maç biriktiğinde gece ablasyonuyla (`lineup_calibration`) katsayıların açılması.
+## 1. Canlı veri veya hesap birikimine bağlı adımlar (kod altyapısı hazır)
+- [ ] **API-Football oran tazeliği ölçümü:** Hesap askıdan çıkıp anahtar eklendiğinde maçtan 45 dk önceki oran güncelleme sıklığının `odds_freshness` ile ölçülmesi (ücretsiz modda pasif).
+- [ ] **Kadro katmanı canlı aktivasyonu:** Yerel veritabanında lig başına `≥ 80` çift kadrolu bitmiş maç biriktiğinde gece ablasyonu (`lineup_calibration`) katsayıları otomatik ölçer ve RPS iyileşirse açar.
+- [ ] **Bağlam katmanı canlı aktivasyonu:** Yerel veritabanında `≥ 80` sonuçlanan kilitli tahmin biriktiğinde `context.ablation` dinlenme günü ve Avrupa fikstürü katsayılarını test eder.
 
-## 2. Model ve kupon iyileştirmeleri (sıradaki adaylar)
-- [ ] **Lig değiştiren / kupa takımlarında Elo köprüsü gol ölçeği:** Alt ligden yükselen veya kupa maçında farklı ligden gelen takımların kendi ligindeki hücum/savunma oranlarının (`rel[t]`) Elo köprüsü toplam gol hesabını şişirmesini önleyen lig-farkı sönümlemesi.
-- [ ] **Otomatik kupon çeşitliliği ve piyasa marjı uyarısı:** Kupon önerisinde aynı tip pazarların (ör. `Çifte şans 12`) art arda yığılmasını sınırlama ve çoklu kombinede bileşik olasılık/oran risk uyarısını güçlendirme.
-
-## 3. Kullanıcı kararı bekleyenler
-- [ ] İsteğe bağlı salt-okunur web sürümü (barındırma gerektirir; yerel çalışma kuralına dokunur).
-- [ ] Repo gizlilik durumu (geliştirme olgunlaşınca private'a çekme kararı kullanıcıda).
+## 2. Kullanıcı kararı bekleyenler
+- [ ] İsteğe bağlı salt-okunur web sürümü (FastAPI; sunucu/barındırma gerektirir).
+- [ ] Repo gizlilik durumu (private'a çekme kararı kullanıcıda).

@@ -1,0 +1,204 @@
+"""Kadro editoru bileseni: dizilis, mevki secimi, metinden 11 yapistirma ve tek tik hizli senaryolar."""
+
+import html
+
+import pandas as pd
+import streamlit as st
+import ui
+
+from matchsim import service
+from matchsim.features import lineup_editor as le
+
+
+def _default_slots(slots: list[dict], starters: list[dict], squad: dict[int, dict]) -> list[int | None]:
+    """Mevcut 11'i yuvalara yerlestir: once ayni mevki, kalanlar bos yuvalara."""
+    left = [r["player_id"] for r in starters if r["player_id"] in squad]
+    out: list[int | None] = []
+    for sl in slots:
+        pid = next((p for p in left if squad[p]["position"] == sl["position"]), None)
+        if pid is not None:
+            left.remove(pid)
+        out.append(pid)
+    return [p if p is not None else (left.pop(0) if left else None) for p in out]
+
+
+def _swap_positions(
+    cur_pids: list[int | None],
+    slots: list[dict],
+    squad: list[dict],
+    target_positions: tuple[str, ...],
+    count: int = 1,
+) -> list[int | None]:
+    """Secili mevkilerdeki ilk `count` oyuncuyu kadrodaki 11 disi en uygun yedekle degistirir."""
+    updated = list(cur_pids)
+    used = {p for p in updated if p is not None}
+    swapped = 0
+    for idx, sl in enumerate(slots):
+        if swapped >= count:
+            break
+        if sl["position"] not in target_positions:
+            continue
+        sub = next(
+            (p["player_id"] for p in squad if p["player_id"] not in used and p["position"] == sl["position"]),
+            None,
+        )
+        if sub is None:
+            sub = next((p["player_id"] for p in squad if p["player_id"] not in used), None)
+        if sub is not None:
+            used.add(sub)
+            updated[idx] = sub
+            swapped += 1
+    return updated
+
+
+def _paste_box(key: str, team: dict, squad: list[dict], slots: list[dict]) -> None:
+    text = st.text_area(
+        "Metinden 11 yapıştır",
+        key=f"paste_{key}",
+        height=110,
+        placeholder="Her satıra ya da virgülle ayrılmış 11 isim (forma numarası olabilir)",
+    )
+    if not (text.strip() and st.button("İsimleri eşleştir", key=f"match_{key}")):
+        rows = st.session_state.get(f"matched_{key}")
+    else:
+        rows = st.session_state[f"matched_{key}"] = le.match_text(text, squad)
+    if not rows:
+        return
+    label = {"ok": "✅ eşleşti", "belirsiz": "⚠️ belirsiz", "yok": "❌ bulunamadı"}
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {
+                    "Yazılan": r["input"],
+                    "Kadrodaki oyuncu": r["player"]["name"] if r["player"] else "—",
+                    "Durum": label[r["status"]],
+                    "Olası": ", ".join(p["name"] for p in r["options"]) if r["status"] != "ok" else "",
+                }
+                for r in rows
+            ]
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+    ok = [r["player"] for r in rows if r["status"] == "ok"]
+    if len(ok) < len(rows):
+        st.caption("Belirsiz ve bulunamayan isimler tahminle doldurulmaz; onları açılır listeden seçin.")
+    if ok and st.button(f"{len(ok)} eşleşmeyi onayla ve kadroya yerleştir", key=f"apply_{key}"):
+        squad_by = {p["player_id"]: p for p in squad}
+        picks = _default_slots(slots, [{"player_id": p["player_id"]} for p in ok], squad_by)
+        st.session_state[f"pending_{key}"] = picks
+        st.session_state.pop(f"matched_{key}", None)
+        st.rerun()
+
+
+def lineup_editor(conn, res: dict, xi: dict, unavailable_fn, open_sim_fn):
+    """Dizilis + mevki acilir listeleri + hizli senaryo dugmeleri; analitik sonuc aninda guncellenir."""
+    with st.expander("✏️ Kadroyu düzenle (diziliş, hızlı senaryolar, metinden 11)"):
+        chosen, ok_all = {}, True
+        cols = st.columns(2)
+        for col, side in zip(cols, ("home", "away"), strict=True):
+            team, key = res[side], f"{res.get('id')}_{side}"
+            with col:
+                st.markdown(f"**{html.escape(team['name'])}**")
+                squad = le.squad(conn, team["id"])
+                if len(squad) < 11:
+                    st.caption("Bu takımın oyuncu listesi yok; kadro düzenlenemez (tahmin takım gücünden).")
+                    ok_all = False
+                    continue
+                squad_by = {p["player_id"]: p for p in squad}
+                cur = xi.get(side, {}).get("formation")
+                form = st.selectbox(
+                    "Diziliş",
+                    le.FORMATIONS,
+                    index=le.FORMATIONS.index(cur) if cur in le.FORMATIONS else 0,
+                    key=f"form_{key}",
+                )
+                slots = le.slots(form)
+                defaults = _default_slots(slots, xi.get(side, {}).get("starters", []), squad_by)
+                for i, pid in enumerate(st.session_state.pop(f"pending_{key}", None) or []):
+                    st.session_state[f"slot_{key}_{i}"] = pid
+
+                cur_state = [st.session_state.get(f"slot_{key}_{i}", defaults[i]) for i in range(len(slots))]
+                q1, q2, q3, q4 = st.columns(4)
+                if q1.button("Forvet yok", key=f"qfw_{key}", help="As forveti yedek forvetle değiştir"):
+                    st.session_state[f"pending_{key}"] = _swap_positions(cur_state, slots, squad, ("FW",), 1)
+                    st.rerun()
+                if q2.button("Kaleci yok", key=f"qgk_{key}", help="As kaleciyi yedek kaleciyle değiştir"):
+                    st.session_state[f"pending_{key}"] = _swap_positions(cur_state, slots, squad, ("GK",), 1)
+                    st.rerun()
+                if q3.button("Rotasyon", key=f"qrot_{key}", help="3 saha oyuncusunu yedeklerle değiştir"):
+                    st.session_state[f"pending_{key}"] = _swap_positions(
+                        cur_state, slots, squad, ("FW", "MF", "DF"), 3
+                    )
+                    st.rerun()
+                if q4.button("Sıfırla", key=f"qrst_{key}", help="Varsayılan 11'e dön"):
+                    st.session_state[f"pending_{key}"] = defaults
+                    st.rerun()
+
+                picks = []
+                for i, sl in enumerate(slots):
+                    k = f"slot_{key}_{i}"
+                    if k not in st.session_state:
+                        st.session_state[k] = defaults[i]
+                    opts = [None] + sorted(
+                        squad_by,
+                        key=lambda p, sl=sl: (squad_by[p]["position"] != sl["position"], squad_by[p]["name"]),
+                    )
+                    pid = st.selectbox(
+                        le.ROW_NAMES[sl["position"]],
+                        opts,
+                        key=k,
+                        format_func=lambda p, squad_by=squad_by: (
+                            "— seç —" if p is None else f"{squad_by[p]['name']} ({squad_by[p]['position']})"
+                        ),
+                    )
+                    picks.append(squad_by.get(pid) if pid is not None else None)
+                _paste_box(key, team, squad, slots)
+                errors, warnings = le.check(picks, unavailable_fn(res.get("match_id"), team["id"]))
+                for e in errors:
+                    st.error(e)
+                for w in warnings:
+                    st.warning(w)
+                ok_all &= not errors
+                chosen[side] = [
+                    {**p, "grid": sl["grid"], "number": None} for p, sl in zip(picks, slots, strict=True) if p
+                ]
+        if not ok_all or len(chosen) < 2:
+            return None
+        st.html(ui.pitch(chosen["home"], chosen["away"]))
+        xis = {s: [(p["player_id"], p["position"]) for p in chosen[s]] for s in chosen}
+        new = service.run(
+            conn,
+            res["home"]["id"],
+            res["away"]["id"],
+            res["match_type"],
+            res["kickoff_utc"],
+            res.get("match_id"),
+            save=False,
+            xis=xis,
+        )
+        b, n = res["markets"]["1x2"], new["markets"]["1x2"]
+        st.markdown(
+            "**Seçilen 11 ile:** "
+            + " · ".join(
+                f"{lab} {ui.pct(b[k])} → **{ui.pct(n[k])}**"
+                for k, lab in (("1", "1"), ("X", "X"), ("2", "2"))
+            )
+        )
+        if not new["lineup"]["applied"]:
+            st.caption(
+                "Kadro katmanı henüz kalibre edilmediği için seçilen 11 olasılıkları değiştirmiyor; "
+                "geçmiş maçların oyuncu verisi biriktikçe açılır (Model şeffaflığı sekmesine bakın)."
+            )
+        if st.button("Bu 11 ile kaydet", type="primary"):
+            saved = service.run(
+                conn,
+                res["home"]["id"],
+                res["away"]["id"],
+                res["match_type"],
+                res["kickoff_utc"],
+                res.get("match_id"),
+                xis=xis,
+            )
+            open_sim_fn(saved["id"])
+            st.rerun()

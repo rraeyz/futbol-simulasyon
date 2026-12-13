@@ -3,7 +3,7 @@ import pandas as pd
 import streamlit as st
 import ui
 
-from matchsim import service
+from matchsim import export, service
 from matchsim.db import repo
 
 conn = repo.connect()
@@ -142,3 +142,19 @@ if (
         .properties(height=28 * len(teams), usermeta={"embedOptions": {"actions": False}})
     )
     st.altair_chart(chart, width="stretch")
+    dl1, dl2 = st.columns(2)
+    md_season = export.season_markdown(r, label[league])
+    dl1.download_button(
+        "Sezon raporunu indir (Markdown)",
+        md_season,
+        file_name=f"sezon-{league}-{r['season']}.md",
+        mime="text/markdown",
+        width="stretch",
+    )
+    dl2.download_button(
+        "Tabloyu indir (CSV)",
+        show.to_csv(index=False),
+        file_name=f"sezon-{league}-{r['season']}.csv",
+        mime="text/csv",
+        width="stretch",
+    )
