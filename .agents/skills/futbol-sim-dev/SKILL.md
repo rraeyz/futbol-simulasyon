@@ -2,10 +2,12 @@
 name: futbol-sim-dev
 description: >-
   Futbol Maç Simülasyon Motoru geliştirme standartları: Streamlit arayüzünü
-  /browser alt ajanı ile doğrulama, SQLite WAL/indeks performans optimizasyonu ve
-  ESPN ile soccerdata gibi ücretsiz kaynaklarda parçalı (incremental) veri
-  kaydetme kuralları. Arayüz, veritabanı şeması/sorguları veya veri çekme
-  modülleri üzerinde çalışırken bu beceriyi kullan.
+  gerektiğinde (yeni etkileşimli bileşen, görsel yerleşim değişikliği veya
+  kullanıcı isteği) /browser alt ajanı ile doğrulama, SQLite WAL/indeks
+  performans optimizasyonu ve ESPN ile soccerdata gibi ücretsiz kaynaklarda
+  parçalı (incremental) veri kaydetme kuralları. Arayüz, veritabanı
+  şeması/sorguları veya veri çekme modülleri üzerinde çalışırken bu beceriyi
+  kullan.
 ---
 
 # Futbol Simülasyon Geliştirme Standartları (`futbol-sim-dev`)
@@ -14,9 +16,17 @@ Bu beceri, proje kod tabanında ([app/](../../../app), [src/matchsim/db/](../../
 
 ---
 
-## 1. Streamlit Arayüzünü `/browser` Aracıyla Doğrulama
+## 1. Streamlit Arayüzünü `/browser` Aracıyla Doğrulama (Koşullu)
 
-`app/streamlit_app.py` ve `app/views/*.py` dosyalarında yapılan her arayüz değişikliğinden sonra canlı tarayıcı doğrulaması uygulanır:
+Canlı tarayıcı alt ajanı (`/browser`) her değişiklikte değil, yalnızca gerçekten gerektiğinde şu 3 durumda başlatılır:
+
+1. Kullanıcı açıkça `/browser` veya "tarayıcıda test et" dediğinde.
+2. Arayüze (`app/streamlit_app.py`, `app/views/*.py`) yeni bir buton, filtre veya etkileşimli bileşen eklendiğinde (çalışıp çalışmadığını doğrulamak için).
+3. Görsel tasarım veya yerleşim (layout) değişikliği yapıldığında (kayma, taşma veya hizalama sorunu olup olmadığını kontrol etmek için).
+
+- **Başlatma:** Saf backend, veri çekici, veritabanı, simülasyon/hesaplama mantığı veya basit metin değişikliklerinde `/browser` başlatma.
+
+Canlı tarayıcı doğrulaması gerektiğinde aşağıdaki akış uygulanır:
 
 1. **Yerel Sunucuyu Başlat (`IsDaemon: true`):**
    - `run_command` aracında `IsDaemon: true`, `WaitMsBeforeAsync: 2000` ile headless Streamlit sunucusu başlatılır:
@@ -86,4 +96,5 @@ Veritabanı tek yerel SQLite dosyasıdır (`data/matchsim.sqlite`; yol yönetimi
    - Maç xG değeri yalnızca `repo.set_xg()` üzerinden yazılır (`understat > fbref` önceliği korunur).
 
 4. **Doğrulama:**
-   - Her veri katmanı veya arayüz değişikliğinden sonra `.venv/bin/ruff check .` ve `.venv/bin/pytest` eksiksiz çalıştırılır (ağ isteyen testler anahtar/bağlantı yoksa `@pytest.mark.network` ile atlanır, sahte/mock veriyle birim testleri eklenir).
+   - Ara adımlarda tüm test paketini çalıştırma; yalnızca değişen modülün testini `.venv/bin/pytest tests/<ilgili_test>.py -q --tb=short` ile doğrula.
+   - Sürüm veya push aşamasında `.venv/bin/ruff check .` ve tam `.venv/bin/pytest` paketini bir kez eksiksiz çalıştır (ağ isteyen testler anahtar/bağlantı yoksa `@pytest.mark.network` ile atlanır, sahte/mock veriyle birim testleri eklenir).

@@ -140,11 +140,18 @@ with tab_src:
             + " · Birden fazla anahtar girilebilir: üstteki önce kullanılır; geçersiz, askıda ya da kotası "
             "dolan anahtar (401/403/429) o gün atlanır ve sıradakine geçilir."
         )
+        allow_key = src.ready or name == "sportmonks"
         if not src.ready:
-            st.info(
-                f"{src.label} bağlayıcısı henüz pasif (iskelet aşamasında). Bu kaynaktan otomatik veri "
-                "çekilmez ve anahtar eklemenize gerek yoktur."
-            )
+            if name == "sportmonks":
+                st.info(
+                    "Sportmonks bağlayıcısı hazırlanıyor; anahtarınızı şimdiden ekleyip "
+                    "kaydedebilirsiniz (otomatik veri çekimi bağlayıcı tamamlanınca başlar)."
+                )
+            else:
+                st.info(
+                    f"{src.label} bağlayıcısı henüz pasif (iskelet aşamasında). Bu kaynaktan otomatik veri "
+                    "çekilmez ve anahtar eklemenize gerek yoktur."
+                )
         q = cfg["quota"].get(src.quota_source or "", {})
         limit = q.get("daily_limit")
         if q.get("limit_env") and config.env(q["limit_env"]):
@@ -173,7 +180,7 @@ with tab_src:
             if c4.button("Sil", key=f"del_{name}_{i}"):
                 keystore.save_pool(src.key_env, keys[:i] + keys[i + 1 :])
                 st.rerun()
-        if src.ready:
+        if allow_key:
             with st.form(f"key_{name}", border=False, clear_on_submit=True):
                 c1, c2 = st.columns([4, 1], vertical_alignment="bottom")
                 new = c1.text_input("Yeni anahtar ekle", type="password", key=f"new_key_{name}")
@@ -211,106 +218,110 @@ with tab_src:
     if espn_on != espn.enabled():
         saved("espn.enabled", espn_on)
     espn_cfg = cfg.get("espn") or {}
-    with st.container(border=True):
-        st.markdown("**ESPN kapsamı**")
-        league_choices = list(espn.LEAGUES)
-        default_leagues = espn_cfg.get("leagues", league_choices)
-        def _set_espn_leagues(codes: list[str]) -> None:
-            config.save_local("espn.leagues", codes)
-            st.session_state["espn_leagues"] = list(codes)
-            st.session_state["_pending_toast"] = f"ESPN kapsamı güncellendi ({len(codes)} lig)"
+    if espn_on:
+        with st.container(border=True):
+            st.markdown("**ESPN kapsamı**")
+            league_choices = list(espn.LEAGUES)
+            default_leagues = espn_cfg.get("leagues", league_choices)
 
-        ep1, ep2, ep3, ep4 = st.columns(4)
-        ep1.button(
-            "İlk 6 lig",
-            key="espn_p6",
-            width="stretch",
-            on_click=_set_espn_leagues,
-            args=(["tur.1", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1"],),
-        )
-        ep2.button(
-            "İlk 8 (+Avrupa)",
-            key="espn_p8",
-            width="stretch",
-            on_click=_set_espn_leagues,
-            args=(["tur.1", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "uefa.champions", "uefa.europa"],),
-        )
-        ep3.button(
-            "İlk 12 lig",
-            key="espn_p12",
-            width="stretch",
-            on_click=_set_espn_leagues,
-            args=(
-                [
-                    "tur.1", "tur.2", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1",
-                    "ned.1", "por.1", "bel.1", "uefa.champions", "uefa.europa",
-                ],
-            ),
-        )
-        ep4.button(
-            f"Tümü ({len(league_choices)})",
-            key="espn_pall",
-            width="stretch",
-            on_click=_set_espn_leagues,
-            args=(league_choices,),
-        )
-        selected_leagues = st.multiselect(
-            "ESPN ligleri ve Avrupa kupaları",
-            league_choices,
-            default=[x for x in default_leagues if x in league_choices],
-            format_func=lambda code: espn.LEAGUE_LABELS.get(code, code),
-            key="espn_leagues",
-        )
-        if selected_leagues != default_leagues:
-            saved("espn.leagues", selected_leagues)
-        windows = list(espn.WINDOW_OPTIONS)
-        current_window = espn_cfg.get("window", windows[1])
-        window = st.selectbox(
-            "ESPN zaman aralığı",
-            windows,
-            index=windows.index(current_window) if current_window in windows else 1,
-            key="espn_window",
-        )
-        if window != current_window:
-            saved("espn.window", window)
-        if window == "Özel gün aralığı":
-            past_days = st.number_input("Geçmiş gün", 0, 3650, int(espn_cfg.get("past_days", 30)))
-            future_days = st.number_input("Gelecek gün", 0, 365, int(espn_cfg.get("future_days", 14)))
-            if past_days != espn_cfg.get("past_days", 30):
-                saved("espn.past_days", int(past_days))
-            if future_days != espn_cfg.get("future_days", 14):
-                saved("espn.future_days", int(future_days))
-        detail = st.selectbox(
-            "ESPN ayrıntısı",
-            ["Kadro + oyuncu istatistiği", "Yalnız fikstür/skor"],
-            index=0 if espn_cfg.get("details", "lineup_stats") == "lineup_stats" else 1,
-            key="espn_details",
-        )
-        detail_value = "lineup_stats" if detail == "Kadro + oyuncu istatistiği" else "fixtures"
-        if detail_value != espn_cfg.get("details", "lineup_stats"):
-            saved("espn.details", detail_value)
-        batch = st.number_input(
-            "ESPN tek seferlik maç sınırı",
-            min_value=0,
-            max_value=None,
-            value=max(0, int(espn_cfg.get("batch_limit", 20))),
-            step=10,
-            key="espn_batch_limit",
-            help=(
-                "Bir veri güncellemesi başlattığınızda yerel diskte önbelleği bulunmayan en fazla kaç "
-                "yeni maçın ayrıntılı kadro/istatistiğinin indirileceğini belirler (0 = sınırsız). "
-                "Daha önce indirilmiş maçlar bu sınıra sayılmaz; biten maçların skorları ise her zaman "
-                "güncellenir."
-            ),
-        )
-        if batch == 0 or batch > 200:
-            st.warning(
-                "Yüksek veya sınırsız ESPN maç sınırı çok sayıda ağ isteği oluşturabilir ve geçici "
-                "hız sınırına (429/403) takılabilir; işlem sırasında 'Güncellemeyi durdur' ile "
-                "istediğiniz an kesebilirsiniz."
+            def _set_espn_leagues(codes: list[str]) -> None:
+                config.save_local("espn.leagues", codes)
+                st.session_state["espn_leagues"] = list(codes)
+                st.session_state["_pending_toast"] = f"ESPN kapsamı güncellendi ({len(codes)} lig)"
+
+            ep1, ep2, ep3, ep4 = st.columns(4)
+            ep1.button(
+                "İlk 6 lig",
+                key="espn_p6",
+                width="stretch",
+                on_click=_set_espn_leagues,
+                args=(["tur.1", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1"],),
             )
-        if batch != espn_cfg.get("batch_limit", 20):
-            saved("espn.batch_limit", int(batch))
+            ep2.button(
+                "İlk 8 (+Avrupa)",
+                key="espn_p8",
+                width="stretch",
+                on_click=_set_espn_leagues,
+                args=(
+                    ["tur.1", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "uefa.champions", "uefa.europa"],
+                ),
+            )
+            ep3.button(
+                "İlk 12 lig",
+                key="espn_p12",
+                width="stretch",
+                on_click=_set_espn_leagues,
+                args=(
+                    [
+                        "tur.1", "tur.2", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1",
+                        "ned.1", "por.1", "bel.1", "uefa.champions", "uefa.europa",
+                    ],
+                ),
+            )
+            ep4.button(
+                f"Tümü ({len(league_choices)})",
+                key="espn_pall",
+                width="stretch",
+                on_click=_set_espn_leagues,
+                args=(league_choices,),
+            )
+            selected_leagues = st.multiselect(
+                "ESPN ligleri ve Avrupa kupaları",
+                league_choices,
+                default=[x for x in default_leagues if x in league_choices],
+                format_func=lambda code: espn.LEAGUE_LABELS.get(code, code),
+                key="espn_leagues",
+            )
+            if selected_leagues != default_leagues:
+                saved("espn.leagues", selected_leagues)
+            windows = list(espn.WINDOW_OPTIONS)
+            current_window = espn_cfg.get("window", windows[1])
+            window = st.selectbox(
+                "ESPN zaman aralığı",
+                windows,
+                index=windows.index(current_window) if current_window in windows else 1,
+                key="espn_window",
+            )
+            if window != current_window:
+                saved("espn.window", window)
+            if window == "Özel gün aralığı":
+                past_days = st.number_input("Geçmiş gün", 0, 3650, int(espn_cfg.get("past_days", 30)))
+                future_days = st.number_input("Gelecek gün", 0, 365, int(espn_cfg.get("future_days", 14)))
+                if past_days != espn_cfg.get("past_days", 30):
+                    saved("espn.past_days", int(past_days))
+                if future_days != espn_cfg.get("future_days", 14):
+                    saved("espn.future_days", int(future_days))
+            detail = st.selectbox(
+                "ESPN ayrıntısı",
+                ["Kadro + oyuncu istatistiği", "Yalnız fikstür/skor"],
+                index=0 if espn_cfg.get("details", "lineup_stats") == "lineup_stats" else 1,
+                key="espn_details",
+            )
+            detail_value = "lineup_stats" if detail == "Kadro + oyuncu istatistiği" else "fixtures"
+            if detail_value != espn_cfg.get("details", "lineup_stats"):
+                saved("espn.details", detail_value)
+            batch = st.number_input(
+                "ESPN tek seferlik maç sınırı",
+                min_value=0,
+                max_value=None,
+                value=max(0, int(espn_cfg.get("batch_limit", 20))),
+                step=10,
+                key="espn_batch_limit",
+                help=(
+                    "Bir veri güncellemesi başlattığınızda yerel diskte önbelleği bulunmayan en fazla kaç "
+                    "yeni maçın ayrıntılı kadro/istatistiğinin indirileceğini belirler (0 = sınırsız). "
+                    "Daha önce indirilmiş maçlar bu sınıra sayılmaz; biten maçların skorları ise her zaman "
+                    "güncellenir."
+                ),
+            )
+            if batch == 0 or batch > 200:
+                st.warning(
+                    "Yüksek veya sınırsız ESPN maç sınırı çok sayıda ağ isteği oluşturabilir ve geçici "
+                    "hız sınırına (429/403) takılabilir; işlem sırasında 'Güncellemeyi durdur' ile "
+                    "istediğiniz an kesebilirsiniz."
+                )
+            if batch != espn_cfg.get("batch_limit", 20):
+                saved("espn.batch_limit", int(batch))
     sd_on = st.toggle(
         "soccerdata kaynağını kullan (Understat xG)",
         soccerdata_adapter.enabled(),
@@ -406,11 +417,7 @@ with tab_src:
                 sf_ids = [sf_info[k]["id"] for k in sf_picked]
                 if sf_ids != sf_default:
                     saved("soccerdata.sofascore_leagues", sf_ids)
-    if (
-        soccerdata_adapter.on("whoscored")
-        or soccerdata_adapter.on("fbref")
-        or "browser_leagues" in sd_cfg
-    ):
+    if soccerdata_adapter.on("whoscored") or soccerdata_adapter.on("fbref"):
         with st.container(border=True):
             st.markdown("**Tarayıcı (WhoScored ve FBref)**")
             st.caption(soccerdata_adapter.find_browser()[1])

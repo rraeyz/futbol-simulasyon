@@ -141,6 +141,7 @@ def test_settings_turkish_labels_and_scanned_empty_toggle(tmp_path, monkeypatch)
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "set.sqlite")
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(config, "LOCAL_SETTINGS_PATH", tmp_path / "settings.local.yaml")
+    config.save_local("soccerdata.whoscored", True)
     monkeypatch.syspath_prepend(str(config.ROOT / "app"))
     st.cache_resource.clear()
 

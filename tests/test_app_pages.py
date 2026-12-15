@@ -163,6 +163,7 @@ def test_settings_browser_box_and_sidebar_errors(tmp_path, monkeypatch):
 def test_settings_exposes_espn_controls(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "espn-settings.sqlite")
     monkeypatch.setattr(config, "LOCAL_SETTINGS_PATH", tmp_path / "settings.local.yaml")
+    config.save_local("soccerdata.whoscored", True)
     monkeypatch.syspath_prepend(str(config.ROOT / "app"))
     at = AppTest.from_file("../app/views/ayarlar.py", default_timeout=60).run()
     assert not at.exception, at.exception

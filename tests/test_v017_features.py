@@ -254,5 +254,49 @@ def test_league_tuning_writes_yaml_and_respects_gate(tmp_path, monkeypatch):
     assert 203 in rep["olcum"]["leagues"]
 
 
+def test_ayarlar_hides_disabled_boxes_and_opens_sportmonks_key(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    import yaml
+    from streamlit.testing.v1 import AppTest
+
+    from matchsim import config
+    from matchsim.db import repo
+
+    db = tmp_path / "ayar.sqlite"
+    c = repo.connect(db)
+    c.close()
+    local_cfg = tmp_path / "settings.local.yaml"
+    local_cfg.write_text(
+        yaml.safe_dump(
+            {
+                "espn": {"enabled": False},
+                "soccerdata": {"enabled": False, "whoscored": False, "fbref": False, "sofascore": False},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.syspath_prepend(str(root / "app"))
+    monkeypatch.setattr(config, "DB_PATH", db)
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "LOCAL_SETTINGS_PATH", local_cfg)
+    import ui as ui_mod
+
+    ui_mod.conn.clear()
+
+    at = AppTest.from_file(root / "app/views/ayarlar.py", default_timeout=20).run()
+    assert not at.exception
+    mds = [m.value for m in at.markdown]
+    assert not any("ESPN kapsamı" in v for v in mds)
+    assert not any("Tarayıcı (WhoScored ve FBref)" in v for v in mds)
+
+    at.selectbox(key="api_key_source_pick").set_value("sportmonks").run()
+    assert not at.exception
+    assert any(t.key == "new_key_sportmonks" for t in at.text_input)
+
+
+
 
 
