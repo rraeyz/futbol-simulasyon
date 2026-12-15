@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 
 from matchsim.features import lineup_editor
 
-PRIORITY = {"espn": 1, "fbref": 2, "whoscored": 3}
+PRIORITY = {"espn": 1, "fbref": 2, "whoscored": 3, "sportmonks": 4}
 SQL = "(" + ", ".join(f"'{s}'" for s in PRIORITY) + ")"  # SQL'de: source IN / NOT IN
 
 STAT_COLS = (
@@ -57,6 +57,7 @@ def needed(conn: sqlite3.Connection, match_id: int, team_id: int, source: str) -
 FILLS = {
     "whoscored": ("rating_ws", "shots", "shots_on_target"),
     "fbref": ("xg", "assists", "shots", "shots_on_target"),
+    "sportmonks": ("xg", "rating", "assists", "shots", "shots_on_target", "saves", "goals_conceded"),
 }
 
 

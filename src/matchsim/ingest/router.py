@@ -60,9 +60,10 @@ SOURCES = {
         "Sportmonks",
         "SPORTMONKS_KEY",
         ("fixtures", "lineups", "player_stats", "xg"),
-        False,
-        "Tutarlı oyuncu istatistiği ve xG (ücretli).",
+        True,
+        "Gerçek maç ve oyuncu xG'si, resmi 11, oyuncu puanı ve 47 lig (API anahtarı gerekli).",
         "https://www.sportmonks.com",
+        "sportmonks",
     ),
     "football_data_org": Source(
         "football-data.org",
@@ -183,6 +184,11 @@ def status(conn: sqlite3.Connection, name: str) -> tuple[bool, str]:
         return True, "hazır · ücretsiz"
     if name == "api_football" and not api_football_enabled():
         return False, "kapalı (aşağıdan açılır; VPN açıkken kapalı tutun)"
+    if name == "sportmonks":
+        from matchsim.ingest import sportmonks as sm_mod
+
+        if not sm_mod.enabled():
+            return False, "kapalı (aşağıdan açılır; deneme bitince kapatabilirsiniz)"
     if name == "espn":
         from matchsim.ingest import espn
 

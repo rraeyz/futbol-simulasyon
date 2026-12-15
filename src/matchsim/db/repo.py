@@ -137,7 +137,7 @@ def migrate(conn: sqlite3.Connection) -> None:
 
 
 # Mac xG'si kaynak onceligi: her ligde tek xG modeli kalsin diye iyi kaynak zayifin ustune yazar.
-XG_PRIORITY = {"understat": 1, "fbref": 2}
+XG_PRIORITY = {"understat": 1, "sportmonks": 1, "fbref": 2}
 
 
 def _xg_rank(source: str | None) -> int:

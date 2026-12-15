@@ -1,14 +1,18 @@
-## Futbol Maç Simülasyonu v0.17.1
+## Futbol Maç Simülasyonu v0.18.0
 
 > **Bu bir bahis tavsiyesi değildir.** Program olasılık ve senaryo hesaplar; hiçbir spor sonucu önceden bilinemez.
 
-### Ayarlar Sadeleştirmesi ve Sportmonks Anahtar Girişi
+### Tam Sportmonks v3 Entegrasyonu (47 Lig, Gerçek Maç/Oyuncu xG, Resmi 11) ve Ayarlar Performans Düzeltmesi
 
-- **Kapalı kaynakların ayar kutuları gizlendi (`app/views/ayarlar.py`):**
-  - `ESPN` anahtarı kapalıyken **ESPN kapsamı** kutusu artık ekranda görünmez.
-  - `WhoScored` ve `FBref` ikisi de kapalıyken **Tarayıcı (WhoScored ve FBref)** kutusu artık ekranda görünmez.
-- **Sportmonks anahtar girişi açıldı (`app/views/ayarlar.py`):**
-  - **Ayarlar → Anahtarlar → Sportmonks** seçildiğinde API anahtarı eklenip yerel `.env` dosyasına güvenle kaydedilebilir (otomatik veri çekimi bağlayıcı tamamlanınca aktifleşir).
+- **Tam Sportmonks Football API v3 Adaptörü (`src/matchsim/ingest/sportmonks.py`):**
+  - **47 öncelikli lig** desteği: Süper Lig, TFF 1. Lig, büyük 5 + 2. ligleri, UEFA kupaları (ŞL/AL/KL), Avrupa orta/üst ligleri, Amerika/Asya ligleri ve ESPN'de eksik olan **10 yeni Avrupa 1. ligi** (Sırbistan Super Liga, Hırvatistan 1. HNL, Ukrayna, İsrail, Kıbrıs, Macaristan, Slovakya, Slovenya, Bulgaristan, Azerbaycan).
+  - **Gerçek maç xG ve oyuncu xG:** `xGFixture` (`type_id=5304`) ile gerçek maç xG'si (`repo.set_xg`, Understat varsa ezmez, yoksa doldurur) ve `lineups.details` ile gerçek oyuncu xG'si, oyuncu puanı (`rating`), dakika, gol, asist, şut, isabetli şut, kurtarış, kart ve yenilen gol kaydedilir.
+  - **Öncelik ve güvenli kesinti:** `backup.PRIORITY` içinde `Sportmonks > WhoScored > FBref > ESPN`; API-Football kadrolarına dokunmadan yalnızca boş kalan `xg` ve `rating` alanlarını `fill_gaps` ile tamamlar. 90 günlük blok checkpoint'i ile geçmiş bloklar tekrar çekilmez; her sayfa sonrası `conn.commit()` ve `Durdur` desteği aktiftir.
+  - **Bağlantı testi, zamanlayıcı ve CLI:** Ayarlar → Anahtarlar → Sportmonks altında canlı **Bağlantıyı test et** (kalan saatlik istek gösterir), `Verileri şimdi güncelle` akışına otomatik entegrasyon ve `matchsim load-sportmonks --years 3` CLI komutu eklendi.
+- **Ayarlar Sayfası Toggle Takılma/Kasma Düzeltmesi (`app/views/ayarlar.py`):**
+  - Tüm kaynak aç/kapa anahtarları `on_change` callback ile tek geçişte kaydedilir; önceki çifte tam sayfa yenileme (`st.rerun()`) kaldırıldı.
+  - Tarayıcı tespiti, `soccerdata` kurulum kontrolü ve lig listesi `@st.cache_data(ttl=300)` ile önbelleğe alındı.
+  - **Sportmonks kapsamı** kutusu (hızlı lig seçiciler + zaman aralığı) yalnızca Sportmonks anahtarı açıkken görünür.
 
 ---
 

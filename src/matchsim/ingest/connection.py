@@ -38,6 +38,17 @@ def check(conn, name: str, key: str | None = None) -> tuple[str, str]:
                 if r.status_code == 200
                 else ("hata", f"HTTP {r.status_code}")
             )
+        if name == "SPORTMONKS_KEY":
+            r = requests.get(
+                "https://api.sportmonks.com/v3/football/leagues",
+                params={"api_token": key, "per_page": 1},
+                timeout=20,
+            )
+            repo.add_usage(conn, "sportmonks")
+            if r.status_code != 200:
+                return "hata", f"HTTP {r.status_code}: anahtar geçersiz ya da yetkisiz."
+            rem = (r.json().get("rate_limit") or {}).get("remaining", "?")
+            return "bagli", f"Bağlı. Bu saat kalan istek: {rem}"
         if name == "ODDS_API_KEY":  # /sports kredi harcamaz (2026-12-12 olculdu)
             r = requests.get("https://api.the-odds-api.com/v4/sports", params={"apiKey": key}, timeout=20)
             if r.status_code != 200:

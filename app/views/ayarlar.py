@@ -5,7 +5,16 @@ import streamlit as st
 import ui
 
 from matchsim import config, keystore, preview, updater
-from matchsim.ingest import connection, espn, free_sources, keypool, router, scheduler, soccerdata_adapter
+from matchsim.ingest import (
+    connection,
+    espn,
+    free_sources,
+    keypool,
+    router,
+    scheduler,
+    soccerdata_adapter,
+    sportmonks,
+)
 
 conn = ui.conn()
 ui.css()
@@ -33,6 +42,27 @@ def _data_dir_size_mb(root_str: str) -> float:
     if not root.exists():
         return 0.0
     return sum(f.stat().st_size for f in root.rglob("*") if f.is_file()) / 1e6
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _sd_installed() -> bool:
+    return soccerdata_adapter.installed()
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _sd_browsers() -> tuple[tuple[str | None, str], list[dict]]:
+    return soccerdata_adapter.find_browser(), soccerdata_adapter.available_browsers()
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _sd_league_info() -> dict:
+    return soccerdata_adapter.league_info()
+
+
+def _save_toggle(path: str, state_key: str) -> None:
+    """Toggle degisimini ek st.rerun() olmadan tek geciste kaydeder (takilmayi onler)."""
+    config.save_local(path, bool(st.session_state[state_key]))
+    st.session_state["_pending_toast"] = "Kaydedildi"
 
 
 def saved(path: str, value) -> None:
@@ -103,26 +133,26 @@ with tab_src:
             on_click=_apply_vpn_mode,
             args=(True, False, False, "VPN Açık Modu etkinleştirildi"),
         )
-        fdu_on = st.toggle(
+        st.toggle(
             "football-data.co.uk kaynağını kullan (kulüp ligi skorları, şut ve kapanış oranları)",
             free_sources.football_data_uk_enabled(),
             key="cfg_fdu_enabled",
+            on_change=_save_toggle,
+            args=("free_sources.football_data_uk.enabled", "cfg_fdu_enabled"),
             help=(
                 "Türkiye'de VPN gerektiriyorsa VPN kapalıyken bunu kapatıp yalnızca VPN açıkken "
                 "açabilirsiniz."
             ),
         )
-        if fdu_on != free_sources.football_data_uk_enabled():
-            saved("free_sources.football_data_uk.enabled", fdu_on)
-        af_on = st.toggle(
+        st.toggle(
             "API-Football kaynağını kullan (güncel skor, fikstür, resmi 11 — VPN açıkken kapatın)",
             router.api_football_enabled(),
             key="cfg_af_enabled",
+            on_change=_save_toggle,
+            args=("api_football.enabled", "cfg_af_enabled"),
             help="API-Football VPN/Proxy tespit ettiğinde hesabı askıya alabilir. VPN açıkken bu anahtarı "
             "kapatırsanız programa kayıtlı API anahtarından tek bir istek bile gönderilmez.",
         )
-        if af_on != router.api_football_enabled():
-            saved("api_football.enabled", af_on)
 
     with st.container(border=True):
         st.markdown("**Anahtarlar**")
@@ -140,18 +170,11 @@ with tab_src:
             + " · Birden fazla anahtar girilebilir: üstteki önce kullanılır; geçersiz, askıda ya da kotası "
             "dolan anahtar (401/403/429) o gün atlanır ve sıradakine geçilir."
         )
-        allow_key = src.ready or name == "sportmonks"
         if not src.ready:
-            if name == "sportmonks":
-                st.info(
-                    "Sportmonks bağlayıcısı hazırlanıyor; anahtarınızı şimdiden ekleyip "
-                    "kaydedebilirsiniz (otomatik veri çekimi bağlayıcı tamamlanınca başlar)."
-                )
-            else:
-                st.info(
-                    f"{src.label} bağlayıcısı henüz pasif (iskelet aşamasında). Bu kaynaktan otomatik veri "
-                    "çekilmez ve anahtar eklemenize gerek yoktur."
-                )
+            st.info(
+                f"{src.label} bağlayıcısı henüz pasif (iskelet aşamasında). Bu kaynaktan otomatik veri "
+                "çekilmez ve anahtar eklemenize gerek yoktur."
+            )
         q = cfg["quota"].get(src.quota_source or "", {})
         limit = q.get("daily_limit")
         if q.get("limit_env") and config.env(q["limit_env"]):
@@ -180,7 +203,7 @@ with tab_src:
             if c4.button("Sil", key=f"del_{name}_{i}"):
                 keystore.save_pool(src.key_env, keys[:i] + keys[i + 1 :])
                 st.rerun()
-        if allow_key:
+        if src.ready:
             with st.form(f"key_{name}", border=False, clear_on_submit=True):
                 c1, c2 = st.columns([4, 1], vertical_alignment="bottom")
                 new = c1.text_input("Yeni anahtar ekle", type="password", key=f"new_key_{name}")
@@ -206,17 +229,80 @@ with tab_src:
                 keystore.save("API_FOOTBALL_DAILY_LIMIT", str(new_limit))
                 st.rerun()
 
+    sm_on = st.toggle(
+        f"Sportmonks kaynağını kullan ({len(sportmonks.LEAGUES)} lig: skor, gerçek maç/oyuncu xG, resmi 11)",
+        sportmonks.enabled(),
+        key="cfg_sportmonks_enabled",
+        on_change=_save_toggle,
+        args=("sportmonks.enabled", "cfg_sportmonks_enabled"),
+        help="Sportmonks API anahtarı kayıtlıysa seçili liglerin skor, gerçek xG, resmi 11 ve oyuncu "
+        "istatistiklerini çeker. Deneme süreniz bitince tek tıkla kapatabilirsiniz.",
+    )
+    if sm_on:
+        sm_cfg = cfg.get("sportmonks") or {}
+        with st.container(border=True):
+            st.markdown("**Sportmonks kapsamı**")
+            sm_choices = list(sportmonks.LEAGUES)
+            sm_default = [int(x) for x in sm_cfg.get("leagues", sm_choices) if int(x) in sportmonks.LEAGUES]
+
+            def _set_sm_leagues(ids: list[int]) -> None:
+                config.save_local("sportmonks.leagues", ids)
+                st.session_state["sm_leagues"] = list(ids)
+                st.session_state["_pending_toast"] = f"Sportmonks kapsamı güncellendi ({len(ids)} lig)"
+
+            sp1, sp2, sp3 = st.columns(3)
+            sp1.button(
+                f"Öncelikli {len(sm_choices)} lig",
+                key="sm_pall",
+                width="stretch",
+                on_click=_set_sm_leagues,
+                args=(sm_choices,),
+            )
+            sp2.button(
+                "Süper Lig + Büyük 5 + UEFA",
+                key="sm_ptop",
+                width="stretch",
+                on_click=_set_sm_leagues,
+                args=(sportmonks.TOP_SM_IDS,),
+            )
+            sp3.button(
+                f"Eksik Avrupa ({len(sportmonks.MISSING_EURO_SM_IDS)})",
+                key="sm_peuro",
+                width="stretch",
+                on_click=_set_sm_leagues,
+                args=(sportmonks.MISSING_EURO_SM_IDS,),
+            )
+            sm_picked = st.multiselect(
+                "Sportmonks ligleri",
+                sm_choices,
+                default=sm_default or sm_choices,
+                format_func=lambda lid: sportmonks.LEAGUES[lid][2],
+                key="sm_leagues",
+            )
+            if sm_picked != sm_default:
+                saved("sportmonks.leagues", sm_picked)
+            sm_wins = list(sportmonks.WINDOW_OPTIONS)
+            cur_sm_win = sm_cfg.get("window", sm_wins[1])
+            picked_sm_win = st.selectbox(
+                "Sportmonks zaman aralığı",
+                sm_wins,
+                index=sm_wins.index(cur_sm_win) if cur_sm_win in sm_wins else 1,
+                key="sm_window",
+            )
+            if picked_sm_win != cur_sm_win:
+                saved("sportmonks.window", picked_sm_win)
+
     espn_on = st.toggle(
         f"ESPN kaynağını kullan ({len(espn.LEAGUES)} lig ve kupa: ilk 11 ve oyuncu istatistiği)",
         espn.enabled(),
         key="cfg_espn_enabled",
+        on_change=_save_toggle,
+        args=("espn.enabled", "cfg_espn_enabled"),
         help="Günlük güncellemede bitmiş maçların eksik ilk 11'i ve oyuncu istatistiği ESPN'den doldurulur "
         "(anahtar ve tarayıcı gerekmez). API-Football, WhoScored ve FBref verisine dokunulmaz; onlar "
         "sonradan gelirse ESPN satırlarının yerini alır. İlk çalışma sezon başından beri bütün günleri "
         "indirdiği için uzun sürebilir; sonra yalnızca son günler çekilir.",
     )
-    if espn_on != espn.enabled():
-        saved("espn.enabled", espn_on)
     espn_cfg = cfg.get("espn") or {}
     if espn_on:
         with st.container(border=True):
@@ -325,11 +411,13 @@ with tab_src:
     sd_on = st.toggle(
         "soccerdata kaynağını kullan (Understat xG)",
         soccerdata_adapter.enabled(),
+        key="cfg_sd_enabled",
+        on_change=_save_toggle,
+        args=("soccerdata.enabled", "cfg_sd_enabled"),
         help="Günlük güncellemede büyük 5 ligin boş xG alanları Understat'tan doldurulur. Kütüphane "
         "kurulu değilse ya da site yanıt vermezse program diğer kaynaklarla devam eder.",
     )
-    if sd_on != soccerdata_adapter.enabled():
-        saved("soccerdata.enabled", sd_on)
+    sd_toggles: dict[str, bool] = {}
     for key, label, help_ in (
         (
             "whoscored",
@@ -348,18 +436,17 @@ with tab_src:
         ),
         ("sofascore", "Sofascore kaynağını kullan (eksik maç skorları)", "Bitmiş maçların eksik skorları."),
     ):
-        val = st.toggle(label, soccerdata_adapter.on(key), help=help_)
-        if val != soccerdata_adapter.on(key):
-            saved(f"soccerdata.{key}", val)
-    sd_cfg = cfg.get("soccerdata") or {}
-    if any(
-        (
-            sd_on,
-            soccerdata_adapter.on("whoscored"),
-            soccerdata_adapter.on("fbref"),
-            soccerdata_adapter.on("sofascore"),
+        tkey = f"cfg_sd_{key}"
+        sd_toggles[key] = st.toggle(
+            label,
+            soccerdata_adapter.on(key),
+            key=tkey,
+            on_change=_save_toggle,
+            args=(f"soccerdata.{key}", tkey),
+            help=help_,
         )
-    ):
+    sd_cfg = cfg.get("soccerdata") or {}
+    if any((sd_on, sd_toggles["whoscored"], sd_toggles["fbref"], sd_toggles["sofascore"])):
         with st.container(border=True):
             st.markdown("**soccerdata kapsamı (Understat, WhoScored, FBref, Sofascore)**")
             sd_windows = list(soccerdata_adapter.WINDOW_OPTIONS)
@@ -404,8 +491,8 @@ with tab_src:
                 us_ids = [soccerdata_adapter.UNDERSTAT_LEAGUES[k] for k in us_picked]
                 if us_ids != us_default_ids:
                     saved("soccerdata.understat_leagues", us_ids)
-            if soccerdata_adapter.on("sofascore"):
-                sf_info = soccerdata_adapter.league_info()
+            if sd_toggles["sofascore"]:
+                sf_info = _sd_league_info()
                 sf_default = sd_cfg.get("sofascore_leagues", [203, 39, 140, 78, 135, 61, 2, 3])
                 sf_picked = st.multiselect(
                     "Sofascore ligleri",
@@ -417,15 +504,15 @@ with tab_src:
                 sf_ids = [sf_info[k]["id"] for k in sf_picked]
                 if sf_ids != sf_default:
                     saved("soccerdata.sofascore_leagues", sf_ids)
-    if soccerdata_adapter.on("whoscored") or soccerdata_adapter.on("fbref"):
+    if sd_toggles["whoscored"] or sd_toggles["fbref"]:
         with st.container(border=True):
             st.markdown("**Tarayıcı (WhoScored ve FBref)**")
-            st.caption(soccerdata_adapter.find_browser()[1])
+            (_, browser_msg), found_browsers = _sd_browsers()
+            st.caption(browser_msg)
             st.caption(
                 "Desteklenenler: Microsoft Edge, Google Chrome, Chromium, Brave, Vivaldi, Opera. "
                 "Firefox desteklenmez (tarayıcı modu yalnız Chromium tabanlılarla çalışır)."
             )
-            found_browsers = soccerdata_adapter.available_browsers()
             if found_browsers:
                 st.dataframe(
                     [{"Tarayıcı": b["name"], "Yol": b["path"]} for b in found_browsers],
@@ -450,7 +537,7 @@ with tab_src:
                 )
                 if picked_browser != cur_path:
                     saved("soccerdata.browser_path", picked_browser)
-            league_info = soccerdata_adapter.league_info()
+            league_info = _sd_league_info()
             default_browser = sd_cfg.get("browser_leagues", [203, 39, 140, 78, 135, 61, 2, 3])
             def _set_browser_leagues(ids: list[int]) -> None:
                 config.save_local("soccerdata.browser_leagues", ids)
@@ -553,7 +640,7 @@ with tab_src:
                 if st.form_submit_button("Kaydet"):
                     config.save_local("soccerdata.browser_path", path.strip())
                     saved("soccerdata.show_browser", show)
-    if sd_on and not soccerdata_adapter.installed():
+    if sd_on and not _sd_installed():
         st.info("soccerdata kütüphanesi yüklenemedi; programı güncellemek kurulumu tamamlar.")
 
     with st.expander("Veri türü başına kaynak sırası"):

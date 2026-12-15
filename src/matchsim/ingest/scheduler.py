@@ -84,6 +84,8 @@ def _source_signature(name: str) -> str:
         return json.dumps(cfg.get("free_sources") or {}, sort_keys=True)
     if name == "espn_kadro":
         return json.dumps(cfg.get("espn") or {}, sort_keys=True)
+    if name == "sportmonks":
+        return json.dumps(cfg.get("sportmonks") or {}, sort_keys=True)
     if name in ("understat_xg", "whoscored", "whoscored_eksik", "fbref", "sofascore"):
         return json.dumps(cfg.get("soccerdata") or {}, sort_keys=True)
     return "default"
@@ -312,10 +314,13 @@ def free_job(conn: sqlite3.Connection, force_full: bool = False) -> dict:
         logs = _append_log(
             "Veri güncellemesi başladı" + (" (tam yeniden tarama)" if force_full else " (artımlı hızlı mod)")
         )
+        from matchsim.ingest import sportmonks
+
         steps = (
             ("kulup", "Kulüp sonuçları (football-data.co.uk)", free_sources.load_football_data_uk),
             ("milli", "Milli maçlar", free_sources.load_international),
             ("fikstur", "Haftalık fikstür", free_sources.load_fixtures),
+            ("sportmonks", "Sportmonks (skor, xG, kadro)", sportmonks.load),
             ("api_football", "API-Football (skor, fikstür, kadro)", _api_football_step),
             ("sampiyonlar_ligi", "Şampiyonlar Ligi", free_sources.load_football_data_org),
             ("oranlar", "Oranlar ve fikstür", free_sources.load_odds_api),

@@ -4,9 +4,12 @@ from matchsim.ingest import keypool, router
 
 
 def test_order_and_fallback(conn, monkeypatch):
-    monkeypatch.setattr(config, "env", lambda n: "x" if n in ("API_FOOTBALL_KEY", "SPORTMONKS_KEY") else None)
+    valid = ("API_FOOTBALL_KEY", "SPORTMONKS_KEY", "THESTATSAPI_KEY")
+    monkeypatch.setattr(config, "env", lambda n: "x" if n in valid else None)
     names = [n for n, ok, _ in router.chain(conn, "fixtures") if ok]
-    assert names == ["api_football"]  # sportmonks anahtarli ama baglayici dogrulanmadi -> atlanir
+    assert names == ["sportmonks", "api_football"]
+    ok_ts, _ = router.status(conn, "thestatsapi")
+    assert not ok_ts  # anahtarli ama baglayici pasif -> atlanir
     repo.add_usage(conn, keypool.counter("api_football", "x"), 100)  # sinir anahtar basina
     ok, why = router.status(conn, "api_football")
     assert not ok and "kullanılabilir anahtar yok" in why

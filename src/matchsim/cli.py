@@ -179,6 +179,18 @@ def cmd_eval_models(conn, a):
         )
 
 
+def cmd_load_sportmonks(conn, a):
+    """Sportmonks v3'ten secili liglerin gecmis ve guncel mac/xG/kadro verilerini ceker."""
+    from datetime import timedelta
+
+    from matchsim.ingest import sportmonks
+
+    end_d = date.today() + timedelta(days=14)
+    start_d = date.today() - timedelta(days=int(a.years * 365))
+    rep = sportmonks.load(conn, start_date=start_d, end_date=end_d, force=a.force)
+    print(rep)
+
+
 def cmd_collect(conn, a):
     if a.once:
         scheduler.daily_job(conn, ApiFootball(conn))
@@ -220,6 +232,9 @@ def main(argv=None):
     s.add_argument("--limit", type=int, default=4000)
     s.add_argument("--since", default=None)
     s.add_argument("--no-save", action="store_true")
+    s = sub.add_parser("load-sportmonks", help="Sportmonks v3 mac, xG ve kadro verisi cek")
+    s.add_argument("--years", type=float, default=3.0)
+    s.add_argument("--force", action="store_true")
     s = sub.add_parser("collect", help="oran + kadro toplayici")
     s.add_argument("--once", action="store_true", help="gunluk isi bir kez calistir")
     a = p.parse_args(argv)
@@ -238,4 +253,5 @@ def main(argv=None):
         "calibrate-lineup": cmd_calibrate_lineup,
         "table-backtest": cmd_table_backtest,
         "eval-models": cmd_eval_models,
+        "load-sportmonks": cmd_load_sportmonks,
     }[a.cmd](conn, a)

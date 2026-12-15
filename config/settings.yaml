@@ -5,6 +5,7 @@ quota:
   api_football: {daily_limit: 100, bulk_stop_at: 80, per_minute: 9, limit_env: API_FOOTBALL_DAILY_LIMIT}
   football_data_org: {daily_limit: 14400, per_minute: 10}
   clubelo: {daily_limit: 1000}
+  sportmonks: {daily_limit: 50000}
 
 # API-Football lig kimlikleri (/leagues ve /fixtures istekleriyle dogrulandi, 2026-12-11).
 leagues:
@@ -63,6 +64,14 @@ free_sources:
       USA: [253, USA, "Major League Soccer"]
   international:             # github.com/martj42/international_results (CC0), 1872'den beri milli maclar
     since: "1990-01-01"
+
+# Sportmonks Football API v3 (istege bagli; anahtar varsa gercek mac/oyuncu xG, resmi 11 ve 47 lig).
+sportmonks:
+  enabled: true
+  window: "Son 30 gün + gelecek fikstür"
+  leagues: [600, 603, 8, 9, 564, 567, 384, 387, 82, 85, 301, 304, 2, 5, 2286, 72, 462, 208, 501, 325,
+            181, 591, 271, 444, 573, 262, 453, 474, 486, 292, 360, 531, 244, 609, 372, 253, 334, 540,
+            555, 229, 190, 648, 636, 779, 743, 968, 944]
 
 # soccerdata kaynaklari; programla kurulur. Her biri Ayarlar'dan acilip kapatilir.
 #   enabled: Understat (buyuk 5 lig mac xG'si) · whoscored: 11 + oyuncu puani · fbref: 11 + istatistik + xG
@@ -155,8 +164,8 @@ collector:
   competitions: [203, 2, 3, 848, 1, 4, 5, 960, 32]   # oran + resmi 11 toplanan turnuvalar (mac basi 2 istek)
   # Yaklasan mac kartlari icin fiksturu tutulan turnuvalar (gunluk fikstur istegi zaten tek; ek maliyet yok).
   fixture_competitions: [203, 2, 3, 848, 39, 40, 140, 135, 78, 61, 94, 88, 144, 179, 197, 218, 207, 119,
-                         106, 71, 128, 253, 98, 262, 307, 1, 4, 5, 6, 7, 9, 10, 22, 29, 30, 31, 32, 33, 34,
-                         35, 36, 37, 536, 960]
+                         106, 71, 128, 253, 98, 262, 307, 286, 210, 333, 383, 318, 271, 332, 373, 172,
+                         419, 1, 4, 5, 6, 7, 9, 10, 22, 29, 30, 31, 32, 33, 34, 35, 36, 37, 536, 960]
   # ertesi gun ilk 11 + oyuncu istatistigi (mac basi 1 istek; buyuk 5 lig ve UEFA ~10 istek/gun)
   stats_competitions: [203, 2, 3, 848, 39, 140, 135, 78, 61]
   backfill_competitions: [203] # guncel sezonun tum fiksturu (ucretsiz planda kimlik taramasi)
