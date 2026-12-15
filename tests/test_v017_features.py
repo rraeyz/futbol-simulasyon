@@ -297,6 +297,26 @@ def test_ayarlar_hides_disabled_boxes_and_opens_sportmonks_key(tmp_path, monkeyp
     assert any(t.key == "new_key_sportmonks" for t in at.text_input)
 
 
+def test_connect_skips_migrate_when_schema_current(tmp_path, monkeypatch):
+    from matchsim.db import repo
+
+    db = tmp_path / "ready.sqlite"
+    c1 = repo.connect(db)
+    assert c1.execute("PRAGMA user_version").fetchone()[0] == repo.SCHEMA_VERSION
+    c1.close()
+
+    repo._READY.clear()
+
+    def _boom(_conn):
+        raise AssertionError("migrate guncel semada tekrar calismamali")
+
+    monkeypatch.setattr(repo, "migrate", _boom)
+    c2 = repo.connect(db)
+    assert c2.execute("SELECT 1").fetchone()[0] == 1
+    c2.close()
+
+
+
 
 
 

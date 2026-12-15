@@ -1,16 +1,12 @@
-## Futbol Maç Simülasyonu v0.18.1
+## Futbol Maç Simülasyonu v0.18.2
 
 > **Bu bir bahis tavsiyesi değildir.** Program olasılık ve senaryo hesaplar; hiçbir spor sonucu önceden bilinemez.
 
-### Sportmonks Kapsamı 71 Lig/Kupa/Turnuvaya Genişletildi
+### Acil Düzeltme: Açılışta `database is locked` Çökmesi Giderildi
 
-- **15 Büyük Kulüp Kupası eklendi (`src/matchsim/ingest/sportmonks.py`):**
-  - Türkiye Kupası, Türkiye Süper Kupa, İngiltere FA Cup, Carabao Cup, İspanya Copa del Rey, Almanya DFB-Pokal, İtalya Coppa Italia, Fransa Coupe de France, Hollanda KNVB Beker, Portekiz Taça de Portugal, Belçika Kupası, İskoçya Kupası, UEFA Süper Kupa, Copa Libertadores ve Copa Sudamericana.
-  - Yerel kupa maçları aynı ülkedeki mevcut kulüp takımlarıyla eşleştirilerek takım çiftlenmesi engellenir.
-- **9 Uluslararası Milli Turnuva eklendi (`national = 1` korumasıyla):**
-  - FIFA Dünya Kupası, EURO, UEFA Uluslar Ligi, EURO Elemeleri, Dünya Kupası Elemeleri (Avrupa ve Güney Amerika), Copa América, AFCON ve Asya Kupası.
-- **Ayarlar hızlı seçicileri güncellendi (`app/views/ayarlar.py`):**
-  - Sportmonks kapsamına `Tümü (71)`, `Süper Lig + Büyük 5 + UEFA`, `Büyük kupalar (15)` ve `Milli + Eksik Avrupa (19)` hızlı seçicileri eklendi.
+- **Sıfır yazma kilidiyle hızlı açılış (`src/matchsim/db/repo.py`):**
+  - Veritabanı şeması zaten güncelken (`PRAGMA user_version >= SCHEMA_VERSION`) `repo.connect()` artık her uygulama açılışında ağır `migrate` / `repair_duplicate_players` yazma işlemlerini tekrar çalıştırmaz.
+  - Arka planda veri güncellemesi sürerken şema göçü gerekirse oluşan `OperationalError` (kilit) arayüzü çökertmeden güvenli şekilde atlanır ve sonraki açılışta tamamlanır.
 
 ---
 

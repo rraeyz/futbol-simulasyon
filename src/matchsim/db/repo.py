@@ -31,8 +31,19 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
                 break
             except sqlite3.OperationalError:  # baska baglanti mesgulse kisa bekleyip tekrar dene
                 time.sleep(0.2 * (attempt + 1))
-        conn.executescript(SCHEMA.read_text(encoding="utf-8"))
-        migrate(conn)
+        cur_ver = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        if cur_ver < SCHEMA_VERSION:
+            try:
+                conn.executescript(SCHEMA.read_text(encoding="utf-8"))
+                migrate(conn)
+                conn.commit()
+            except sqlite3.OperationalError:
+                # Arka plan toplayicisi yazarken acilis cokmesin; sonraki acilista tamamlanir
+                try:
+                    conn.rollback()
+                except sqlite3.Error:
+                    pass
+                return conn
         if wal_ok:
             _READY.add(str(path))
     return conn
