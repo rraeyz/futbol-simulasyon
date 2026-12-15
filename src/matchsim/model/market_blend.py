@@ -33,10 +33,14 @@ def is_enabled() -> bool:
     return bool(_cfg().get("enabled", True))
 
 
-def weights() -> tuple[float, float]:
+def weights(league_id: int | None = None) -> tuple[float, float]:
+    from matchsim.model import league_params
+
     cfg = _cfg()
-    w_ab = float(np.clip(float(cfg.get("weight_ab", DEFAULT_WEIGHT_AB)), 0.0, 0.90))
-    w_cm = float(np.clip(float(cfg.get("weight_cm", DEFAULT_WEIGHT_CM)), 0.0, 0.95))
+    base_ab = float(np.clip(float(cfg.get("weight_ab", DEFAULT_WEIGHT_AB)), 0.0, 0.90))
+    base_cm = float(np.clip(float(cfg.get("weight_cm", DEFAULT_WEIGHT_CM)), 0.0, 0.95))
+    w_ab = float(np.clip(league_params.get(league_id, "market_w_ab", base_ab), 0.0, 0.90))
+    w_cm = float(np.clip(league_params.get(league_id, "market_w_cm", base_cm), 0.0, 0.95))
     return w_ab, w_cm
 
 
@@ -86,7 +90,7 @@ def invert_lambdas(
     return max(lh, LAMBDA_MIN), max(la, LAMBDA_MIN)
 
 
-def apply(p, market: dict | None, enabled: bool | None = None) -> dict | None:
+def apply(p, market: dict | None, enabled: bool | None = None, league_id: int | None = None) -> dict | None:
     """Prediction nesnesine (yerinde) piyasa hibrit kalibrasyonu uygular ve seffaflik ozeti dondurur."""
     if not market or "1x2" not in market:
         return None
@@ -99,7 +103,7 @@ def apply(p, market: dict | None, enabled: bool | None = None) -> dict | None:
     max_gap_pp = float(max(abs(a - b) for a, b in zip(raw_1x2, mkt_1x2, strict=True)) * 100.0)
     src = "Pinnacle" if market.get("bookmaker") == "Pinnacle" else "bahisçi ortalaması"
     low = is_low_data(p.tiers, p.method)
-    w_ab, w_cm = weights()
+    w_ab, w_cm = weights(league_id=league_id)
     w = w_cm if low else w_ab
     lh0, la0 = float(p.lambda_home), float(p.lambda_away)
 

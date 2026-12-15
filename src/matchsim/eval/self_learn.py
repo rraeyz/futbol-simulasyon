@@ -351,10 +351,20 @@ def error_analysis(conn: sqlite3.Connection) -> dict:
 
 def run_all(conn: sqlite3.Connection) -> dict:
     """Tum sizintisiz oz-ogrenme katmanlarini tek seferde calistirir ve raporlar."""
+    from matchsim.eval import league_tuning, walkforward
+
     cal = calibration.refit(conn)
     lu = lineup_calibration.auto(conn)
     ctx = context.walk_forward_ablation(conn)
     params = fit_model_params(conn)
+    try:
+        lt = league_tuning.run(conn, limit=1500, save=True)
+    except Exception as e:
+        lt = {"enabled": False, "error": str(e)}
+    try:
+        wf = walkforward.run(conn, limit=1500, save=True)
+    except Exception as e:
+        wf = {"error": str(e)}
     err = error_analysis(conn)
     rep = {
         "date_utc": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -362,6 +372,13 @@ def run_all(conn: sqlite3.Connection) -> dict:
         "lineup": lu,
         "context": ctx,
         "model_params": params,
+        "league_tuning": lt,
+        "walkforward": {
+            "n_total": wf.get("n_total"),
+            "date_range": wf.get("date_range"),
+            "test": wf.get("test"),
+            "error": wf.get("error"),
+        },
         "error_analysis": err,
     }
     rp = report_path()

@@ -13,7 +13,7 @@ import yaml
 
 from matchsim import config
 from matchsim.features.data_tier import team_tier
-from matchsim.model import dixon_coles, elo
+from matchsim.model import dixon_coles, elo, league_params
 
 MODEL_VERSION = "0.1.0"
 SEASONS_BACK = 3
@@ -86,7 +86,8 @@ def _results_stamp(conn) -> tuple:
 def _cached(conn, name: str, *args):
     """Veritabani degisince (yeni sonuc) gecersiz olan model onbellegi."""
     n = _results_stamp(conn)
-    key = (name, n[0], n[1], *args)
+    extra = (league_params.signature(),) if name == "league" else ()
+    key = (name, n[0], n[1], *extra, *args)
     if key not in _CACHE:
         if len(_CACHE) > 256:
             _CACHE.clear()
@@ -106,8 +107,25 @@ def _league_model(conn, league: int, day: str):
         return None
     days = [(t0 - datetime.fromisoformat(r[5])).days for r in rows]
     cols = list(zip(*rows, strict=True))
+    xi = league_params.get(league, "xi", dixon_coles.XI)
+    fast_w = league_params.get(league, "fast_w", dixon_coles.FAST_W)
     hg, ag = dixon_coles.targets(cols[2], cols[3], cols[7], cols[8], cols[9], cols[10], xg_src=cols[11])
-    return dixon_coles.fit(cols[0], cols[1], hg, ag, days, cols[4], goals=(cols[2], cols[3]))
+    long_m = dixon_coles.fit(cols[0], cols[1], hg, ag, days, cols[4], xi=xi, goals=(cols[2], cols[3]))
+    if fast_w > 0.0:
+        hg_f, ag_f = dixon_coles.targets(
+            cols[2],
+            cols[3],
+            cols[7],
+            cols[8],
+            cols[9],
+            cols[10],
+            goal_w=dixon_coles.FAST_GOAL_W,
+            xg_src=cols[11],
+            sot_floor=True,
+        )
+        fast_m = dixon_coles.fit(cols[0], cols[1], hg_f, ag_f, days, cols[4], xi=dixon_coles.FAST_XI)
+        return dixon_coles.combine(long_m, fast_m, fast_w)
+    return long_m
 
 
 def _league_elo_state(conn, league: int, day: str):

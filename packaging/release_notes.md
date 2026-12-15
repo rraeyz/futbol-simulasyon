@@ -1,22 +1,27 @@
-## Futbol Maç Simülasyonu v0.16.0
+## Futbol Maç Simülasyonu v0.17.0
 
 > **Bu bir bahis tavsiyesi değildir.** Program olasılık ve senaryo hesaplar; hiçbir spor sonucu önceden bilinemez.
 
-### En Yüksek Doğruluklu Hibrit Model, Gerçekçi xG/Şut Ağırlığı ve Tek Kutu Oyuncu Araması
+### Sızıntısız Walk-Forward Değerlendirme, Kadro Sınırı, Lig Bazlı Öğrenme ve Saf Model Takibi
 
-- **Belirsizliğe Duyarlı Piyasa + İstatistiksel Model Hibrit Katmanı (`market_blend`):**
-  - 1.500 oranlı bitmiş maç üzerinde sızıntısız walk-forward testiyle doğrulandı:
-    - **Kademe A/B (lig içi):** Saf model RPS `0,19783`, saf piyasa `0,19488` → **Hibrit `0,19471`** (hem saf modelden hem saf piyasadan daha isabetli).
-    - **Kademe C/M ve Avrupa kupaları:** Saf model RPS `0,20821` → **Hibrit `0,20154`** (`-0,0067` RPS iyileşmesi).
-    - **Tüm pazarlar (n=250):** 1-X-2 RPS `0,20396 → 0,19926`, 2.5 Üst Brier `0,24357 → 0,24289`, KG Var Brier `0,24468 → 0,23962`; **%75+ yüksek olasılık diliminde** gerçek tutma oranı `%77,6 → %79,9` (ortalama tahmin `%80,7` ile neredeyse kusursuz kalibrasyon).
-  - Piyasa olasılığı (yalnızca maç öncesi oranlar, sıfır veri sızıntısı) ters-lambda (2D log-λ) çözücüsüyle doğrudan `(lambda_home, lambda_away)` üzerine işlenir; böylece 1-X-2, skor matrisi, en olası skorlar, Alt/Üst, KG Var, Çifte Şans ve kupon olasılıkları tek bir tutarlı dağılımdan üretilir.
-  - Maç özetindeki **Piyasa ile karşılaştırma** kartında **Saf model**, **Piyasa** ve **Nihai (Hibrit)** sütunları yan yana şeffafça gösterilir. **Ayarlar → Simülasyon** sekmesinden tek tıkla açılıp kapatılabilir veya Kademe A/B (%65) / Kademe C-M-Avrupa (%78) ağırlıkları ayarlanabilir.
-- **Gerçek xG vs İsabetli Şut (Sözde-xG) Ağırlık Ayrımı (`dixon_coles.py`):**
-  - Süper Lig gibi gerçek xG verisi bulunmayan liglerde yalnızca isabetli şut vekilinin (`GOAL_W = 0,50`) bitiriciliği düşük takımları şişirmesi düzeltildi: gerçek xG olan maçlarda `%55` gol / `%45` xG, yalnızca isabetli şut vekili olan maçlarda **`%75` gerçek gol / `%25` şut** ağırlığı uygulanır (`2026-27` sezonunda 806 lig maçında ve Süper Lig'de RPS iyileşti).
-- **Kupon Güvenilirliği:**
-  - Çoklu maç senaryosu artık piyasa destekli hibrit olasılıkları kullanır; yüksek belirsizlik kapısı açıkken piyasa oranı olmayan eksik verili maçları ve saf model ile piyasa arasında `≥ 15` puan uçurum bulunan maçları eler, `≥ 12` puan fark olanları kart üzerinde açıkça uyarır.
-- **Oyuncu Profili Tek Arama Kutusu UX (`oyuncu.py`):**
-  - İki ayrı arama kutusu karmaşası kaldırıldı. Tek arama kutusuyla tüm veritabanında (`12.000+` oyuncu) Türkçe/aksan duyarsız anında arama yapılır; tek eşleşme (ör. `Cristiano Ronaldo`, `Lamine Yamal`) doğrudan profili açar, çoklu eşleşmede sade sonuç listesi çıkar.
+- **Sızıntısız Walk-Forward Değerlendirme Modülü (`eval/walkforward.py`) ve CLI (`matchsim eval-models`):**
+  - Her maç yalnızca başlama haftasının Pazartesi 00:00 UTC'sine kadar olan verilerle tahmin edilerek **Saf model**, **Piyasa (Pinnacle/Shin)** ve **Hibrit** yan yana ölçülür.
+  - 4.000 oranlı kulüp maçı (2.400 doğrulama + **1.600 görülmemiş test**) baz ölçüm sonuçları:
+    - **Genel test (n=1.600):**
+      - Saf model: 1-X-2 RPS `0,20576` · Favori isabeti `%52,9` · `≥%70` başarı `%76,7` (`n=4.923`) · `≥%80` başarı `%83,1` (`n=1.350`) · Gol MAE `1,397` · 2.5 Üst `%56,2` (Brier `0,2432`).
+      - Piyasa: 1-X-2 RPS `0,19845` · Favori isabeti `%53,9` · `≥%70` başarı `%78,9` (`n=2.952`) · `≥%80` başarı `%87,8` (`n=835`) · 2.5 Üst `%59,5` (Brier `0,2370`).
+      - **Hibrit:** 1-X-2 RPS `0,19925` · Favori isabeti **`%54,8`** (piyasadan yüksek) · `≥%70` başarı `%78,1` (`n=4.987`) · `≥%80` başarı `%86,1` (`n=1.449`) · Gol MAE `1,380` · 2.5 Üst `%58,4` (Brier `0,2381`).
+    - **Kademe A/B (bol verili lig içi, n=263):** Hibrit favori isabeti **`%57,8`**, `≥%70` başarı **`%81,2`**, `≥%80` başarı **`%89,8`** (piyasanın `%87,5`'inden yüksek).
+- **Performans Sayfasında Saf Model · Piyasa · Hibrit Karşılaştırması (`app/views/performans.py`):**
+  - Başarı Özeti sekmesine üç kaynağın favori isabeti, `≥%70` / `≥%80` tutma oranı, 1-X-2 RPS, gol MAE, 2.5 Üst isabeti/Brier ve beraberlik kalibrasyonunu gösteren tablo ile tek tıkla **Karşılaştırmayı yenile (≈1500 maç)** düğmesi eklendi.
+- **Kadro Katmanı Sınırlandırması (`model/lineup_adjust.py`, `service.py`):**
+  - Az veride tahmini 11 değişikliklerinin `±0,5` gollük aşırı sıçrama yaratmasını önlemek için log-çarpan sınırı (`MAX_LOG = 0,20`, yaklaşık `±%22`) ve Tahmini 11 belirsizliği daraltması (`EST_XI_SCALE = 0,5`) eklendi.
+- **Lig Bazlı Öğrenilen Parametreler Altyapısı (`model/league_params.py`, `eval/league_tuning.py`):**
+  - `DATA_DIR/lig_parametreleri.yaml` üzerinden lig bazlı zaman sönümü (`xi`), piyasa ağırlığı (`market_w_ab`, `market_w_cm`) ve küresel `draw_k` / `fast_w` desteği eklendi ve gece öz-öğrenme akışına (`self_learn.run_all`) bağlandı.
+  - Yalnızca en az 300 örneğe sahip liglerde hem lig hem genel görülmemiş test RPS'ini iyileştiren parametreler kabul edilir.
+- **Bilimsel Ablasyonla Korunan Varsayılanlar (`dixon_coles.py`, `sim/analytic.py`):**
+  - **Beraberlik düzeltmesi (`DRAW_K`):** 4.000 maçta model beraberliği eksik tahmin etmediği için (test: `%24,46` tahmin vs `%23,56` gerçek, `+0,89p`; `draw_k=0,06` test RPS `0,20576 → 0,20591`) varsayılan `0,0` bırakıldı.
+  - **İki hızlı güç ve xG formu (`FAST_W`, `XI`):** `FAST_W=0,25/0,40` gol MAE (`1,397 → 1,388`) ve 2.5 Üst Brier'ı (`0,2432 → 0,2423`) iyileştirmesine karşın test 1-X-2 RPS'ini kötüleştirdiği için (`0,20576 → 0,20630`) varsayılan `FAST_W = 0,0`, `XI = 0,002` korundu; altyapı gelecekteki daha zengin xG verisiyle yeniden ölçüme hazır.
 
 ---
 
@@ -36,5 +41,5 @@ Kaldırmak için: `sh install.sh --uninstall`.
 ---
 
 ### Doğrulama
-- `ruff check .` temiz, `pytest` (283 geçti, 6 ağ testi anahtar yoksa atlandı).
-- GitHub Actions `CI` (`ubuntu-latest` + `windows-latest`) ve canlı tarayıcı doğrulaması tamamlandı.
+- `ruff check .` temiz, `pytest` tam paket geçti.
+- GitHub Actions `CI` (`ubuntu-latest` + `windows-latest`) yeşilde doğrulandı.

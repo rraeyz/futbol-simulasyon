@@ -156,6 +156,29 @@ def cmd_load_free(conn, a):
     print(scheduler.free_job(conn))
 
 
+def cmd_eval_models(conn, a):
+    """Saf model, piyasa ve hibrit karsilastirmasi (sizintisiz walk-forward)."""
+    from matchsim.eval import walkforward
+
+    rep = walkforward.run(conn, limit=a.limit, since=a.since, save=not a.no_save)
+    test = rep.get("test", {})
+    print(f"Toplam: {rep['n_total']} mac (test n={test.get('n', 0)}) | tarih: {rep.get('date_range')}")
+    for k, label in (("model", "Saf model"), ("market", "Piyasa"), ("hybrid", "Hibrit")):
+        v = test.get(k) or {}
+        if not v.get("n"):
+            continue
+        g = v.get("goals") or {}
+        c70 = v.get("conf_70") or {}
+        dr = v.get("draw") or {}
+        mae_s = f"{g['mae']:.3f}" if g.get("mae") is not None else "—"
+        ou_s = f"{g['ou25_brier']:.4f}" if g.get("ou25_brier") is not None else "—"
+        h70 = f"%{100 * c70['hit_rate']:.1f} (n={c70['n']})" if c70.get("hit_rate") is not None else "—"
+        print(
+            f"{label:10} RPS={v['rps']:.5f}  LL={v['log_loss']:.5f}  Fav=%{100 * v['fav_acc']:.1f}  "
+            f"70+={h70}  MAE={mae_s}  O2.5Brier={ou_s}  Berab={dr.get('diff_pp', 0):+.2f}p"
+        )
+
+
 def cmd_collect(conn, a):
     if a.once:
         scheduler.daily_job(conn, ApiFootball(conn))
@@ -193,6 +216,10 @@ def main(argv=None):
     s.add_argument("--n", type=int, default=4000)
     sub.add_parser("offsets", help="lig gucu farklarini olc ve config'e yaz")
     sub.add_parser("load-free", help="ucretsiz kaynaklardan tum lig ve milli mac sonuclari (kota yok)")
+    s = sub.add_parser("eval-models", help="saf model, piyasa ve hibrit walk-forward karsilastirmasi")
+    s.add_argument("--limit", type=int, default=4000)
+    s.add_argument("--since", default=None)
+    s.add_argument("--no-save", action="store_true")
     s = sub.add_parser("collect", help="oran + kadro toplayici")
     s.add_argument("--once", action="store_true", help="gunluk isi bir kez calistir")
     a = p.parse_args(argv)
@@ -210,4 +237,5 @@ def main(argv=None):
         "backtest": cmd_backtest,
         "calibrate-lineup": cmd_calibrate_lineup,
         "table-backtest": cmd_table_backtest,
+        "eval-models": cmd_eval_models,
     }[a.cmd](conn, a)

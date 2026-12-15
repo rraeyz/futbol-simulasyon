@@ -5,7 +5,7 @@ import streamlit as st
 import ui
 
 from matchsim import export, service
-from matchsim.eval import backtest, calibration, lineup_calibration, metrics, self_learn
+from matchsim.eval import backtest, calibration, lineup_calibration, metrics, self_learn, walkforward
 from matchsim.features import context
 
 conn = ui.conn()
@@ -243,6 +243,67 @@ with tab_summary:
         st.info("Kilitlenen maçların sonuçları geldikçe başarı burada görünecek.")
     else:
         st.info("Henüz kilitli tahmin yok. Program açık kaldıkça yaklaşan maçların tahminleri kaydedilir.")
+
+    st.divider()
+    st.subheader("Saf model · Piyasa · Hibrit karşılaştırması")
+    st.caption(
+        "Sızıntısız ileriye dönük (walk-forward) görülmemiş test bölümü. Genel 1-X-2 favori isabeti "
+        "bahis piyasası dahil herkes için doğal olarak %50–55 bandındadır; 10'da 7+ başarı hedefi "
+        "yüksek güvenli (≥%70 ve ≥%80) seçim dilimlerinde ölçülür. " + ui.DISCLAIMER
+    )
+    wf = walkforward.last_report()
+    if wf and (wf.get("test") or {}).get("n", 0) > 0:
+        wf_test = wf["test"]
+        rng = wf.get("date_range") or []
+        rng_txt = f"{rng[0]} – {rng[1]}" if len(rng) == 2 else "—"
+        st.caption(
+            f"Son ölçüm: {wf.get('date_utc', '—')[:16].replace('T', ' ')} UTC · "
+            f"Toplam {ui.fmt_int(wf.get('n_total', 0))} maç (görülmemiş test: "
+            f"{ui.fmt_int(wf_test.get('n', 0))} maç · {rng_txt})"
+        )
+        wf_rows = []
+        for key, label in (("model", "Saf model"), ("market", "Piyasa"), ("hybrid", "Hibrit")):
+            v = wf_test.get(key) or {}
+            if not v.get("n"):
+                continue
+            g = v.get("goals") or {}
+            c70 = v.get("conf_70") or {}
+            c80 = v.get("conf_80") or {}
+            dr = v.get("draw") or {}
+            wf_rows.append(
+                {
+                    "Kaynak": label,
+                    "Favori isabeti": ui.pct(v["fav_acc"]),
+                    "≥%70 başarı": (
+                        f"{ui.pct(c70['hit_rate'])} (n={ui.fmt_int(c70['n'])})"
+                        if c70.get("hit_rate") is not None
+                        else "—"
+                    ),
+                    "≥%80 başarı": (
+                        f"{ui.pct(c80['hit_rate'])} (n={ui.fmt_int(c80['n'])})"
+                        if c80.get("hit_rate") is not None
+                        else "—"
+                    ),
+                    "1X2 RPS": ui.fmt_num(v["rps"], 5),
+                    "Gol MAE": ui.fmt_num(g["mae"], 3) if g.get("mae") is not None else "—",
+                    "2.5 Üst isabet": ui.pct(g["ou25_acc"]) if g.get("ou25_acc") is not None else "—",
+                    "2.5 Brier": ui.fmt_num(g["ou25_brier"], 4) if g.get("ou25_brier") is not None else "—",
+                    "Beraberlik (tahmin/gerçek)": (
+                        f"{ui.pct(dr['pred_rate'])} / {ui.pct(dr['actual_rate'])} ({dr['diff_pp']:+.1f}p)"
+                        if dr.get("pred_rate") is not None
+                        else "—"
+                    ),
+                }
+            )
+        if wf_rows:
+            st.dataframe(pd.DataFrame(wf_rows), hide_index=True, width="stretch")
+    else:
+        st.info("Henüz walk-forward karşılaştırma raporu yok. Aşağıdaki düğmeyle hemen oluşturabilirsiniz.")
+
+    if st.button("🔄 Karşılaştırmayı yenile (≈1500 maç)", key="btn_refresh_wf"):
+        with st.spinner("Saf model, piyasa ve hibrit walk-forward karşılaştırması hesaplanıyor…"):
+            walkforward.run(conn, limit=1500, save=True)
+        st.rerun()
 
 # --- Sekme 2: Otomatik Ogrenme ve Katmanlar ----------------------------------------------------
 with tab_learn:

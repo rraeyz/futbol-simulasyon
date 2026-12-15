@@ -16,6 +16,8 @@ from matchsim import config
 from matchsim.features import player_value
 
 FEATURES = ("r_att", "a_att", "r_def", "gk")
+MAX_LOG = 0.20  # log-lambda duzeltme siniri (~%22 ust/alt sinir; az veride asiri sicramayi onler)
+EST_XI_SCALE = 0.5  # Tahmini 11 belirsizligi nedeniyle delta daraltma katsayisi
 COEF_PATH = Path(config.ROOT / "config" / "lineup_coefficients.yaml")
 
 
@@ -60,14 +62,21 @@ def features(d_own: np.ndarray, d_opp: np.ndarray) -> np.ndarray:
     return np.array([d_own[0], d_own[1], -d_opp[0], -d_opp[2]])
 
 
-def adjust(lh: float, la: float, d_home, d_away, beta: dict | None = None) -> tuple[float, float, list]:
+def adjust(
+    lh: float,
+    la: float,
+    d_home,
+    d_away,
+    beta: dict | None = None,
+    max_log: float = MAX_LOG,
+) -> tuple[float, float, list]:
     """Duzeltilmis lambdalar ve gol cinsinden katki dokumu."""
     beta = beta or coefficients()
     if d_home is None or d_away is None or not any(beta.values()):
         return lh, la, []
     b = np.array([beta[k] for k in FEATURES])
-    mh = float(np.exp(features(d_home, d_away) @ b))
-    ma = float(np.exp(features(d_away, d_home) @ b))
+    mh = float(np.exp(np.clip(features(d_home, d_away) @ b, -max_log, max_log)))
+    ma = float(np.exp(np.clip(features(d_away, d_home) @ b, -max_log, max_log)))
     return lh * mh, la * ma, [("Kadro (ev)", lh * mh - lh), ("Kadro (deplasman)", la * ma - la)]
 
 
@@ -82,7 +91,13 @@ def late_xi(values, xi, bench, k: int = 3) -> list:
     return xi
 
 
-def sub_multipliers(values, xi: dict, bench: dict, beta: dict | None = None) -> tuple[float, float]:
+def sub_multipliers(
+    values,
+    xi: dict,
+    bench: dict,
+    beta: dict | None = None,
+    max_log: float = MAX_LOG,
+) -> tuple[float, float]:
     """Degisiklik sonrasi lambda carpanlari; toplam gol seviyesi korunur (her zamanki degisiklikler
     lambda'nin icinde), yalnizca kulubesi daha derin takim one gecer."""
     beta = beta or coefficients()
@@ -93,8 +108,8 @@ def sub_multipliers(values, xi: dict, bench: dict, beta: dict | None = None) -> 
         s: player_value.index(values, late_xi(values, xi[s], bench[s])) - player_value.index(values, xi[s])
         for s in ("home", "away")
     }
-    mh = float(np.exp(features(d["home"], d["away"]) @ b))
-    ma = float(np.exp(features(d["away"], d["home"]) @ b))
+    mh = float(np.exp(np.clip(features(d["home"], d["away"]) @ b, -max_log, max_log)))
+    ma = float(np.exp(np.clip(features(d["away"], d["home"]) @ b, -max_log, max_log)))
     g = np.sqrt(mh * ma)
     return mh / g, ma / g
 

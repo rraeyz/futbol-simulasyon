@@ -12,6 +12,11 @@ from scipy.special import gammaln
 
 # 6 buyuk ligde 2025-26 kayan pencere testiyle dogrulandi (n=596 gorulmemis test: RPS 0,19894 -> 0,19848).
 XI = 0.002  # gunluk zaman sonumu (~346 gun yari omur; kisa form gurultusune asiri uyum onlenir)
+FAST_XI = 0.0077  # iki hizli guc icin kisa vadeli sonum (~90 gun yari omur)
+# Walk-forward (n=4000, test n=1600): FAST_W=0,25/0,40 gol MAE'yi iyilestirdi (1,397 -> 1,388) ancak
+# test 1-X-2 RPS'i kotulestirdi (0,20576 -> 0,20630, hibrit 0,19925 -> 0,20017); varsayilan 0,0 kaldi.
+FAST_W = 0.0  # kisa vadeli guc payi (walk-forward ablasyonu ile belirlenir)
+FAST_GOAL_W = 0.35  # kisa vadeli formda xG agirligi daha yuksek (%65 xG, %35 gol)
 L2 = 5.0  # ridge cezasi; az maci olan takimi ortalamaya ceker
 W_DC = 0.8  # lig icinde gol farkinin DC payi; kalani Elo (karma model)
 # Karma gol farki fazla ortalamaya cekiliyordu (favoriler %65-69 denip %70-84 kazaniyordu): 6 lig 2024-25'te
@@ -157,6 +162,21 @@ def fit(home, away, hg, ag, days_ago, neutral=None, xi: float = XI, l2: float = 
     return DixonColes(teams, p[:n], p[n : 2 * n], float(p[2 * n]), float(p[2 * n + 1]), rho, counts)
 
 
+def combine(long: DixonColes, fast: DixonColes, w: float) -> DixonColes:
+    """Uzun ve kisa vadeli Dixon-Coles guclerini birlestirir (mu, home, rho, n_matches long'dan)."""
+    assert long.teams == fast.teams, "combine: takim listeleri eslesmeli"
+    w = float(np.clip(w, 0.0, 1.0))
+    return DixonColes(
+        teams=long.teams,
+        att=(1.0 - w) * long.att + w * fast.att,
+        defence=(1.0 - w) * long.defence + w * fast.defence,
+        mu=long.mu,
+        home=long.home,
+        rho=long.rho,
+        n_matches=long.n_matches,
+    )
+
+
 def same_scale_xg(hg, ag, hxg, axg, src):
     """Farkli xG kaynaklarini (Understat, FBref, ...) tek olcege getirir.
 
@@ -187,7 +207,17 @@ def same_scale_xg(hg, ag, hxg, axg, src):
     return hxg, axg
 
 
-def targets(hg, ag, hxg, axg, hsot, asot, goal_w: float | None = None, xg_src=None):
+def targets(
+    hg,
+    ag,
+    hxg,
+    axg,
+    hsot,
+    asot,
+    goal_w: float | None = None,
+    xg_src=None,
+    sot_floor: bool | None = None,
+):
     """Gol + (xG ya da isabetli sut x lig gol/sut orani) harmani; ikisi de yoksa gol.
 
     Gol tek basina gurultulu; sut ve xG takimin gercek gucunu daha erken gosterir. Oran yalniz egitim
@@ -195,7 +225,7 @@ def targets(hg, ag, hxg, axg, hsot, asot, goal_w: float | None = None, xg_src=No
     kaynaklari once ayni olcege getirilir (same_scale_xg).
     """
     gw = _learned_param("goal_w", GOAL_W, 0.2, 0.85) if goal_w is None else float(goal_w)
-    use_sot_floor = goal_w is None
+    use_sot_floor = (goal_w is None) if sot_floor is None else bool(sot_floor)
     hg, ag = np.asarray(hg, float), np.asarray(ag, float)
     if xg_src is not None:
         hxg, axg = same_scale_xg(hg, ag, hxg, axg, xg_src)

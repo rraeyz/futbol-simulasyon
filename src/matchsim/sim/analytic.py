@@ -12,6 +12,25 @@ _LOG_FACT = gammaln(GOALS + 1)
 _GH_X, _GH_W = np.polynomial.hermite.hermgauss(5)
 _GH_Z = np.sqrt(2.0) * _GH_X
 _GH_P = _GH_W / np.sqrt(np.pi)
+# Walk-forward (n=4000, test n=1600): beraberlik tahmini %24,46 vs gercek %23,56 (+0,89p);
+# draw_k=0,06 test RPS'i kotulestirdi (0,20576 -> 0,20591), bu nedenle varsayilan 0,0 birakildi.
+DRAW_K = 0.0  # beraberlik diyagonal duzeltmesi (yalnizca score_matrix_uncertain icinde uygulanir)
+
+
+def _draw_k() -> float:
+    from matchsim.model import league_params
+
+    return league_params.global_get("draw_k", DRAW_K)
+
+
+def _apply_draw_k(m: np.ndarray, k: float) -> np.ndarray:
+    if k <= 0.0:
+        return m
+    out = m.copy()
+    idx = np.arange(min(out.shape))
+    out[idx, idx] *= 1.0 + float(k)
+    s = float(out.sum())
+    return out / s if s > 0 else m
 
 
 def score_matrix(lh: float, la: float, rho: float = 0.0) -> np.ndarray:
@@ -51,11 +70,21 @@ def tier_lambda_sd(tiers: dict | None, method: str = "") -> tuple[float, float]:
 
 
 def score_matrix_uncertain(
-    lh: float, la: float, rho: float = 0.0, sd_h: float = 0.0, sd_a: float = 0.0
+    lh: float,
+    la: float,
+    rho: float = 0.0,
+    sd_h: float = 0.0,
+    sd_a: float = 0.0,
+    draw_k: float | None = None,
 ) -> np.ndarray:
-    """Parametre belirsizligini (log-normal lambda) 5 noktali Gauss-Hermite ile vektorize entegre eder."""
+    """Parametre belirsizligini (log-normal lambda) 5 noktali Gauss-Hermite ile vektorize entegre eder.
+
+    Sonunda istege bagli beraberlik diyagonal duzeltmesi (DRAW_K) uygulanir.
+    Not: Dinamik Monte Carlo simulasyonu beraberlik duzeltmesi icermez (score_matrix ile tutarli kalir).
+    """
+    k = _draw_k() if draw_k is None else float(draw_k)
     if sd_h <= 1e-9 and sd_a <= 1e-9:
-        return score_matrix(lh, la, rho)
+        return _apply_draw_k(score_matrix(lh, la, rho), k)
     lh_nodes = (
         np.maximum(lh * np.exp(-0.5 * sd_h * sd_h + sd_h * _GH_Z), 0.05) if sd_h > 1e-9 else np.array([lh])
     )
@@ -69,7 +98,8 @@ def score_matrix_uncertain(
     mats = score_matrices_batch(gh.ravel(), ga.ravel(), rho)
     out = np.tensordot(gw, mats, axes=([0], [0]))
     s = float(out.sum())
-    return out / s if s > 0 else score_matrix(lh, la, rho)
+    base = out / s if s > 0 else score_matrix(lh, la, rho)
+    return _apply_draw_k(base, k)
 
 
 def markets(m: np.ndarray) -> dict:

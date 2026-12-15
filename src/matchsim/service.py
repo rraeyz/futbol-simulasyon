@@ -112,10 +112,12 @@ def predict_full(
     beta = lineup_adjust.coefficients()
     if any(beta.values()):
         values = lineup_adjust.values(conn, kickoff_utc, [home_id, away_id])
-        d = {
-            s: lineup_adjust.delta(conn, values, t, xi[s], kickoff_utc) if len(xi[s]) == 11 else None
-            for s, t in (("home", home_id), ("away", away_id))
-        }
+        d = {}
+        for s, t in (("home", home_id), ("away", away_id)):
+            dv = lineup_adjust.delta(conn, values, t, xi[s], kickoff_utc) if len(xi[s]) == 11 else None
+            if dv is not None and lus[s]["source"] == "Tahmini 11":
+                dv = dv * lineup_adjust.EST_XI_SCALE
+            d[s] = dv
         lh, la, contrib = lineup_adjust.adjust(p.lambda_home, p.lambda_away, d["home"], d["away"], beta)
         if not contrib:
             p.notes.append(
@@ -131,7 +133,9 @@ def predict_full(
     if match_id is not None:
         mk = market_probs(conn, match_id, before_utc=kickoff_utc)
         if mk is not None:
-            info["market_blend"] = market_blend.apply(p, mk, enabled=use_market)
+            comp_row = conn.execute("SELECT competition FROM matches WHERE id = ?", (match_id,)).fetchone()
+            league_id = int(comp_row[0]) if comp_row and comp_row[0] is not None else None
+            info["market_blend"] = market_blend.apply(p, mk, enabled=use_market, league_id=league_id)
     return p, info
 
 
