@@ -65,13 +65,14 @@ free_sources:
   international:             # github.com/martj42/international_results (CC0), 1872'den beri milli maclar
     since: "1990-01-01"
 
-# Sportmonks Football API v3 (istege bagli; anahtar varsa gercek mac/oyuncu xG, resmi 11 ve 47 lig).
+# Sportmonks Football API v3 (istege bagli; anahtar varsa gercek mac/oyuncu xG, resmi 11 ve 71 lig/kupa).
 sportmonks:
   enabled: true
   window: "Son 30 gün + gelecek fikstür"
   leagues: [600, 603, 8, 9, 564, 567, 384, 387, 82, 85, 301, 304, 2, 5, 2286, 72, 462, 208, 501, 325,
             181, 591, 271, 444, 573, 262, 453, 474, 486, 292, 360, 531, 244, 609, 372, 253, 334, 540,
-            555, 229, 190, 648, 636, 779, 743, 968, 944]
+            555, 229, 190, 648, 636, 779, 743, 968, 944, 606, 1403, 24, 27, 570, 109, 390, 307, 78,
+            468, 214, 507, 1328, 1122, 1116, 732, 1326, 1538, 1325, 720, 726, 1114, 1117, 1105]
 
 # soccerdata kaynaklari; programla kurulur. Her biri Ayarlar'dan acilip kapatilir.
 #   enabled: Understat (buyuk 5 lig mac xG'si) · whoscored: 11 + oyuncu puani · fbref: 11 + istatistik + xG
@@ -165,7 +166,8 @@ collector:
   # Yaklasan mac kartlari icin fiksturu tutulan turnuvalar (gunluk fikstur istegi zaten tek; ek maliyet yok).
   fixture_competitions: [203, 2, 3, 848, 39, 40, 140, 135, 78, 61, 94, 88, 144, 179, 197, 218, 207, 119,
                          106, 71, 128, 253, 98, 262, 307, 286, 210, 333, 383, 318, 271, 332, 373, 172,
-                         419, 1, 4, 5, 6, 7, 9, 10, 22, 29, 30, 31, 32, 33, 34, 35, 36, 37, 536, 960]
+                         419, 206, 551, 45, 48, 143, 81, 137, 66, 90, 96, 147, 181, 531, 13, 11,
+                         1, 4, 5, 6, 7, 9, 10, 22, 29, 30, 31, 32, 33, 34, 35, 36, 37, 536, 960]
   # ertesi gun ilk 11 + oyuncu istatistigi (mac basi 1 istek; buyuk 5 lig ve UEFA ~10 istek/gun)
   stats_competitions: [203, 2, 3, 848, 39, 140, 135, 78, 61]
   backfill_competitions: [203] # guncel sezonun tum fiksturu (ucretsiz planda kimlik taramasi)

@@ -126,7 +126,7 @@ c5.html(
     ui.stat_card(
         "Toplam xG",
         ui.fmt_num(total_xg, 2),
-        "" if total_xg is not None else "FBref açıkken dolar",
+        "" if total_xg is not None else "Sportmonks / FBref ile dolar",
     )
 )
 
@@ -235,6 +235,8 @@ match_view = df[
 ].copy()
 match_view["league"] = match_view["league"].fillna("—")
 match_view["source"] = match_view["source"].fillna("—")
+for col in ("minutes", "goals", "assists", "shots", "shots_on_target"):
+    match_view[col] = match_view[col].map(ui.fmt_int)
 for col in ("xg", "rating"):
     match_view[col] = match_view[col].map(ui.fmt_num)
 st.dataframe(

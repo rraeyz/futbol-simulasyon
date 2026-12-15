@@ -157,3 +157,38 @@ def test_ayarlar_sportmonks_toggle_hides_box_and_uses_on_change(tmp_path, monkey
     at.toggle(key="cfg_sportmonks_enabled").set_value(True).run()
     assert not at.exception
     assert any("Sportmonks kapsamı" in m.value for m in at.markdown)
+
+
+def test_sportmonks_domestic_cup_reuses_club_and_national_sets_flag(conn):
+    conn.execute("INSERT INTO leagues (id, name, country) VALUES (203, 'Süper Lig', 'Turkey')")
+    t1 = conn.execute(
+        "INSERT INTO teams (name, country, national) VALUES ('Galatasaray', 'Turkey', 0)"
+    ).lastrowid
+    t2 = conn.execute(
+        "INSERT INTO teams (name, country, national) VALUES ('Rizespor', 'Turkey', 0)"
+    ).lastrowid
+    conn.commit()
+
+    # 1. Turkiye Kupasi (606 -> comp_id 206): mevcut kulup takimlari ciftlenmeden eslesmeli
+    cup_fx = _sample_sm_fixture(sm_league_id=606, home_name="Galatasaray", away_name="Rizespor")
+    cup_fx["lineups"] = []
+    parsed_cup = sportmonks.parse_fixture(cup_fx)
+    assert parsed_cup is not None and not parsed_cup["is_national"] and parsed_cup["comp_id"] == 206
+    out = backup.new_report()
+    out.update(yeni_mac=0, guncellenen_skor=0, xg=0)
+    sportmonks._store_fixture(conn, parsed_cup, out, {}, set())
+    conn.commit()
+    m_cup = conn.execute("SELECT home_team_id, away_team_id FROM matches WHERE competition = 206").fetchone()
+    assert m_cup["home_team_id"] == t1 and m_cup["away_team_id"] == t2
+    assert conn.execute("SELECT count(*) FROM teams WHERE national = 0").fetchone()[0] == 2
+
+    # 2. UEFA Uluslar Ligi (1538 -> comp_id 5): milli takimlar national=1 ile acilmali
+    nat_fx = _sample_sm_fixture(sm_league_id=1538, home_name="Turkey", away_name="Germany")
+    nat_fx["lineups"] = []
+    parsed_nat = sportmonks.parse_fixture(nat_fx)
+    assert parsed_nat is not None and parsed_nat["is_national"] and parsed_nat["comp_id"] == 5
+    sportmonks._store_fixture(conn, parsed_nat, out, {}, set())
+    conn.commit()
+    nat_rows = conn.execute("SELECT name, national FROM teams WHERE national = 1 ORDER BY name").fetchall()
+    assert [(r["name"], r["national"]) for r in nat_rows] == [("Germany", 1), ("Turkey", 1)]
+

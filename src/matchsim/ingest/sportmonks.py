@@ -84,10 +84,39 @@ LEAGUES: dict[int, tuple[int, str, str]] = {
     743: (262, "Mexico", "Liga MX"),
     968: (98, "Japan", "J1 League"),
     944: (307, "Saudi-Arabia", "Pro League"),
+    # Buyuk kulup kupalari (15)
+    606: (206, "Turkey", "Türkiye Kupası"),
+    1403: (551, "Turkey", "Türkiye Süper Kupa"),
+    24: (45, "England", "İngiltere FA Cup"),
+    27: (48, "England", "İngiltere Carabao Cup"),
+    570: (143, "Spain", "İspanya Copa del Rey"),
+    109: (81, "Germany", "Almanya DFB-Pokal"),
+    390: (137, "Italy", "İtalya Coppa Italia"),
+    307: (66, "France", "Fransa Coupe de France"),
+    78: (90, "Netherlands", "Hollanda KNVB Beker"),
+    468: (96, "Portugal", "Portekiz Taça de Portugal"),
+    214: (147, "Belgium", "Belçika Kupası"),
+    507: (181, "Scotland", "İskoçya Kupası"),
+    1328: (531, "World", "UEFA Süper Kupa"),
+    1122: (13, "World", "Copa Libertadores"),
+    1116: (11, "World", "Copa Sudamericana"),
+    # Uluslararasi milli turnuvalar (9)
+    732: (1, "World", "FIFA Dünya Kupası"),
+    1326: (4, "World", "UEFA Avrupa Şampiyonası (EURO)"),
+    1538: (5, "World", "UEFA Uluslar Ligi"),
+    1325: (960, "World", "EURO Elemeleri"),
+    720: (32, "World", "Dünya Kupası Elemeleri (Avrupa)"),
+    726: (34, "World", "Dünya Kupası Elemeleri (Güney Amerika)"),
+    1114: (9, "World", "Copa América"),
+    1117: (6, "World", "Afrika Uluslar Kupası (AFCON)"),
+    1105: (7, "World", "Asya Kupası (AFC)"),
 }
 
 TOP_SM_IDS = [600, 603, 8, 564, 384, 82, 301, 2, 5, 2286]
 MISSING_EURO_SM_IDS = [531, 244, 609, 372, 253, 334, 540, 555, 229, 190]
+CUPS_SM_IDS = [606, 1403, 24, 27, 570, 109, 390, 307, 78, 468, 214, 507, 1328, 1122, 1116]
+INTL_SM_IDS = [732, 1326, 1538, 1325, 720, 726, 1114, 1117, 1105]
+NATIONAL_SM_IDS = set(INTL_SM_IDS)
 
 WINDOW_OPTIONS = (
     "Son 14 gün + gelecek fikstür",
@@ -163,7 +192,7 @@ def _to_iso_utc(starting_at: str | None) -> str | None:
 
 def _season_year(kickoff_utc: str, comp_id: int) -> int:
     dt = datetime.fromisoformat(kickoff_utc)
-    if comp_id in (71, 128, 253, 103, 113, 98, 244, 357):
+    if comp_id in (71, 128, 253, 103, 113, 98, 244, 357, 11, 13, 1, 4, 6, 7, 9):
         return dt.year
     return dt.year if dt.month >= 7 else dt.year - 1
 
@@ -315,6 +344,8 @@ def parse_fixture(fx: dict) -> dict | None:
 
     return {
         "sm_id": fx.get("id"),
+        "sm_league_id": sm_lid,
+        "is_national": sm_lid in NATIONAL_SM_IDS,
         "comp_id": comp_id,
         "country": country,
         "league_label": league_label,
@@ -358,9 +389,35 @@ def _upsert_team(
     comp_id: int,
     country: str,
     cache: dict[int, list[int]],
+    is_national: bool = False,
 ) -> int:
+    if is_national:
+        if -1 not in cache:
+            cache[-1] = [int(r[0]) for r in conn.execute("SELECT id FROM teams WHERE national = 1")]
+        nat_cands = cache[-1]
+        tid = _resolve_team(conn, name, nat_cands or None, source="sportmonks", country=None)
+        if tid is not None:
+            if tid not in nat_cands:
+                nat_cands.append(tid)
+            return tid
+        cur = conn.execute("INSERT INTO teams (name, country, national) VALUES (?, NULL, 1)", (name,))
+        tid = int(cur.lastrowid)
+        aliases.add(conn, tid, "sportmonks", name)
+        nat_cands.append(tid)
+        return tid
+
     cands = _league_teams(conn, comp_id, cache)
     team_country = None if country == "World" else country
+    # Yerel kupalarda (henuz kupa maci yoksa) ayni ulkenin kulup takimlari aday havuzuna alinir
+    if not cands and team_country:
+        country_cands = [
+            int(r[0])
+            for r in conn.execute("SELECT id FROM teams WHERE national = 0 AND country = ?", (team_country,))
+        ]
+        tid = _resolve_team(conn, name, country_cands or None, source="sportmonks", country=team_country)
+        if tid is not None:
+            cands.append(tid)
+            return tid
     tid = _resolve_team(conn, name, cands or None, source="sportmonks", country=team_country)
     if tid is not None:
         if tid not in cands:
@@ -397,8 +454,9 @@ def _store_fixture(
         )
         ensured_leagues.add(comp_id)
 
-    hid = _upsert_team(conn, parsed["home_name"], comp_id, parsed["country"], team_cache)
-    aid = _upsert_team(conn, parsed["away_name"], comp_id, parsed["country"], team_cache)
+    is_nat = bool(parsed.get("is_national"))
+    hid = _upsert_team(conn, parsed["home_name"], comp_id, parsed["country"], team_cache, is_national=is_nat)
+    aid = _upsert_team(conn, parsed["away_name"], comp_id, parsed["country"], team_cache, is_national=is_nat)
 
     row = conn.execute(
         "SELECT id, home_goals, away_goals, home_ht, away_ht, home_sot, away_sot, home_red, away_red"

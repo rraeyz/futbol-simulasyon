@@ -1,18 +1,16 @@
-## Futbol Maç Simülasyonu v0.18.0
+## Futbol Maç Simülasyonu v0.18.1
 
 > **Bu bir bahis tavsiyesi değildir.** Program olasılık ve senaryo hesaplar; hiçbir spor sonucu önceden bilinemez.
 
-### Tam Sportmonks v3 Entegrasyonu (47 Lig, Gerçek Maç/Oyuncu xG, Resmi 11) ve Ayarlar Performans Düzeltmesi
+### Sportmonks Kapsamı 71 Lig/Kupa/Turnuvaya Genişletildi
 
-- **Tam Sportmonks Football API v3 Adaptörü (`src/matchsim/ingest/sportmonks.py`):**
-  - **47 öncelikli lig** desteği: Süper Lig, TFF 1. Lig, büyük 5 + 2. ligleri, UEFA kupaları (ŞL/AL/KL), Avrupa orta/üst ligleri, Amerika/Asya ligleri ve ESPN'de eksik olan **10 yeni Avrupa 1. ligi** (Sırbistan Super Liga, Hırvatistan 1. HNL, Ukrayna, İsrail, Kıbrıs, Macaristan, Slovakya, Slovenya, Bulgaristan, Azerbaycan).
-  - **Gerçek maç xG ve oyuncu xG:** `xGFixture` (`type_id=5304`) ile gerçek maç xG'si (`repo.set_xg`, Understat varsa ezmez, yoksa doldurur) ve `lineups.details` ile gerçek oyuncu xG'si, oyuncu puanı (`rating`), dakika, gol, asist, şut, isabetli şut, kurtarış, kart ve yenilen gol kaydedilir.
-  - **Öncelik ve güvenli kesinti:** `backup.PRIORITY` içinde `Sportmonks > WhoScored > FBref > ESPN`; API-Football kadrolarına dokunmadan yalnızca boş kalan `xg` ve `rating` alanlarını `fill_gaps` ile tamamlar. 90 günlük blok checkpoint'i ile geçmiş bloklar tekrar çekilmez; her sayfa sonrası `conn.commit()` ve `Durdur` desteği aktiftir.
-  - **Bağlantı testi, zamanlayıcı ve CLI:** Ayarlar → Anahtarlar → Sportmonks altında canlı **Bağlantıyı test et** (kalan saatlik istek gösterir), `Verileri şimdi güncelle` akışına otomatik entegrasyon ve `matchsim load-sportmonks --years 3` CLI komutu eklendi.
-- **Ayarlar Sayfası Toggle Takılma/Kasma Düzeltmesi (`app/views/ayarlar.py`):**
-  - Tüm kaynak aç/kapa anahtarları `on_change` callback ile tek geçişte kaydedilir; önceki çifte tam sayfa yenileme (`st.rerun()`) kaldırıldı.
-  - Tarayıcı tespiti, `soccerdata` kurulum kontrolü ve lig listesi `@st.cache_data(ttl=300)` ile önbelleğe alındı.
-  - **Sportmonks kapsamı** kutusu (hızlı lig seçiciler + zaman aralığı) yalnızca Sportmonks anahtarı açıkken görünür.
+- **15 Büyük Kulüp Kupası eklendi (`src/matchsim/ingest/sportmonks.py`):**
+  - Türkiye Kupası, Türkiye Süper Kupa, İngiltere FA Cup, Carabao Cup, İspanya Copa del Rey, Almanya DFB-Pokal, İtalya Coppa Italia, Fransa Coupe de France, Hollanda KNVB Beker, Portekiz Taça de Portugal, Belçika Kupası, İskoçya Kupası, UEFA Süper Kupa, Copa Libertadores ve Copa Sudamericana.
+  - Yerel kupa maçları aynı ülkedeki mevcut kulüp takımlarıyla eşleştirilerek takım çiftlenmesi engellenir.
+- **9 Uluslararası Milli Turnuva eklendi (`national = 1` korumasıyla):**
+  - FIFA Dünya Kupası, EURO, UEFA Uluslar Ligi, EURO Elemeleri, Dünya Kupası Elemeleri (Avrupa ve Güney Amerika), Copa América, AFCON ve Asya Kupası.
+- **Ayarlar hızlı seçicileri güncellendi (`app/views/ayarlar.py`):**
+  - Sportmonks kapsamına `Tümü (71)`, `Süper Lig + Büyük 5 + UEFA`, `Büyük kupalar (15)` ve `Milli + Eksik Avrupa (19)` hızlı seçicileri eklendi.
 
 ---
 

@@ -250,9 +250,9 @@ with tab_src:
                 st.session_state["sm_leagues"] = list(ids)
                 st.session_state["_pending_toast"] = f"Sportmonks kapsamı güncellendi ({len(ids)} lig)"
 
-            sp1, sp2, sp3 = st.columns(3)
+            sp1, sp2, sp3, sp4 = st.columns(4)
             sp1.button(
-                f"Öncelikli {len(sm_choices)} lig",
+                f"Tümü ({len(sm_choices)})",
                 key="sm_pall",
                 width="stretch",
                 on_click=_set_sm_leagues,
@@ -266,11 +266,18 @@ with tab_src:
                 args=(sportmonks.TOP_SM_IDS,),
             )
             sp3.button(
-                f"Eksik Avrupa ({len(sportmonks.MISSING_EURO_SM_IDS)})",
+                f"Büyük kupalar ({len(sportmonks.CUPS_SM_IDS)})",
+                key="sm_pcups",
+                width="stretch",
+                on_click=_set_sm_leagues,
+                args=(sportmonks.CUPS_SM_IDS,),
+            )
+            sp4.button(
+                f"Milli + Eksik Avrupa ({len(sportmonks.INTL_SM_IDS) + len(sportmonks.MISSING_EURO_SM_IDS)})",
                 key="sm_peuro",
                 width="stretch",
                 on_click=_set_sm_leagues,
-                args=(sportmonks.MISSING_EURO_SM_IDS,),
+                args=(sportmonks.INTL_SM_IDS + sportmonks.MISSING_EURO_SM_IDS,),
             )
             sm_picked = st.multiselect(
                 "Sportmonks ligleri",
