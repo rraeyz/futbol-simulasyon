@@ -191,6 +191,10 @@ simulation:
   red_card_own: 0.65         # kart sonrasi carpan; tum macta olculen 0,80 (kart ortalama mac ortasinda)
   red_card_opp: 1.40         # rakibin carpani; tum macta olculen 1,22
   lambda_sd: {A: 0.06, B: 0.08, C: 0.12, M: 0.18}   # lambda belirsizligi (log-normal, kademe basina)
+  market_blend:
+    enabled: true            # mac oncesi piyasa orani varsa ters-lambda hibrit kalibrasyon (en yuksek dogruluk)
+    weight_ab: 0.65          # Kademe A/B (bol verili lig ici) piyasa agirligi
+    weight_cm: 0.78          # Kademe C/M / Avrupa kupasi (yuksek belirsizlik) piyasa agirligi
 
 # Uygulama: varsayilan olarak sekme kapaninca program arka planda veri toplamaya (mac onu oranlar, tahmin
 # gunlugu) devam eder; kapatmak icin sol menudeki "Programi kapat". true: son sekme kapaninca ~1 dakikada kapanir.

@@ -1,17 +1,22 @@
-## Futbol Maç Simülasyonu v0.15.2
+## Futbol Maç Simülasyonu v0.16.0
 
 > **Bu bir bahis tavsiyesi değildir.** Program olasılık ve senaryo hesaplar; hiçbir spor sonucu önceden bilinemez.
 
-### Düzeltmeler
+### En Yüksek Doğruluklu Hibrit Model, Gerçekçi xG/Şut Ağırlığı ve Tek Kutu Oyuncu Araması
 
-- **`sqlite3.OperationalError: database is locked` kilit hatası kökten çözüldü:**
-  - Tüm Streamlit görünüm sayfaları her yenilemede yeni ve kapatılmayan SQLite bağlantısı açmak yerine paylaşılan tek `ui.conn()` bağlantısını kullanır.
-  - `repo.connect()` artık `60 sn busy_timeout`, `PRAGMA synchronous = NORMAL` ve 3 denemeli `WAL` kurulumu uygular; simülasyon kaydına (`service.run`) otomatik geri alma + artan beklemeli yeniden deneme (`repo.write_retry`) eklendi.
-  - `espn.py` her skor ve maç kaydından hemen sonra `conn.commit()` yaparak ağ isteği beklerken veritabanı yazma kilidi tutmayı bıraktı.
-  - Olağanüstü uzun bir arka plan kilidi anında bile `Yenile` / `Simüle et` kırmızı Python hatası yerine sade Türkçe uyarı gösterir.
-- **Oyuncu profili sınırsız arama (`LIMIT 2000` kaldırıldı):**
-  - Veritabanında 2.000'den fazla oyuncu biriktiğinde daha az dakikaya sahip oyuncuların (ör. Lamine Yamal, Cristiano Ronaldo) `Oyuncu profili` listesinde görünmemesi düzeltildi.
-  - Sayfanın üstüne tüm veritabanında Türkçe/aksan duyarsız arayan **"Oyuncu veya takım ara"** kutusu eklendi; yazılan isim veya takım eşleştiğinde 1 dakikalık oyuncu bile anında listelenip açılır.
+- **Belirsizliğe Duyarlı Piyasa + İstatistiksel Model Hibrit Katmanı (`market_blend`):**
+  - 1.500 oranlı bitmiş maç üzerinde sızıntısız walk-forward testiyle doğrulandı:
+    - **Kademe A/B (lig içi):** Saf model RPS `0,19783`, saf piyasa `0,19488` → **Hibrit `0,19471`** (hem saf modelden hem saf piyasadan daha isabetli).
+    - **Kademe C/M ve Avrupa kupaları:** Saf model RPS `0,20821` → **Hibrit `0,20154`** (`-0,0067` RPS iyileşmesi).
+    - **Tüm pazarlar (n=250):** 1-X-2 RPS `0,20396 → 0,19926`, 2.5 Üst Brier `0,24357 → 0,24289`, KG Var Brier `0,24468 → 0,23962`; **%75+ yüksek olasılık diliminde** gerçek tutma oranı `%77,6 → %79,9` (ortalama tahmin `%80,7` ile neredeyse kusursuz kalibrasyon).
+  - Piyasa olasılığı (yalnızca maç öncesi oranlar, sıfır veri sızıntısı) ters-lambda (2D log-λ) çözücüsüyle doğrudan `(lambda_home, lambda_away)` üzerine işlenir; böylece 1-X-2, skor matrisi, en olası skorlar, Alt/Üst, KG Var, Çifte Şans ve kupon olasılıkları tek bir tutarlı dağılımdan üretilir.
+  - Maç özetindeki **Piyasa ile karşılaştırma** kartında **Saf model**, **Piyasa** ve **Nihai (Hibrit)** sütunları yan yana şeffafça gösterilir. **Ayarlar → Simülasyon** sekmesinden tek tıkla açılıp kapatılabilir veya Kademe A/B (%65) / Kademe C-M-Avrupa (%78) ağırlıkları ayarlanabilir.
+- **Gerçek xG vs İsabetli Şut (Sözde-xG) Ağırlık Ayrımı (`dixon_coles.py`):**
+  - Süper Lig gibi gerçek xG verisi bulunmayan liglerde yalnızca isabetli şut vekilinin (`GOAL_W = 0,50`) bitiriciliği düşük takımları şişirmesi düzeltildi: gerçek xG olan maçlarda `%55` gol / `%45` xG, yalnızca isabetli şut vekili olan maçlarda **`%75` gerçek gol / `%25` şut** ağırlığı uygulanır (`2026-27` sezonunda 806 lig maçında ve Süper Lig'de RPS iyileşti).
+- **Kupon Güvenilirliği:**
+  - Çoklu maç senaryosu artık piyasa destekli hibrit olasılıkları kullanır; yüksek belirsizlik kapısı açıkken piyasa oranı olmayan eksik verili maçları ve saf model ile piyasa arasında `≥ 15` puan uçurum bulunan maçları eler, `≥ 12` puan fark olanları kart üzerinde açıkça uyarır.
+- **Oyuncu Profili Tek Arama Kutusu UX (`oyuncu.py`):**
+  - İki ayrı arama kutusu karmaşası kaldırıldı. Tek arama kutusuyla tüm veritabanında (`12.000+` oyuncu) Türkçe/aksan duyarsız anında arama yapılır; tek eşleşme (ör. `Cristiano Ronaldo`, `Lamine Yamal`) doğrudan profili açar, çoklu eşleşmede sade sonuç listesi çıkar.
 
 ---
 
@@ -27,3 +32,9 @@
 curl -fsSL https://github.com/rraeyz/futbol-simulasyon/releases/latest/download/install.sh | sh
 ```
 Kaldırmak için: `sh install.sh --uninstall`.
+
+---
+
+### Doğrulama
+- `ruff check .` temiz, `pytest` (283 geçti, 6 ağ testi anahtar yoksa atlandı).
+- GitHub Actions `CI` (`ubuntu-latest` + `windows-latest`) ve canlı tarayıcı doğrulaması tamamlandı.

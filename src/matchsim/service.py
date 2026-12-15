@@ -12,7 +12,7 @@ from matchsim import config
 from matchsim.db import aliases, repo
 from matchsim.eval import calibration, review
 from matchsim.features.typical_xi import lineup_for
-from matchsim.model import lineup_adjust
+from matchsim.model import lineup_adjust, market_blend
 from matchsim.model.dixon_coles import tau
 from matchsim.model.lambdas import Prediction, predict
 from matchsim.sim import analytic, montecarlo
@@ -72,11 +72,12 @@ def predict_full(
     neutral: bool = False,
     match_id: int | None = None,
     xis: dict | None = None,
+    use_market: bool | None = None,
 ) -> tuple[Prediction, dict]:
-    """Takim modeli + kadro katmani (Bolum 5). xis: {'home'/'away': [(oyuncu_id, mevki)]} elle secilen 11.
+    """Takim modeli + baglam + kadro + (varsa) mac oncesi piyasa hibrit kalibrasyonu.
 
-    Kullanilan 11: elle secilen -> resmi 11 -> tahmini 11. Kadro katmani gecmis veriyle kalibre edilip
-    testte skoru iyilestirmediyse kapalidir (katsayilar 0) ve tahmin takim modeliyle aynidir.
+    Kullanilan 11: elle secilen -> resmi 11 -> tahmini 11. Piyasa hibrit kalibrasyonu yalnizca
+    mac oncesi oranlarla (minutes_before_kickoff >= 0, captured_at_utc <= kickoff_utc) calisir.
     """
     from matchsim.features import context as ctx_mod
 
@@ -101,24 +102,36 @@ def predict_full(
             for r in lu["subs"]
             if (r["player_id"], r["position"]) not in xi[s]
         ]
-    info = {"sources": {s: lu["source"] for s, lu in lus.items()}, "xi": xi, "bench": bench, "applied": False}
-    beta = lineup_adjust.coefficients()
-    if not any(beta.values()):
-        return p, info
-    values = lineup_adjust.values(conn, kickoff_utc, [home_id, away_id])
-    d = {
-        s: lineup_adjust.delta(conn, values, t, xi[s], kickoff_utc) if len(xi[s]) == 11 else None
-        for s, t in (("home", home_id), ("away", away_id))
+    info: dict = {
+        "sources": {s: lu["source"] for s, lu in lus.items()},
+        "xi": xi,
+        "bench": bench,
+        "applied": False,
+        "market_blend": None,
     }
-    lh, la, contrib = lineup_adjust.adjust(p.lambda_home, p.lambda_away, d["home"], d["away"], beta)
-    if not contrib:
-        p.notes.append("Kadro etkisi hesaplanamadı: iki takımın da ilk 11'i ve geçmiş kadro verisi gerekli.")
-        return p, info
-    p.lambda_home, p.lambda_away = lh, la
-    p.contributions.setdefault("home", []).append((contrib[0][0], float(contrib[0][1])))
-    p.contributions.setdefault("away", []).append((contrib[1][0], float(contrib[1][1])))
-    p.method += " + kadro"
-    info["applied"] = True
+    beta = lineup_adjust.coefficients()
+    if any(beta.values()):
+        values = lineup_adjust.values(conn, kickoff_utc, [home_id, away_id])
+        d = {
+            s: lineup_adjust.delta(conn, values, t, xi[s], kickoff_utc) if len(xi[s]) == 11 else None
+            for s, t in (("home", home_id), ("away", away_id))
+        }
+        lh, la, contrib = lineup_adjust.adjust(p.lambda_home, p.lambda_away, d["home"], d["away"], beta)
+        if not contrib:
+            p.notes.append(
+                "Kadro etkisi hesaplanamadı: iki takımın da ilk 11'i ve geçmiş kadro verisi gerekli."
+            )
+        else:
+            p.lambda_home, p.lambda_away = lh, la
+            p.contributions.setdefault("home", []).append((contrib[0][0], float(contrib[0][1])))
+            p.contributions.setdefault("away", []).append((contrib[1][0], float(contrib[1][1])))
+            p.method += " + kadro"
+            info["applied"] = True
+
+    if match_id is not None:
+        mk = market_probs(conn, match_id, before_utc=kickoff_utc)
+        if mk is not None:
+            info["market_blend"] = market_blend.apply(p, mk, enabled=use_market)
     return p, info
 
 
@@ -320,6 +333,7 @@ def _match_fingerprint(
             "rho": round(float(p.rho), 6),
             "sources": lu.get("sources"),
             "xi": lu.get("xi"),
+            "market_blend": bool((lu.get("market_blend") or {}).get("applied")),
             "goals": goals,
         },
         sort_keys=True,
@@ -358,6 +372,7 @@ def run(
         "notes": p.notes,
         "contributions": p.contributions,
         "lineup": lu,
+        "market_blend": lu.get("market_blend"),
         "retrospective": bool(retrospective),
         "fingerprint": fp,
         "seed": config.settings()["simulation"]["seed"],
@@ -667,7 +682,8 @@ def coupon_candidates(
     tmap = teams_info_bulk(conn, [t for m in rows for t in (m["home_team_id"], m["away_team_id"])])
     cands = []
     for m in rows:
-        p, _ = predict_full(conn, m["home_team_id"], m["away_team_id"], m["kickoff_utc"], match_id=m["id"])
+        p, lu = predict_full(conn, m["home_team_id"], m["away_team_id"], m["kickoff_utc"], match_id=m["id"])
+        mb = lu.get("market_blend") or {}
         tiers = p.tiers or {}
         tier = max((tiers.get("home") or ("C",))[0], (tiers.get("away") or ("C",))[0])
         high_unc = (
@@ -679,7 +695,12 @@ def coupon_candidates(
                 for k in ("az maç", "hiç maç", "son maç sonucu", "Farklı lig")
             )
         )
-        if exclude_uncertain and high_unc:
+        # Piyasa hibrit kalibrasyonu uygulanmamis yuksek belirsizlikli maclari disla;
+        # piyasa uygulanmissa bile saf modelle piyasa arasinda >=15 puan ucurum varsa uyar/disla
+        if exclude_uncertain and (
+            (high_unc and not mb.get("applied"))
+            or (mb.get("max_gap_pp") is not None and float(mb["max_gap_pp"]) >= 15.0)
+        ):
             continue
         sd_h, sd_a = analytic.tier_lambda_sd(p.tiers, p.method)
         mat = calibration.apply(
@@ -698,6 +719,9 @@ def coupon_candidates(
                     "tier": tier,
                     "method": p.method,
                     "high_uncertainty": high_unc,
+                    "market_applied": bool(mb.get("applied")),
+                    "market_gap_pp": mb.get("max_gap_pp"),
+                    "market_divergent": bool(mb.get("divergent")),
                     "options": options,
                 }
             )
@@ -1077,26 +1101,33 @@ def retrospective_log(conn: sqlite3.Connection) -> list[dict]:
     return out
 
 
-def market_probs(conn: sqlite3.Connection, match_id: int | None) -> dict | None:
+def market_probs(
+    conn: sqlite3.Connection, match_id: int | None, before_utc: str | None = None
+) -> dict | None:
     """Maca en yakin mac oncesi oran (Pinnacle, yoksa ortalama), Shin ile marjdan arindirilmis olasilik."""
     if match_id is None:
         return None
+    time_cond = " AND (captured_at_utc IS NULL OR captured_at_utc <= ?)" if before_utc else ""
+    t_args = (before_utc,) if before_utc else ()
     for book in ("Pinnacle", "Ortalama"):
         out = {}
         for market, names in (("1x2", ("Home", "Draw", "Away")), ("ou", ("Over 2.5", "Under 2.5"))):
             rows = dict(
                 conn.execute(
                     "SELECT outcome, price FROM odds WHERE match_id = ? AND bookmaker = ? AND market = ?"
+                    f"{time_cond}"
                     " AND minutes_before_kickoff = (SELECT min(minutes_before_kickoff) FROM odds"
-                    " WHERE match_id = ? AND bookmaker = ? AND market = ? AND minutes_before_kickoff >= 0)",
-                    (match_id, book, market) * 2,
+                    " WHERE match_id = ? AND bookmaker = ? AND market = ? AND minutes_before_kickoff >= 0"
+                    f"{time_cond})",
+                    (match_id, book, market, *t_args, match_id, book, market, *t_args),
                 ).fetchall()
             )
             if all(n in rows for n in names):
                 out[market] = analytic.shin([rows[n] for n in names])
         if "1x2" in out:
             when = conn.execute(
-                "SELECT max(captured_at_utc) FROM odds WHERE match_id = ? AND bookmaker = ?", (match_id, book)
+                "SELECT max(captured_at_utc) FROM odds WHERE match_id = ? AND bookmaker = ?" + time_cond,
+                (match_id, book, *t_args),
             ).fetchone()[0]
             return {"bookmaker": book, "captured_utc": when, **out}
     return None

@@ -468,67 +468,99 @@ def ranges(key: str) -> dict:
 
 
 def market_box(res: dict) -> None:
-    """Piyasanin (bahis oranlarindan, marji arindirilmis) olasiligi modelin yaninda."""
+    """Piyasanin (bahis oranlarindan, marji arindirilmis) olasiligi: hibrit ve saf model kirilimiyla."""
     mk = service.market_probs(conn, res.get("match_id"))
     if not mk:
         return
     k = res["markets"]
+    mb = res.get("market_blend") or {}
+    applied = bool(mb.get("applied") and mb.get("raw_1x2"))
+    raw_1x2 = mb.get("raw_1x2") if applied else None
     rows = [
-        (lab, model, market)
-        for lab, model, market in zip(
-            ("1", "X", "2"), (k["1x2"]["1"], k["1x2"]["X"], k["1x2"]["2"]), mk["1x2"], strict=True
+        (lab, model, market, (raw_1x2[idx] if raw_1x2 else None))
+        for idx, (lab, model, market) in enumerate(
+            zip(("1", "X", "2"), (k["1x2"]["1"], k["1x2"]["X"], k["1x2"]["2"]), mk["1x2"], strict=True)
         )
     ]
     if "ou" in mk:
-        rows.append(("2.5 Üst", k["over_under"]["2.5"]["ust"], mk["ou"][0]))
+        rows.append(
+            (
+                "2.5 Üst",
+                k["over_under"]["2.5"]["ust"],
+                mk["ou"][0],
+                (mb.get("raw_ou25") if applied else None),
+            )
+        )
     src = "Pinnacle" if mk["bookmaker"] == "Pinnacle" else "bahisçi ortalaması"
-    st.markdown(f"**Piyasa ile karşılaştırma** ({src}, {ui.local_time(mk['captured_utc'])})")
+    w_pct = int(round(float(mb.get("weight", 0.0)) * 100)) if applied else 0
+    hdr = f"**Piyasa ile karşılaştırma** ({src}, {ui.local_time(mk['captured_utc'])})"
+    if applied:
+        hdr += f" · *Hibrit kalibrasyon aktif (%{w_pct} piyasa)*"
+    st.markdown(hdr)
     import altair as alt
 
     c_tbl, c_cht = st.columns([3, 3])
-    c_tbl.dataframe(
-        pd.DataFrame(
-            [
-                {
-                    "Seçenek": lab,
-                    "Model": ui.pct(m),
-                    "Piyasa": ui.pct(p),
-                    "Fark (puan)": f"{(m - p) * 100:+.1f}".replace(".", ","),
-                }
-                for lab, m, p in rows
-            ]
-        ),
-        hide_index=True,
-        width="stretch",
-    )
-    chart_df = pd.DataFrame(
-        [
-            {"Seçenek": lab, "Kaynak": "Model", "Olasılık": m}
-            for lab, m, _ in rows
+    if applied:
+        tbl_rows = [
+            {
+                "Seçenek": lab,
+                "Saf model": ui.pct(r),
+                "Piyasa": ui.pct(p),
+                "Nihai (Hibrit)": ui.pct(m),
+                "Saf–Piyasa": f"{((r or m) - p) * 100:+.1f}".replace(".", ","),
+            }
+            for lab, m, p, r in rows
         ]
-        + [
-            {"Seçenek": lab, "Kaynak": "Piyasa", "Olasılık": p}
-            for lab, _, p in rows
+        chart_rows = (
+            [{"Seçenek": lab, "Kaynak": "Saf model", "Olasılık": r} for lab, _, _, r in rows if r is not None]
+            + [{"Seçenek": lab, "Kaynak": "Nihai (Hibrit)", "Olasılık": m} for lab, m, _, _ in rows]
+            + [{"Seçenek": lab, "Kaynak": "Piyasa", "Olasılık": p} for lab, _, p, _ in rows]
+        )
+        palette = ["#8da095", "#1f8a5b", "#3c7dd9"]
+    else:
+        tbl_rows = [
+            {
+                "Seçenek": lab,
+                "Model": ui.pct(m),
+                "Piyasa": ui.pct(p),
+                "Fark (puan)": f"{(m - p) * 100:+.1f}".replace(".", ","),
+            }
+            for lab, m, p, _ in rows
         ]
-    )
+        chart_rows = (
+            [{"Seçenek": lab, "Kaynak": "Model", "Olasılık": m} for lab, m, _, _ in rows]
+            + [{"Seçenek": lab, "Kaynak": "Piyasa", "Olasılık": p} for lab, _, p, _ in rows]
+        )
+        palette = ["#1f8a5b", "#3c7dd9"]
+
+    c_tbl.dataframe(pd.DataFrame(tbl_rows), hide_index=True, width="stretch")
     c_cht.altair_chart(
-        alt.Chart(chart_df)
+        alt.Chart(pd.DataFrame(chart_rows))
         .mark_bar()
         .encode(
             x=alt.X("Seçenek:N", sort=[r[0] for r in rows], axis=alt.Axis(labelAngle=0), title=None),
             xOffset="Kaynak:N",
             y=alt.Y("Olasılık:Q", axis=alt.Axis(format="%"), scale=alt.Scale(domain=[0, 1]), title=None),
-            color=alt.Color("Kaynak:N", scale=alt.Scale(range=["#1f8a5b", "#3c7dd9"])),
+            color=alt.Color("Kaynak:N", scale=alt.Scale(range=palette)),
             tooltip=["Seçenek", "Kaynak", alt.Tooltip("Olasılık:Q", format=".1%")],
         )
         .properties(height=210),
         width="stretch",
     )
-    st.caption(
-        "Piyasa olasılığı bahis oranlarından, bahisçi payı Shin yöntemiyle çıkarılarak hesaplanır. Geçmiş "
-        "ölçümlerde piyasa modelden biraz daha isabetli; büyük bir fark çoğu zaman modelin bilmediği bir "
-        "bilgiye (sakatlık, rotasyon, transfer) işaret eder, fırsat anlamına gelmez. " + ui.DISCLAIMER
-    )
+    if applied:
+        st.caption(
+            f"Nihai tahmin, istatistiksel model ile maç öncesi {src} olasılığının belirsizliğe duyarlı "
+            f"ters-lambda harmanıdır (%{w_pct} piyasa); tüm skor matrisi, Alt/Üst, KG ve kupon "
+            "olasılıkları bu tutarlı dağılımdan üretilir. Ayarlar → Simülasyon'dan saf istatistiksel "
+            "moda geçebilirsiniz. " + ui.DISCLAIMER
+        )
+    else:
+        st.caption(
+            "Piyasa olasılığı bahis oranlarından, bahisçi payı Shin yöntemiyle çıkarılarak hesaplanır. "
+            "Geçmiş ölçümlerde piyasa modelden biraz daha isabetli; büyük bir fark çoğu zaman modelin "
+            "bilmediği bir bilgiye (sakatlık, rotasyon, transfer) işaret eder, fırsat anlamına gelmez. "
+            + ui.DISCLAIMER
+        )
 
 
 def summary_tab(res: dict):

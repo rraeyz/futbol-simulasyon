@@ -650,6 +650,48 @@ with tab_sim:
         "sekmesindeki dakika dakika Monte Carlo içindir; 50.000 tekrarda bir olasılığın hata payı "
         "en fazla ±0,44 puandır (%95 güven)."
     )
+    mb_cfg = sim.get("market_blend") or {}
+    with st.container(border=True):
+        st.markdown("**Tahmin motoru: Piyasa destekli hibrit kalibrasyon**")
+        st.caption(
+            "Açıkken (önerilen), maç öncesi Pinnacle/ortalama oranları olan maçlarda istatistiksel model "
+            "ile piyasa olasılığı ters-lambda yöntemiyle birleştirilir (Kademe A/B ve eksik verili Kademe "
+            "C/M/Avrupa için ayrı ağırlık). Kapatıldığında yalnızca saf istatistiksel model çalışır."
+        )
+        mb_on = st.toggle(
+            "Piyasa destekli hibrit kalibrasyonu kullan (en yüksek doğruluk)",
+            bool(mb_cfg.get("enabled", True)),
+            key="cfg_market_blend_enabled",
+        )
+        if mb_on != bool(mb_cfg.get("enabled", True)):
+            saved("simulation.market_blend.enabled", mb_on)
+        w1, w2 = st.columns(2)
+        cur_ab = int(round(float(mb_cfg.get("weight_ab", 0.65)) * 100))
+        cur_cm = int(round(float(mb_cfg.get("weight_cm", 0.78)) * 100))
+        new_ab = w1.slider(
+            "Kademe A/B piyasa ağırlığı (%)",
+            0,
+            85,
+            cur_ab,
+            5,
+            disabled=not mb_on,
+            key="cfg_mb_ab",
+            help="Bol verili lig içi maçlarda (varsayılan %65; testte saf model ve piyasadan iyi).",
+        )
+        new_cm = w2.slider(
+            "Kademe C/M / Avrupa piyasa ağırlığı (%)",
+            0,
+            90,
+            cur_cm,
+            5,
+            disabled=not mb_on,
+            key="cfg_mb_cm",
+            help="Eksik verili veya farklı lig eşleşmelerinde piyasa ağırlığı (varsayılan %78).",
+        )
+        if mb_on and (new_ab != cur_ab or new_cm != cur_cm):
+            config.save_local("simulation.market_blend.weight_ab", round(new_ab / 100.0, 2))
+            saved("simulation.market_blend.weight_cm", round(new_cm / 100.0, 2))
+
     with st.form("sim"):
         n = st.select_slider(
             "Monte Carlo tekrar sayısı", [10_000, 20_000, 50_000, 100_000, 200_000], sim["n_match"]

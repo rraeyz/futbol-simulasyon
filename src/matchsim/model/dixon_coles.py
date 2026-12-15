@@ -17,8 +17,9 @@ W_DC = 0.8  # lig icinde gol farkinin DC payi; kalani Elo (karma model)
 # Karma gol farki fazla ortalamaya cekiliyordu (favoriler %65-69 denip %70-84 kazaniyordu): 6 lig 2024-25'te
 # ayarlandi (1,20), 2025-26'da sinandi: RPS 0,20101 -> 0,20003, log-loss 0,9942 -> 0,9908, Alt/Ust ayni.
 SUP_SCALE = 1.2
-# egitim hedefi: GOAL_W * gol + (1 - GOAL_W) * xG (yoksa isabetli suttan sozde-xG)
-GOAL_W = 0.5  # 2024-25 ve 2025-26'da dogrulandi
+# egitim hedefi: GOAL_W * gol + (1 - GOAL_W) * gercek xG; yalniz isabetli sut vekili varsa GOAL_W_SOT
+GOAL_W = 0.55  # gercek xG (Understat/FBref) olan liglerde
+GOAL_W_SOT = 0.75  # yalniz isabetli sut vekili olan liglerde (or. Super Lig) asiri sisirmeyi onler
 _LEARNED_CACHE: dict[str, object] = {"path": None, "mtime": None, "data": {}}
 
 
@@ -194,6 +195,7 @@ def targets(hg, ag, hxg, axg, hsot, asot, goal_w: float | None = None, xg_src=No
     kaynaklari once ayni olcege getirilir (same_scale_xg).
     """
     gw = _learned_param("goal_w", GOAL_W, 0.2, 0.85) if goal_w is None else float(goal_w)
+    use_sot_floor = goal_w is None
     hg, ag = np.asarray(hg, float), np.asarray(ag, float)
     if xg_src is not None:
         hxg, axg = same_scale_xg(hg, ag, hxg, axg, xg_src)
@@ -203,8 +205,10 @@ def targets(hg, ag, hxg, axg, hsot, asot, goal_w: float | None = None, xg_src=No
         sot = np.array([np.nan if v is None else v for v in sot], float)
         has = ~np.isnan(sot)
         rate = g[has].sum() / max(sot[has].sum(), 1.0)
-        proxy = np.where(np.isnan(xg), sot * rate, xg)
-        out.append(np.where(np.isnan(proxy), g, gw * g + (1 - gw) * proxy))
+        has_xg = ~np.isnan(xg)
+        proxy = np.where(has_xg, xg, sot * rate)
+        w_eff = np.where(has_xg, gw, max(gw, GOAL_W_SOT)) if use_sot_floor else gw
+        out.append(np.where(np.isnan(proxy), g, w_eff * g + (1 - w_eff) * proxy))
     return out[0], out[1]
 
 

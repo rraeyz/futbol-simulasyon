@@ -30,65 +30,76 @@ if not all_players:
     st.stop()
 
 fav_teams = set((config.settings().get("favorites") or {}).get("teams") or [])
-c_search, c_pick = st.columns([1.2, 2.2])
-search_raw = c_search.text_input(
+search_raw = st.text_input(
     "Oyuncu veya takım ara",
-    placeholder=f"{ui.fmt_int(len(all_players))} oyuncu içinde ara…",
+    placeholder=(
+        f"{ui.fmt_int(len(all_players))} oyuncu içinde ad veya takım yazın "
+        "(ör. Lamine Yamal, Cristiano Ronaldo)…"
+    ),
     key="player_page_search",
 )
 search_norm = aliases.normalize(search_raw) if search_raw.strip() else ""
+
+
+def _label(r) -> str:
+    return (
+        f"{r['name']} · {r['team'] or '—'} "
+        f"({ui.pos_label(r['position'])}, {ui.fmt_int(r['minutes'])} dk)"
+    )
+
+
+pid: int | None = None
 if search_norm:
-    players = [
+    matches = [
         r
         for r in all_players
         if search_norm in aliases.normalize(r["name"] or "")
         or search_norm in aliases.normalize(r["team"] or "")
     ]
-    if not players:
+    if not matches:
         st.info(f"'{search_raw.strip()}' ile eşleşen oyuncu bulunamadı.")
         st.stop()
+    # Tam ad eslesmesini one al, ardindan sureye gore sirala
+    matches.sort(
+        key=lambda r: (
+            aliases.normalize(r["name"] or "") == search_norm,
+            aliases.normalize(r["name"] or "").startswith(search_norm),
+            int(r["minutes"] or 0),
+        ),
+        reverse=True,
+    )
+    if len(matches) == 1:
+        pid = matches[0]["id"]
+        players = matches
+    else:
+        players = matches[:100]
+        labels = {r["id"]: _label(r) for r in players}
+        pid = st.selectbox(
+            f"Eşleşen oyuncular ({len(matches)})",
+            [r["id"] for r in players],
+            index=0,
+            format_func=labels.get,
+            key="player_page_pick",
+        )
 else:
-    players = all_players[:2000]
-    if fav_teams:
-        seen = {r["id"] for r in players}
-        players = list(players) + [
-            r for r in all_players[2000:] if r["team_id"] in fav_teams and r["id"] not in seen
-        ]
-
-player_ids = [r["id"] for r in players]
-
-
-def _default_player_index() -> int | None:
-    if search_norm:
-        return 0
-    # Yalnizca kullanicinin favori takimi varsa o takimdan en cok sure alan oyuncuyu ac
-    for i, r in enumerate(players):
-        if r["team_id"] in fav_teams and (r["has_rating"] or r["ga"] > 0):
-            return i
-    return None
-
-
-labels = {
-    r["id"]: (
-        f"{r['name']} · {r['team'] or '—'} "
-        f"({ui.pos_label(r['position'])}, {ui.fmt_int(r['minutes'])} dk)"
-    )
-    for r in players
-}
-pid = c_pick.selectbox(
-    "Oyuncu seçin",
-    player_ids,
-    index=_default_player_index(),
-    format_func=labels.get,
-    placeholder="Oyuncu adı veya takım seçin…",
-    key="player_page_pick",
-)
-if pid is None:
-    st.info(
-        "İncelemek istediğiniz oyuncuyu yukarıdan arayıp seçin. Takım profilinde bir takımı "
-        "⭐ Favorilere eklerseniz o takımın oyuncusu varsayılan olarak gelir."
-    )
-    st.stop()
+    fav_players = [r for r in all_players if r["team_id"] in fav_teams]
+    if fav_players:
+        players = fav_players[:200]
+        labels = {r["id"]: _label(r) for r in players}
+        pid = st.selectbox(
+            "Favori takım oyuncuları",
+            [r["id"] for r in players],
+            index=0,
+            format_func=labels.get,
+            key="player_page_pick",
+        )
+    else:
+        st.info(
+            "İncelemek istediğiniz oyuncunun adını veya takımını yukarıdaki arama kutusuna yazın "
+            "(veritabanındaki tüm oyuncular anında aranır). Takım profilinde bir takımı ⭐ Favorilere "
+            "eklerseniz oyuncuları burada hızlı seçim olarak görünür."
+        )
+        st.stop()
 picked = next(r for r in players if r["id"] == pid)
 
 rows = explore.player_matches(conn, pid, explore.Filter())
@@ -103,6 +114,9 @@ total_assists = int(df["assists"].fillna(0).sum())
 avg_rating = float(df["rating"].dropna().mean()) if df["rating"].notna().any() else None
 total_xg = float(df["xg"].dropna().sum()) if df["xg"].notna().any() else None
 
+st.subheader(
+    f"{picked['name']} · {picked['team'] or '—'} ({ui.pos_label(picked['position'], long=True)})"
+)
 c1, c2, c3, c4, c5 = st.columns(5)
 c1.html(ui.stat_card("Maç", ui.fmt_int(len(df))))
 c2.html(ui.stat_card("Dakika", ui.fmt_int(total_min)))

@@ -64,8 +64,8 @@ def coupon_suggestion(conn, fx) -> None:
         st.caption(
             "Yukarıdaki filtreye uyan yaklaşan maçlardan seçtiğin olasılık bandında örnek çoklu senaryo "
             "kurar. Her maçtan en fazla bir seçenek alınır; aynı pazarın (ör. Çifte Şans 12) art arda "
-            "yığılması çeşitlilik sınırıyla engellenir. Bu bir istatistiksel olasılık hesabıdır, "
-            "piyasa kıyası değildir."
+            "yığılması çeşitlilik sınırıyla engellenir. Piyasa destekli hibrit mod açıkken maç öncesi "
+            "oranlar olasılıklara dahildir; yine de dış bahisçi kâr payı hesaba katılmaz."
         )
         c1, c2, c3 = st.columns(3)
         days = c1.slider("Kaç gün içindeki maçlar", 1, 7, 3, key="cs_days")
@@ -123,11 +123,17 @@ def coupon_suggestion(conn, fx) -> None:
         for c in res["picks"]:
             tier = c.get("tier", "C")
             unc_tag = " · ⚠️ yüksek belirsizlik" if c.get("high_uncertainty") else ""
+            hyb_tag = " · piyasa hibrit" if c.get("market_applied") else ""
+            div_tag = (
+                f" · ⚠️ model–piyasa farkı ({c['market_gap_pp']:.0f} puan)"
+                if c.get("market_divergent") and c.get("market_gap_pp") is not None
+                else ""
+            )
             st.html(
                 f'<div class="ms-card" style="display:flex;justify-content:space-between;gap:1rem">'
                 f"<div><b>{html.escape(c['home'])} – {html.escape(c['away'])}</b><br>"
                 f'<span class="ms-muted">{html.escape(c["league"] or "")} · {ui.local_time(c["kickoff_utc"])}'
-                f" · Kademe {html.escape(tier)}{unc_tag}"
+                f" · Kademe {html.escape(tier)}{hyb_tag}{unc_tag}{div_tag}"
                 f'</span></div><div style="text-align:right"><b>{html.escape(c["pick"])}</b><br>'
                 f"{ui.pct(c['p'])} · adil oran {ui.odds(c['p'])}</div></div>"
             )
