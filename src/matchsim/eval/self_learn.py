@@ -73,7 +73,8 @@ def _league_rows(conn: sqlite3.Connection, comp_id: int) -> list:
         """SELECT id, kickoff_utc, home_team_id, away_team_id, home_goals, away_goals,
                   home_xg, away_xg, home_sot, away_sot, xg_source, coalesce(neutral, 0) AS neutral
            FROM matches
-           WHERE competition = ? AND home_goals IS NOT NULL AND away_goals IS NOT NULL
+           WHERE home_team_id<>away_team_id AND competition = ? AND home_goals IS NOT NULL
+           AND away_goals IS NOT NULL
            ORDER BY kickoff_utc, id""",
         (comp_id,),
     ).fetchall()
@@ -94,7 +95,7 @@ def _eval_league_combo(
     dates = [datetime.fromisoformat(r["kickoff_utc"]) for r in rows]
     rps_vals: list[float] = []
     dc = None
-    last_fit = -10**9
+    last_fit = -(10**9)
     for i in range(start_idx, end_idx):
         if dc is None or (i - last_fit) >= step:
             tr = rows[max(0, i - 600) : i]
@@ -204,11 +205,7 @@ def fit_model_params(
         _save_learned(out)
         return out
 
-    grid = [
-        (gw, sc)
-        for gw in (0.35, 0.50, 0.65)
-        for sc in (1.0, 1.1, 1.2)
-    ]
+    grid = [(gw, sc) for gw in (0.35, 0.50, 0.65) for sc in (1.0, 1.1, 1.2)]
 
     def _score_split(gw: float, sc: float, split: str) -> tuple[float, int]:
         vals: list[float] = []
@@ -240,9 +237,7 @@ def fit_model_params(
         "n_test": int(n_test),
         "leagues": [cid for cid, *_ in league_slices],
         "reason": (
-            ""
-            if improved
-            else "varsayılan parametreler görülmemiş testte zaten en iyi ya da fark önemsiz"
+            "" if improved else "varsayılan parametreler görülmemiş testte zaten en iyi ya da fark önemsiz"
         ),
         "date_utc": datetime.now(UTC).isoformat(timespec="seconds"),
     }
@@ -310,9 +305,7 @@ def error_analysis(conn: sqlite3.Connection) -> dict:
 
     avg_rps = float(np.mean(rps_list))
     draw_bias = float(np.mean(draw_pred) - np.mean(draw_hit))
-    fav_overconf = (
-        float(np.mean(fav_pred) - np.mean(fav_hit)) if len(fav_pred) >= 10 else None
-    )
+    fav_overconf = float(np.mean(fav_pred) - np.mean(fav_hit)) if len(fav_pred) >= 10 else None
     lessons: list[str] = []
     if len(rows) < 30:
         lessons.append(

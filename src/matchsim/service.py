@@ -91,6 +91,8 @@ def predict_full(
     """
     from matchsim.features import context as ctx_mod
 
+    if home_id == away_id:
+        raise ValueError("Bir takım kendisiyle eşleşemez.")
     if match_id is not None:
         venue = conn.execute("SELECT neutral FROM matches WHERE id=?", (match_id,)).fetchone()
         neutral = neutral or bool(venue and venue[0])
@@ -116,6 +118,15 @@ def predict_full(
             for r in lu["subs"]
             if (r["player_id"], r["position"]) not in xi[s]
         ]
+    starters = {side: {pid for pid, _ in pairs} for side, pairs in xi.items()}
+    if any(len(starters[k]) != len(xi[k]) for k in xi) or starters["home"] & starters["away"]:
+        if xis:
+            raise ValueError("Aynı oyuncu maçta yalnızca bir kez seçilebilir.")
+        p.notes.append("Çakışan oyuncu kimlikleri nedeniyle kadro katmanı kullanılmadı.")
+        for side in xi:
+            xi[side], bench[side], lus[side]["source"] = [], [], None
+    for side in bench:
+        bench[side] = [pair for pair in bench[side] if pair[0] not in starters["home"] | starters["away"]]
     info: dict = {
         "sources": {s: lu["source"] for s, lu in lus.items()},
         "xi": xi,
@@ -523,9 +534,9 @@ def write_preview(conn, res: dict) -> dict:
     return res
 
 
-def history(conn, limit: int = 50) -> list[dict]:
+def history(conn, limit: int = 50, offset: int = 0) -> list[dict]:
     rows = conn.execute(
-        "SELECT id, result_json FROM simulations ORDER BY id DESC LIMIT ?", (limit,)
+        "SELECT id, result_json FROM simulations ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset)
     ).fetchall()
     return [json.loads(r["result_json"]) | {"id": r["id"]} for r in rows]
 
@@ -663,6 +674,7 @@ def upcoming(conn, days: int = 7, limit: int = 30, *, hours=None, match_id=None)
         "SELECT m.id, m.kickoff_utc, m.home_team_id, m.away_team_id, m.competition, l.name AS league, m.round"
         " FROM matches m LEFT JOIN leagues l ON l.id = m.competition"
         " WHERE m.kickoff_utc > ? AND m.kickoff_utc < ? AND m.home_goals IS NULL"
+        " AND m.home_team_id<>m.away_team_id"
         " AND coalesce(m.status,'NS') NOT IN ('PST','CANC','ABD','SUSP','FT','AET','PEN')"
         + where
         + " ORDER BY m.kickoff_utc LIMIT ?",
@@ -998,7 +1010,7 @@ def season_outlook(
     now = as_of or datetime.now(UTC).isoformat(timespec="seconds")
     rows = conn.execute(
         "SELECT home_team_id, away_team_id, home_goals, away_goals, kickoff_utc FROM matches"
-        " WHERE competition = ? AND season = ?",
+        " WHERE competition = ? AND season = ? AND home_team_id<>away_team_id",
         (competition, year),
     ).fetchall()
     teams = sorted({r[0] for r in rows} | {r[1] for r in rows})
@@ -1141,7 +1153,8 @@ def prediction_log(conn: sqlite3.Connection) -> list[dict]:
     rows = conn.execute(
         "SELECT p.match_id, m.kickoff_utc, l.name AS league, m.home_team_id, m.away_team_id, m.home_goals,"
         " m.away_goals, p.p_home, p.p_draw, p.p_away, p.p_over25, p.model_version, p.data_tier,"
-        " m.status, p.created_at_utc, p.lineup_json, m.competition, m.round,"
+        " m.status, p.created_at_utc, p.lineup_json, p.lambda_home, p.lambda_away, p.rho,"
+        " m.competition, m.round,"
         " (SELECT national FROM teams WHERE id = m.home_team_id) AS national"
         " FROM predictions p"
         " JOIN matches m ON m.id = p.match_id LEFT JOIN leagues l ON l.id = m.competition"
@@ -1153,6 +1166,9 @@ def prediction_log(conn: sqlite3.Connection) -> list[dict]:
     out = []
     for r in rows:
         d = dict(r)
+        lu = json.loads(d.pop("lineup_json") or "{}") or {}
+        d["hybrid"] = bool((lu.get("market_blend") or {}).get("applied"))
+        d["official"] = sum(v == "Resmi 11" for v in (lu.get("sources") or {}).values())
         d["kind"] = (
             "Milli maç"
             if r["national"]
@@ -1179,7 +1195,7 @@ def prediction_log(conn: sqlite3.Connection) -> list[dict]:
                     (r["match_id"], r["match_id"]),
                 ).fetchall()
             )
-            if len(odds) == 3:
+            if all(odds.get(key) for key in ("Home", "Draw", "Away")):
                 d["market_rps"] = metrics.rps(analytic.shin([odds["Home"], odds["Draw"], odds["Away"]]), o)
         out.append(d)
     return out

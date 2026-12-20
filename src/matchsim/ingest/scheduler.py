@@ -767,9 +767,27 @@ def catch_up(conn: sqlite3.Connection, api, sched, state: dict) -> None:
         daily_job(conn, api, sched)
 
 
+def weekly_backup():
+    from matchsim.db import snapshots
+
+    if config.settings().get("app", {}).get("weekly_backup", False):
+        try:
+            snapshots.save(config.DB_PATH, automatic=True)
+        except (OSError, sqlite3.Error) as exc:
+            log.warning("Yedekleme başarısız: %s", exc)
+
+
 def run(conn: sqlite3.Connection) -> None:
     api = router.Routed(conn)  # kota dolarsa / hata olursa siradaki kaynak
     sched = BlockingScheduler(timezone=UTC, executors={"default": ThreadPoolExecutor(1)})
+    sched.add_job(
+        weekly_backup,
+        "interval",
+        days=1,
+        id="backup",
+        next_run_time=datetime.now(UTC),
+        misfire_grace_time=None,
+    )
     col = config.settings()["collector"]
     hour = col["daily_fixture_hour_utc"]
     state: dict = {}
@@ -784,6 +802,7 @@ def run(conn: sqlite3.Connection) -> None:
             minutes=15,
             args=[conn],
             id="squads",
+            next_run_time=datetime.now(UTC) + timedelta(seconds=30),
             coalesce=True,
             misfire_grace_time=300,
         )

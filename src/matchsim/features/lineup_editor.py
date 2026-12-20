@@ -38,16 +38,16 @@ def squad(
 
     include_former=False iken yalnizca son `active_days` (varsayilan 120) gunde bu takimda kadroya
     girmis veya sure almis (ve baska takima transfer olup daha yeni maca cikmamis) aktif oyuncular
-    dondurulur; aktif oyuncu sayisi 11'den azsa tam liste yedek olarak kullanilir.
+    dondurulur. Tarihsel kayıtlar yalnızca açıkça istendiğinde listelenir.
     """
     p_cols = {c[1] for c in conn.execute("PRAGMA table_info(players)")}
     photo_sel = ", p.photo_url" if "photo_url" in p_cols else ""
-    all_rows = conn.execute(
-        f"SELECT p.id AS player_id, p.api_id, p.name, p.position{photo_sel}"
-        " FROM players p WHERE p.team_id = ? ORDER BY p.position, p.name",
-        (team_id,),
-    ).fetchall()
     if include_former or active_days <= 0:
+        all_rows = conn.execute(
+            f"SELECT p.id AS player_id, p.api_id, p.name, p.position{photo_sel}"
+            " FROM players p WHERE p.team_id = ? ORDER BY p.position, p.name",
+            (team_id,),
+        ).fetchall()
         return [dict(r) for r in all_rows]
 
     ref = datetime.fromisoformat(before_utc) if before_utc else datetime.now(UTC)
@@ -60,13 +60,13 @@ def squad(
             SELECT l.player_id, max(m.kickoff_utc) AS last_team_ko
             FROM lineups l
             JOIN matches m ON m.id = l.match_id
-            WHERE l.team_id = ? AND m.kickoff_utc >= ? AND m.kickoff_utc <= ?
+            WHERE l.team_id = :team AND m.kickoff_utc >= :since AND m.kickoff_utc < :until
             GROUP BY l.player_id
             UNION
             SELECT s.player_id, max(m.kickoff_utc) AS last_team_ko
             FROM player_match_stats s
             JOIN matches m ON m.id = s.match_id
-            WHERE s.team_id = ? AND m.kickoff_utc >= ? AND m.kickoff_utc <= ?
+            WHERE s.team_id = :team AND m.kickoff_utc >= :since AND m.kickoff_utc < :until AND s.minutes>0
             GROUP BY s.player_id
         ),
         cand AS (
@@ -74,23 +74,53 @@ def squad(
             FROM recent_pids
             GROUP BY player_id
         )
-        SELECT p.id AS player_id, p.api_id, p.name, p.position{photo_sel}
+        SELECT p.id AS player_id,p.api_id,p.name,p.position{photo_sel},p.sportmonks_id,
+            c.last_team_ko,
+            (SELECT l.number FROM lineups l JOIN matches m ON m.id=l.match_id
+             WHERE l.player_id=p.id AND l.team_id=:team AND m.kickoff_utc>=:since
+             AND m.kickoff_utc<:until AND l.number>0 ORDER BY m.kickoff_utc DESC LIMIT 1) AS number
         FROM cand c
-        JOIN players p ON p.id = c.player_id
+        JOIN players p ON p.id=c.player_id
+        JOIN teams t ON t.id=:team
         WHERE p.position IS NOT NULL
-          AND NOT EXISTS (
-            SELECT 1 FROM lineups l2
-            JOIN matches m2 ON m2.id = l2.match_id
-            WHERE l2.player_id = c.player_id AND l2.team_id != ?
-              AND m2.kickoff_utc > c.last_team_ko AND m2.kickoff_utc <= ?
-          )
-        ORDER BY p.position, p.name
+        AND NOT EXISTS (
+            SELECT 1 FROM lineups l JOIN matches m ON m.id=l.match_id JOIN teams other ON other.id=l.team_id
+            WHERE l.player_id=c.player_id AND l.team_id!=:team AND other.national=t.national
+            AND m.kickoff_utc>c.last_team_ko AND m.kickoff_utc<:until
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM player_match_stats s JOIN matches m ON m.id=s.match_id
+            JOIN teams other ON other.id=s.team_id
+            WHERE s.player_id=c.player_id AND s.team_id!=:team AND other.national=t.national
+            AND s.minutes>0 AND m.kickoff_utc>c.last_team_ko AND m.kickoff_utc<:until
+        )
+        ORDER BY c.last_team_ko DESC,p.id
         """,
-        (team_id, since, until, team_id, since, until, team_id, until),
+        {"team": team_id, "since": since, "until": until},
     ).fetchall()
-    if len(active_rows) >= 11:
-        return [dict(r) for r in active_rows]
-    return [dict(r) for r in all_rows]
+    active = []
+    for row in active_rows:
+        item = dict(row)
+        if not any(same_player(item, other) for other in active):
+            active.append(item)
+    return sorted(active, key=lambda x: (x["position"], x["name"]))
+
+
+def same_player(a, b):
+    """Görünümde kısaltılmış kaynak adını ayıkla. Kalıcı kimlikleri değiştirme."""
+    if a["player_id"] == b["player_id"]:
+        return True
+    for field in ("sportmonks_id", "api_id"):
+        if a.get(field) and b.get(field):
+            return a[field] == b[field]
+    if not a.get("number") or a["number"] != b.get("number") or a["position"] != b["position"]:
+        return False
+    first, second = sorted((_norm(p["name"]).split() for p in (a, b)), key=lambda x: len(" ".join(x)))
+    if first == second:
+        return True
+    if len(first) != 2 or len(first[0]) != 1 or len(first[1]) < 4 or len(second) < 2:
+        return False
+    return first[1] in second and any(w != first[1] and w.startswith(first[0]) for w in second)
 
 
 def check(

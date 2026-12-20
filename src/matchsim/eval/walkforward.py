@@ -87,7 +87,7 @@ def collect(
         " FROM matches m"
         " JOIN teams th ON th.id = m.home_team_id"
         " JOIN teams ta ON ta.id = m.away_team_id"
-        " WHERE m.home_goals IS NOT NULL AND m.away_goals IS NOT NULL"
+        " WHERE m.home_goals IS NOT NULL AND m.away_goals IS NOT NULL AND m.home_team_id<>m.away_team_id"
         " AND coalesce(th.national, 0) = 0 AND coalesce(ta.national, 0) = 0"
         " AND EXISTS ("
         "   SELECT 1 FROM odds o WHERE o.match_id = m.id"

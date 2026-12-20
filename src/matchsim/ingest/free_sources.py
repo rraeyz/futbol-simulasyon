@@ -302,6 +302,8 @@ def _load_rows(conn, rows: list[dict], league: int, country: str, season_of, src
         away = team_cache.get(away_name)
         if away is None:
             away = team_cache[away_name] = aliases.find_or_create(conn, source, away_name, away_name, country)
+        if home == away:
+            continue
         sig = (kickoff[:10], home, away)
         if sig in existing:
             out["known"] += 1
@@ -1044,9 +1046,7 @@ def load_beyondelo(conn: sqlite3.Connection) -> dict:
     # O(1) toplu bellek ici eslestirme: 3500+ kulup icin N+1 SQL taramasini (~245 sn -> <0.3 sn) onler
     alias_map = {
         str(k): int(tid)
-        for tid, k in conn.execute(
-            "SELECT team_id, source_key FROM team_aliases WHERE source = 'beyondelo'"
-        )
+        for tid, k in conn.execute("SELECT team_id, source_key FROM team_aliases WHERE source = 'beyondelo'")
     }
     by_key: dict[str, list[tuple[int, str | None]]] = {}
     for tid, tname, tcountry in conn.execute("SELECT id, name, country FROM teams WHERE national = 0"):

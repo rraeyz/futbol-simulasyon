@@ -61,9 +61,7 @@ def ws_to_api(conn: sqlite3.Connection, before_utc: str | None = None) -> tuple[
         return hit
 
     # Hizli kisa devre: veritabaninda hic WhoScored puani yoksa 1M+ satiri bosuna tarama
-    has_ws = conn.execute(
-        "SELECT 1 FROM player_match_stats WHERE rating_ws IS NOT NULL LIMIT 1"
-    ).fetchone()
+    has_ws = conn.execute("SELECT 1 FROM player_match_stats WHERE rating_ws IS NOT NULL LIMIT 1").fetchone()
     if has_ws is None:
         res = (0.0, 1.0)
         if len(_WS_CACHE) > 64:
@@ -81,7 +79,10 @@ def ws_to_api(conn: sqlite3.Connection, before_utc: str | None = None) -> tuple[
         ).fetchall(),
         float,
     ).reshape(-1, 2)
-    if len(pairs) >= MIN_PAIRS and pairs[:, 0].std() > 0:
+    if len(pairs) >= MIN_PAIRS and np.ptp(pairs[:, 1]) == 0:
+        # Sabit hedefte ölçek öğrenilemez. Yalnızca ortalamayı hizala.
+        res = (float(pairs[:, 1].mean() - pairs[:, 0].mean()), 1.0)
+    elif len(pairs) >= MIN_PAIRS and np.ptp(pairs[:, 0]) > 0:
         b, a = np.polyfit(pairs[:, 0], pairs[:, 1], 1)
         res = (float(a), float(b))
     else:
@@ -91,15 +92,14 @@ def ws_to_api(conn: sqlite3.Connection, before_utc: str | None = None) -> tuple[
             args,
         ).fetchone()
         api_row = conn.execute(
-            f"SELECT count(*), avg(s.rating), avg(s.rating * s.rating){base}"
-            " AND s.rating IS NOT NULL",
+            f"SELECT count(*), avg(s.rating), avg(s.rating * s.rating){base} AND s.rating IS NOT NULL",
             args,
         ).fetchone()
         ws_n, ws_m, ws_sq = int(ws_row[0] or 0), float(ws_row[1] or 0.0), float(ws_row[2] or 0.0)
         api_n, api_m, api_sq = int(api_row[0] or 0), float(api_row[1] or 0.0), float(api_row[2] or 0.0)
         ws_std = max(0.0, ws_sq - ws_m * ws_m) ** 0.5
         api_std = max(0.0, api_sq - api_m * api_m) ** 0.5
-        if ws_n >= MIN_PAIRS and api_n >= MIN_PAIRS and ws_std > 0:
+        if ws_n >= MIN_PAIRS and api_n >= MIN_PAIRS and ws_std > 0 and api_std > 0:
             b = api_std / ws_std
             res = (float(api_m - b * ws_m), float(b))
         else:
@@ -120,7 +120,8 @@ def player_values(
     where, args = "", ()
     if team_ids:
         ids = ",".join(str(int(t)) for t in team_ids)
-        where = f" AND coalesce(s.team_id, p.team_id) IN ({ids})"
+        # COALESCE kolon indeksini devre dışı bırakır. Eski NULL takım kayıtlarını da koru.
+        where = f" AND (s.team_id IN ({ids}) OR (s.team_id IS NULL AND p.team_id IN ({ids})))"
     a0, b0 = ws_to_api(conn, before_utc)
     rows = conn.execute(
         "SELECT s.player_id, coalesce(s.position, p.position), m.kickoff_utc, s.minutes,"
@@ -132,6 +133,7 @@ def player_values(
     ).fetchall()
     agg = defaultdict(lambda: np.zeros(4))  # agirlikli dakika, puan*dakika, puanli dakika, hucum
     pos_of: dict[int, str] = {}
+    latest_position = {}
     for pid, pos, ko, mins, rating, g, a, sot, pxg in rows:
         w = np.exp(-xi * (t0 - datetime.fromisoformat(ko)).days)
         v = agg[pid]
@@ -141,7 +143,9 @@ def player_values(
             v[2] += w * mins
         att_contrib = (0.5 * g + 0.5 * float(pxg) + a + 0.2 * sot) if pxg is not None else (g + a + 0.3 * sot)
         v[3] += w * att_contrib
-        if pos:
+        # SQL yürütme sırasından bağımsız olarak en son bilinen mevkiyi kullan.
+        if pos and (ko, pos) > latest_position.get(pid, ("", "")):
+            latest_position[pid] = (ko, pos)
             pos_of[pid] = pos
     # mevki ortalamalari (shrinkage hedefi)
     pr, pa = defaultdict(lambda: [0.0, 0.0]), defaultdict(lambda: [0.0, 0.0])
@@ -182,8 +186,9 @@ def _xis(conn, team_id: int, where: str, args: tuple):
         f" WHERE l.team_id = ? AND l.is_starter = 1 AND {where}"
         " UNION SELECT s.match_id, m.kickoff_utc, s.player_id, coalesce(s.position, p.position)"
         " FROM player_match_stats s JOIN matches m ON m.id = s.match_id JOIN players p ON p.id = s.player_id"
-        f" WHERE coalesce(s.team_id, p.team_id) = ? AND s.substitute = 0 AND s.minutes > 0 AND {where}",
-        (team_id, *args, team_id, *args),
+        " WHERE (s.team_id = ? OR (s.team_id IS NULL AND p.team_id = ?))"
+        f" AND s.substitute = 0 AND s.minutes > 0 AND {where}",
+        (team_id, *args, team_id, team_id, *args),
     ).fetchall()
     xis = defaultdict(dict)
     when = {}

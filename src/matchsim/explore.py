@@ -225,6 +225,7 @@ def fixtures(conn: sqlite3.Connection, f: Filter, when: str = "upcoming", limit:
     """Fikstur: yaklasan ('upcoming'), oynanmis ('played') ya da hepsi ('all'); takim ve ulke filtresi iki
     taraftan birine uyar. Maca kilitli tahmin varsa olasiliklariyla."""
     w, a = [], []
+    w.append("m.home_team_id<>m.away_team_id")
     if when == "upcoming":  # sonucu olmayan ve en fazla 3 saat once baslamis (oynanan mac da gorunur)
         w.append("m.home_goals IS NULL AND m.kickoff_utc >= ?")
         a.append((datetime.now(UTC) - timedelta(hours=3)).isoformat(timespec="seconds"))

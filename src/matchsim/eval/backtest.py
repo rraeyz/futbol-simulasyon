@@ -39,7 +39,7 @@ def run(
     rows = conn.execute(
         "SELECT home_team_id, away_team_id, home_goals, away_goals, neutral, kickoff_utc, competition, id,"
         " home_xg, away_xg, home_sot, away_sot, xg_source FROM matches WHERE home_goals IS NOT NULL"
-        " ORDER BY kickoff_utc"
+        " AND home_team_id<>away_team_id ORDER BY kickoff_utc"
     ).fetchall()
     # Elo: butun maclar sirayla; her macin ONCESINDEKI fark kaydedilir (sizinti yok)
     _, diffs = elo.run([(r[0], r[1], r[2], r[3], bool(r[4])) for r in rows])

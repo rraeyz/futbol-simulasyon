@@ -210,7 +210,8 @@ def test_whoscored_rating_converted_to_api_scale(conn):
     # yalniz WhoScored puani olan oyuncu API olceginde degerlendirilir
     conn.execute("UPDATE player_match_stats SET rating = NULL WHERE player_id = 110")
     v = player_value.player_values(conn, t)
-    assert v.r(110) > v.r(109) and v.r(110) < 8.5
+    assert player_value.ws_to_api(conn, t)[1] == 1.0  # kalan ortak API puanları sabit
+    assert v.r(110) > v.r(109) + 0.5 and v.r(110) < 8.5
     # ortak satir yoksa iki dagilim eslenir; hic WhoScored yoksa birim donusum
     assert player_value.ws_to_api(conn, "2025-01-01T00:00:00+00:00") == (0.0, 1.0)
 

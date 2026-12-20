@@ -484,6 +484,9 @@ def _store_fixture(
     is_nat = bool(parsed.get("is_national"))
     hid = _upsert_team(conn, parsed["home_name"], comp_id, parsed["country"], team_cache, is_national=is_nat)
     aid = _upsert_team(conn, parsed["away_name"], comp_id, parsed["country"], team_cache, is_national=is_nat)
+    if hid == aid:
+        out["eslesmeyen_takim"].extend([parsed["home_name"], parsed["away_name"]])
+        return
     if parsed.get("home_logo"):
         conn.execute(
             "UPDATE teams SET logo_url = coalesce(logo_url, ?) WHERE id = ?", (parsed["home_logo"], hid)

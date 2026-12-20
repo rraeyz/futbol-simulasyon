@@ -63,7 +63,8 @@ def _finished(conn, before: str, where: str = "1", args: tuple = ()):
         conn,
         "SELECT home_team_id, away_team_id, home_goals, away_goals, neutral, kickoff_utc, competition,"
         " home_xg, away_xg, home_sot, away_sot, xg_source"
-        f" FROM matches WHERE home_goals IS NOT NULL AND kickoff_utc < ? AND {where} ORDER BY kickoff_utc",
+        " FROM matches WHERE home_goals IS NOT NULL AND home_team_id<>away_team_id"
+        f" AND kickoff_utc < ? AND {where} ORDER BY kickoff_utc",
         (before, *args),
     )
 

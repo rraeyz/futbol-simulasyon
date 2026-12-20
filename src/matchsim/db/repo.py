@@ -43,6 +43,10 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
                     conn.execute("PRAGMA user_version = 4")
                 else:
                     migrate(conn)
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_pms_ws ON player_match_stats(rating_ws)"
+                    " WHERE rating_ws IS NOT NULL"
+                )
                 conn.commit()
             except sqlite3.OperationalError as exc:
                 msg = str(exc).lower()
