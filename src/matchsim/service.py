@@ -195,10 +195,15 @@ def _jsonable(x):
     return x
 
 
+def prediction_matrix(p: Prediction):
+    sd_h, sd_a = analytic.tier_lambda_sd(p.tiers, p.method)
+    matrix = analytic.score_matrix_uncertain(p.lambda_home, p.lambda_away, p.rho, sd_h, sd_a)
+    return calibration.apply(matrix), sd_h, sd_a
+
+
 def analyse(p: Prediction, match_type: str) -> dict:
     """Analitik sonuc (aninda): kademe belirsizligi entegre skor matrisi, tum pazarlar, IY/MS, eleme."""
-    sd_h, sd_a = analytic.tier_lambda_sd(p.tiers, p.method)
-    m = calibration.apply(analytic.score_matrix_uncertain(p.lambda_home, p.lambda_away, p.rho, sd_h, sd_a))
+    m, sd_h, sd_a = prediction_matrix(p)
     out = {
         "markets": analytic.markets(m),
         "ht_ft": analytic.ht_ft(p.lambda_home, p.lambda_away),
@@ -790,11 +795,7 @@ def coupon_candidates(
             or (mb.get("max_gap_pp") is not None and float(mb["max_gap_pp"]) >= 15.0)
         ):
             continue
-        sd_h, sd_a = analytic.tier_lambda_sd(p.tiers, p.method)
-        mat = calibration.apply(
-            analytic.score_matrix_uncertain(p.lambda_home, p.lambda_away, p.rho, sd_h, sd_a)
-        )
-        k = analytic.markets(mat)
+        k = analytic.markets(prediction_matrix(p)[0])
         is_cup = m["competition"] in DOMESTIC_CUP_IDS
         cup_mult = 0.90 if is_cup else 1.0
         t_mult = tier_weights.get(tier, 0.95)
@@ -1085,7 +1086,8 @@ def refresh_predictions(conn: sqlite3.Connection, hours: int = 48, *, match_id: 
         if conn.execute("SELECT 1 FROM predictions WHERE match_id=? AND locked=1", (m["id"],)).fetchone():
             continue
         p, lu = predict_full(conn, m["home_team_id"], m["away_team_id"], m["kickoff_utc"], match_id=m["id"])
-        k = analyse(p, "league")["markets"]
+        kind = match_kind(m["competition"], m["round"])
+        k = analytic.markets(prediction_matrix(p)[0])
         now = datetime.now(UTC).isoformat(timespec="seconds")
         if now >= m["kickoff_utc"]:
             continue
@@ -1119,7 +1121,7 @@ def refresh_predictions(conn: sqlite3.Connection, hours: int = 48, *, match_id: 
                 " match_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (*values, m["id"]),
             )
-        signature = _match_fingerprint(conn, m["id"], m["kickoff_utc"], "league", p, lu)
+        signature = _match_fingerprint(conn, m["id"], m["kickoff_utc"], kind, p, lu)
         prev = conn.execute(
             "SELECT signature,p_home,p_draw,p_away FROM forecast_history WHERE match_id=?"
             " ORDER BY id DESC LIMIT 1",

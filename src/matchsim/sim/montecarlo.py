@@ -89,16 +89,19 @@ def _play(lh, la, n, rng, effects, minutes, cfg):
 
 
 def to_matrix(hg: np.ndarray, ag: np.ndarray, max_goals: int = 10) -> np.ndarray:
-    m = np.zeros((max_goals + 1, max_goals + 1))
-    np.add.at(m, (np.minimum(hg, max_goals), np.minimum(ag, max_goals)), 1)
-    return m / len(hg)
+    size = max_goals + 1
+    index = np.minimum(hg, max_goals).astype(np.intp) * size + np.minimum(ag, max_goals)
+    return np.bincount(index, minlength=size * size).reshape(size, size) / len(hg)
 
 
 def chunks(lh, la, n, seed, effects=DEFAULT, parts=10):
     """Ilerleme gostergesi icin parca parca simulasyon; her parca ayri tohumla tekrarlanabilir."""
-    size = n // parts
+    if n <= 0 or parts <= 0:
+        raise ValueError("Simülasyon ve parça sayıları pozitif olmalı.")
+    parts = min(parts, n)
+    size, extra = divmod(n, parts)
     for i in range(parts):
-        yield i + 1, parts, simulate(lh, la, size, seed + i, effects)
+        yield i + 1, parts, simulate(lh, la, size + int(i < extra), seed + i, effects)
 
 
 def _play_rem(

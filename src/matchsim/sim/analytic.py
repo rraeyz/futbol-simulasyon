@@ -1,10 +1,7 @@
 """Analitik mod: lambda'lardan Dixon-Coles skor matrisi (0-10 x 0-10) ve tum pazarlar."""
 
 import numpy as np
-from scipy.special import gammaln
-from scipy.stats import poisson
-
-from matchsim.model.dixon_coles import tau
+from scipy.special import gammaln, xlogy
 
 MAX_GOALS = 10
 GOALS = np.arange(MAX_GOALS + 1)
@@ -34,9 +31,15 @@ def _apply_draw_k(m: np.ndarray, k: float) -> np.ndarray:
 
 
 def score_matrix(lh: float, la: float, rho: float = 0.0) -> np.ndarray:
-    m = np.outer(poisson.pmf(GOALS, lh), poisson.pmf(GOALS, la))
-    x, y = np.meshgrid(GOALS, GOALS, indexing="ij")
-    m *= tau(x, y, np.full_like(m, lh), np.full_like(m, la), rho)
+    # Poisson log PMF. xlogy(0, 0) = 0, sıfır gol beklentisi de geçerli.
+    home = np.exp(xlogy(GOALS, lh) - _LOG_FACT - lh)
+    away = np.exp(xlogy(GOALS, la) - _LOG_FACT - la)
+    m = np.outer(home, away)
+    if rho:
+        m[0, 0] *= max(1 - lh * la * rho, 0)
+        m[0, 1] *= max(1 + lh * rho, 0)
+        m[1, 0] *= max(1 + la * rho, 0)
+        m[1, 1] *= max(1 - rho, 0)
     return m / m.sum()
 
 
