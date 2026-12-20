@@ -66,6 +66,12 @@ if active_section == _KP_SECTIONS[0]:
         key="kp_max_same",
         help="Aynı pazar türünün bir kuponda art arda yığılmasını engeller (varsayılan 1).",
     )
+    league_limit = st.selectbox(
+        "Aynı ligden en fazla",
+        [None, 1, 2, 3],
+        format_func=lambda v: "Sınırsız" if v is None else str(v),
+        key="kp_league_cap",
+    )
     kp_cats = st.pills(
         "Dahil edilecek pazarlar (Çifte şans ve 1.5 Üst / 3.5 Alt varsayılan olarak kapalıdır)",
         list(service.COUPON_MARKET_CATEGORIES),
@@ -117,7 +123,25 @@ if active_section == _KP_SECTIONS[0]:
     )
     cname = n_col.text_input("Kupon adı (isteğe bağlı)", placeholder="Örn. Hafta sonu dengeli 3'lü")
 
-    if st.button("🎯 Kupon oluştur", type="primary", key="kp_run"):
+    filters = (
+        sel,
+        days,
+        picks,
+        max_same,
+        league_limit,
+        tuple(kp_cats),
+        exclude_unc,
+        exclude_cups,
+        risk,
+        band,
+        mode,
+    )
+    if st.session_state.get("kp_filters") != filters:
+        st.session_state.pop("kp_generated", None)
+    if not kp_cats:
+        st.info("En az bir pazar seç.")
+    if st.button("🎯 Kupon oluştur", type="primary", key="kp_run", disabled=not kp_cats):
+        st.session_state["kp_filters"] = filters
         seed = None
         if mode == "Rastgele":
             seed = st.session_state["kp_seed"] = st.session_state.get("kp_seed", 0) + 1
@@ -143,9 +167,10 @@ if active_section == _KP_SECTIONS[0]:
             tuple(kp_cats) if kp_cats else service.DEFAULT_COUPON_CATEGORIES,
         )
         st.session_state["kp_generated"] = service.pick_coupon(
-            cands, picks, seed, max_same_market=max_same
+            cands, picks, seed, max_same_market=max_same, max_same_league=league_limit
         )
         st.session_state.pop("kp_ai_review", None)
+        st.session_state.pop("kp_saved_id", None)
 
     gen = st.session_state.get("kp_generated")
     if gen:
@@ -155,7 +180,23 @@ if active_section == _KP_SECTIONS[0]:
                 "kupa/belirsizlik filtresini gevşetmeyi veya aralığı genişletmeyi deneyin."
             )
         else:
-            for c in gen["picks"]:
+            legs = gen["picks"]
+            if len(legs) < picks:
+                st.warning(f"{picks} maç istedin. Pazar ve lig sınırlarıyla {len(legs)} maç seçilebildi.")
+            cols = st.columns(3)
+            cols[0].html(ui.stat_card("Maç", len(legs), f"{len({c['competition'] for c in legs})} lig"))
+            cols[1].html(ui.stat_card("Hepsi", ui.pct(gen["p"]), "Bağımsızlık varsayımı"))
+            cols[2].html(ui.stat_card("En az bir hata", ui.pct(1 - gen["p"]), "Model tahmini"))
+            with st.expander("Bir maçı çıkarırsam ne değişir?"):
+                st.caption(
+                    "Kalan maçlar ilişkiliyse birleşik olasılık yanıltıcı olabilir."
+                )
+                if len(legs) == 1:
+                    st.caption("Tek maç seçildi.")
+                else:
+                    for leg in sorted(legs, key=lambda x: x["p"]):
+                        st.write(f"{leg['home']} – {leg['away']} hariç · **{ui.pct(gen['p'] / leg['p'])}**")
+            for c in legs:
                 tier = c.get("tier", "C")
                 unc_tag = " · ⚠️ yüksek belirsizlik" if c.get("high_uncertainty") else ""
                 hyb_tag = " · piyasa hibrit" if c.get("market_applied") else ""
@@ -178,7 +219,19 @@ if active_section == _KP_SECTIONS[0]:
                 f"adil bileşik oran {ui.odds(gen['p'])} · taranan aday maç: {gen['candidates']}"
             )
             a1, a2 = st.columns(2)
-            if a1.button("💾 Kuponu kaydet", type="primary", key="kp_save", width="stretch"):
+            expired = any(datetime.fromisoformat(c["kickoff_utc"]) <= datetime.now(UTC) for c in legs)
+            saved = st.session_state.get("kp_saved_id")
+            if expired:
+                st.warning("Maçlardan biri başladı. Güncel fikstürden yeniden oluştur.")
+            if saved:
+                st.success(f"Kupon #{saved} kaydedildi.")
+            if a1.button(
+                "💾 Kuponu kaydet",
+                type="primary",
+                key="kp_save",
+                width="stretch",
+                disabled=bool(expired or saved),
+            ):
                 ai_txt = (st.session_state.get("kp_ai_review") or {}).get("text")
                 cid = coupon_mod.save_coupon(
                     conn,
@@ -188,7 +241,8 @@ if active_section == _KP_SECTIONS[0]:
                     source="auto",
                     ai_review=ai_txt,
                 )
-                st.success(f"Kupon #{cid} kaydedildi! 'Kayıtlı kuponlarım' sekmesinden takip edebilirsiniz.")
+                st.session_state["kp_saved_id"] = cid
+                st.rerun()
             if a2.button("🤖 Yapay zeka ile incele", key="kp_ai_btn", width="stretch"):
                 with st.spinner("Kupon analiz ediliyor…"):
                     rel = coupon_mod.market_reliability(conn)
@@ -200,8 +254,7 @@ if active_section == _KP_SECTIONS[0]:
                 with st.container(border=True):
                     st.markdown(ai_rev["text"])
                     st.caption(
-                        f"Kaynak: {ai_rev['source']}"
-                        + (f" · {ai_rev['note']}" if ai_rev.get("note") else "")
+                        f"Kaynak: {ai_rev['source']}" + (f" · {ai_rev['note']}" if ai_rev.get("note") else "")
                     )
 
     # Kenar cubugunda (manuel) biriktirilmis kupon varsa buradan da kaydedilebilsin
@@ -227,7 +280,10 @@ if active_section == _KP_SECTIONS[0]:
                 }
             )
             st.caption(f"• {lbl}: **{pick_txt}** · {ui.pct(v['p'])}")
-        if st.button("💾 Manuel kuponu kaydet", key="kp_save_manual"):
+        conflict = any(not 0 < v["p"] <= 1 for v in m_legs)
+        if conflict:
+            st.warning("Çelişen seçimleri maç sayfasından düzelt.")
+        if st.button("💾 Manuel kuponu kaydet", key="kp_save_manual", disabled=conflict):
             cid = coupon_mod.save_coupon(conn, m_legs, name="Manuel kupon", source="manual")
             st.session_state.pop("coupon", None)
             st.success(f"Manuel kupon #{cid} kaydedildi.")
@@ -354,7 +410,8 @@ elif active_section == _KP_SECTIONS[2]:
 
     st.subheader("Pazar grubu bazlı öz-öğrenme güvenilirliği")
     st.caption(
-        "Model, sonuçlanan kupon ayakları (2× ağırlık) ve bitmiş maç tahminlerinden her pazar grubunun "
+        "Maç öncesi benzersiz seçimler (2×) ve kilitli tahminler (1×) kullanılır. Brier düşükse hata azdır. "
+        "Her pazarın "
         "gerçekleşen tutma oranını beklenen olasılıkla kıyaslar. Aşırı iyimser kalan pazarların ağırlığı "
         "otomatik düşürülür (< 1,00), istikrarlı tutan pazarlar öne çıkarılır (> 1,00)."
     )
@@ -364,6 +421,7 @@ elif active_section == _KP_SECTIONS[2]:
             {
                 "Pazar grubu": mg,
                 "Örnek sayısı": info["n"],
+                "Brier": info["brier"],
                 "Model tahmini": ui.pct(info["avg_pred"]),
                 "Gerçekleşen": ui.pct(info["hit_rate"]),
                 "Fark": f"{info['gap'] * 100:+.1f} puan".replace(".", ","),
@@ -384,6 +442,7 @@ elif active_section == _KP_SECTIONS[2]:
                 {
                     "Kademe": f"Kademe {tk}",
                     "Örnek sayısı": info["n"],
+                    "Brier": info["brier"],
                     "Model tahmini": ui.pct(info["avg_pred"]),
                     "Gerçekleşen": ui.pct(info["hit_rate"]),
                     "Öz-öğrenme ağırlığı": f"{info['weight']:.2f}×".replace(".", ","),

@@ -8,8 +8,8 @@ import numpy as np
 import streamlit as st
 import ui
 
+from matchsim import config, explore, preview, service
 from matchsim import coupons as coupon_mod
-from matchsim import explore, preview, service
 
 # risk duzeyi -> secim basina olasilik araligi (ana pazarlar MS / 2.5 / KG icin gercekci araliklar)
 RISK = {
@@ -42,15 +42,20 @@ COUPON_GROUPS = {
 }
 
 
-@st.cache_data(ttl=900, show_spinner="Yaklaşan maçlar hesaplanıyor…")
-def _candidates(
-    _conn,
-    days: int,
-    band: tuple[float, float],
-    ids: tuple[int, ...],
-    exclude_uncertain: bool,
-    allowed_categories: tuple[str, ...] | None = None,
-) -> list[dict]:
+def _candidates(_conn, days, band, ids, exclude_uncertain, allowed_categories=None):
+    stamp = (
+        str(config.DB_PATH),
+        _conn.total_changes,
+        _conn.execute("PRAGMA data_version").fetchone()[0],
+        _conn.execute("SELECT max(id) FROM forecast_history").fetchone()[0],
+    )
+    candidates = _cached_candidates(_conn, days, band, ids, exclude_uncertain, allowed_categories, stamp)
+    now = datetime.now(UTC)
+    return [c for c in candidates if datetime.fromisoformat(c["kickoff_utc"]) > now]
+
+
+@st.cache_data(ttl=180, max_entries=32, show_spinner="Yaklaşan maçlar hesaplanıyor…")
+def _cached_candidates(_conn, days, band, ids, exclude_uncertain, allowed_categories, stamp):
     return service.coupon_candidates(
         _conn,
         days,
@@ -162,6 +167,9 @@ def coupon_suggestion(conn, fx) -> None:
                 "artırmayı veya yüksek belirsizlik filtresini gevşetmeyi deneyin."
             )
             return
+        if len(res["picks"]) < picks:
+            st.caption("Pazar sınırları veya filtreler nedeniyle daha az maç seçildi.")
+        st.caption("Birleşik olasılık, farklı maçların bağımsız olduğu varsayımıyla hesaplanır.")
         for c in res["picks"]:
             tier = c.get("tier", "C")
             unc_tag = " · ⚠️ yüksek belirsizlik" if c.get("high_uncertainty") else ""

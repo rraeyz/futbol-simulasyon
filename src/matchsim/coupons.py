@@ -17,7 +17,9 @@ OU_RE = re.compile(r"^(\d+(?:[.,]\d+)?)\s*(Üst|Ust|Alt)$", re.IGNORECASE)
 
 def market_group(pick: str) -> str:
     """Secim metninden pazar grubunu cikarir."""
-    p = (pick or "").strip()
+    p = (pick or "").strip().replace("Çifte şans ", "Çifte Şans ")
+    if ", " in p:
+        return "Aynı maç birleşik"
     if p in ("MS 1", "MS X", "MS 2"):
         return "Maç sonucu"
     if p in ("1X", "X2", "12") or p.startswith("Çifte Şans"):
@@ -33,7 +35,10 @@ def market_group(pick: str) -> str:
 
 def evaluate_pick(pick: str, home_goals: int, away_goals: int) -> bool | None:
     """Bitmis mac skoru icin secimin tutup tutmadigini (True/False) dondurur; taninmazsa None."""
-    p = (pick or "").strip()
+    p = (pick or "").strip().replace("Çifte şans ", "Çifte Şans ")
+    if ", " in p:
+        outcomes = [evaluate_pick(part, home_goals, away_goals) for part in p.split(", ")]
+        return None if None in outcomes else all(outcomes)
     hg, ag = int(home_goals), int(away_goals)
     tot = hg + ag
     if p == "MS 1":
@@ -75,7 +80,12 @@ def save_coupon(
     """Kuponu ve tum ayaklarini SQLite'a kaydeder; yeni coupon_id dondurur."""
     if not legs:
         raise ValueError("Kupon en az 1 ayak icermelidir.")
-    probs = [max(1e-6, min(1.0, float(x.get("prob") if "prob" in x else x.get("p", 0.5)))) for x in legs]
+    ids = [leg["match_id"] for leg in legs if leg.get("match_id") is not None]
+    if len(ids) != len(set(ids)):
+        raise ValueError("Aynı maç kupona iki kez eklenemez.")
+    probs = [float(leg.get("prob", leg.get("p", 0))) for leg in legs]
+    if not all(0 < prob <= 1 for prob in probs):
+        raise ValueError("Geçersiz veya çelişen seçim var.")
     combined = float(np.prod(probs))
     fair_odds = (1.0 / combined) if combined > 1e-6 else None
     now = datetime.now(UTC).isoformat(timespec="seconds")
@@ -129,7 +139,8 @@ def settle_coupons(conn: sqlite3.Connection) -> dict[str, int]:
         "SELECT cl.id, cl.coupon_id, cl.pick, m.home_goals, m.away_goals"
         " FROM coupon_legs cl"
         " JOIN matches m ON m.id = cl.match_id"
-        " WHERE cl.outcome = 'pending' AND m.home_goals IS NOT NULL AND m.away_goals IS NOT NULL"
+        " WHERE cl.outcome = 'pending' AND m.status='FT'"
+        " AND m.home_goals IS NOT NULL AND m.away_goals IS NOT NULL"
     ).fetchall()
     settled_legs = 0
     touched_coupons: set[int] = set()
@@ -152,9 +163,7 @@ def settle_coupons(conn: sqlite3.Connection) -> dict[str, int]:
     } | touched_coupons
     settled_coupons = 0
     for cid in pending_cids:
-        outs = [
-            r[0] for r in conn.execute("SELECT outcome FROM coupon_legs WHERE coupon_id = ?", (cid,))
-        ]
+        outs = [r[0] for r in conn.execute("SELECT outcome FROM coupon_legs WHERE coupon_id = ?", (cid,))]
         if not outs:
             continue
         if any(o == "lost" for o in outs):
@@ -212,18 +221,28 @@ def market_reliability(conn: sqlite3.Connection) -> dict:
     by_tier: dict[str, dict[str, float]] = {}
 
     def _acc(bucket: dict, key: str, pred_p: float, hit: bool, weight: float = 1.0) -> None:
-        st = bucket.setdefault(key, {"n": 0.0, "hits": 0.0, "pred_sum": 0.0})
+        st = bucket.setdefault(key, {"n": 0.0, "hits": 0.0, "pred_sum": 0.0, "count": 0, "squared": 0.0})
         st["n"] += weight
+        st["count"] += 1
+        st["squared"] += weight * (float(pred_p) - int(hit)) ** 2
         st["hits"] += weight if hit else 0.0
         st["pred_sum"] += weight * float(pred_p)
 
     # 1) Sonuclanan kupon ayaklari (dogrudan kullanici kupon deneyimi: 2x agirlik)
     leg_rows = conn.execute(
-        "SELECT market_group, prob, data_tier, outcome FROM coupon_legs WHERE outcome IN ('won', 'lost')"
+        "SELECT l.match_id,l.pick,l.prob,l.data_tier,l.outcome FROM coupon_legs l"
+        " JOIN coupons c ON c.id=l.coupon_id JOIN matches m ON m.id=l.match_id"
+        " WHERE l.outcome IN ('won','lost') AND m.status='FT' AND c.created_at_utc<m.kickoff_utc"
+        " AND m.home_team_id<>m.away_team_id ORDER BY l.id DESC"
     ).fetchall()
+    seen_legs = set()
     for r in leg_rows:
+        key = (r["match_id"], r["pick"].replace("Çifte şans ", "Çifte Şans "))
+        if key in seen_legs:
+            continue
+        seen_legs.add(key)
         hit = r["outcome"] == "won"
-        _acc(by_market, r["market_group"] or "Diğer", float(r["prob"]), hit, weight=2.0)
+        _acc(by_market, market_group(r["pick"]), float(r["prob"]), hit, weight=2.0)
         if r["data_tier"]:
             _acc(by_tier, str(r["data_tier"]), float(r["prob"]), hit, weight=2.0)
 
@@ -232,7 +251,8 @@ def market_reliability(conn: sqlite3.Connection) -> dict:
         "SELECT p.match_id, p.p_home, p.p_draw, p.p_away, p.p_over25, p.p_btts, p.data_tier,"
         " m.home_goals, m.away_goals, m.competition"
         " FROM predictions p JOIN matches m ON m.id = p.match_id"
-        " WHERE m.home_goals IS NOT NULL AND m.away_goals IS NOT NULL"
+        " WHERE m.home_goals IS NOT NULL AND m.away_goals IS NOT NULL AND m.status='FT'"
+        " AND p.locked=1 AND p.created_at_utc<m.kickoff_utc AND m.home_team_id<>m.away_team_id"
         " ORDER BY p.id DESC"
     ).fetchall()
     seen_m: set[int] = set()
@@ -293,11 +313,12 @@ def market_reliability(conn: sqlite3.Connection) -> dict:
             hit_rate = st["hits"] / n
             avg_pred = st["pred_sum"] / n
             gap = hit_rate - avg_pred  # pozitif = modelden iyi tutuyor, negatif = asiri iyimser
-            # Daraltilmis (shrinkage) oz-ogrenme agirligi: en az 15 gozlemde tam etki
-            conf = min(1.0, n / 25.0)
+            # Daraltilmis (shrinkage) oz-ogrenme agirligi: 25 gözlemde tam etki
+            conf = min(1.0, st["count"] / 25.0)
             mult = float(np.clip(1.0 + conf * gap * 0.85, 0.72, 1.12))
             out[k] = {
-                "n": int(round(n)),
+                "n": int(st["count"]),
+                "brier": round(st["squared"] / n, 5),
                 "hit_rate": round(hit_rate, 4),
                 "avg_pred": round(avg_pred, 4),
                 "gap": round(gap, 4),
@@ -316,8 +337,65 @@ def market_reliability(conn: sqlite3.Connection) -> dict:
         "markets": _finalize(by_market),
         "tiers": _finalize(by_tier),
         "coupons": c_stats,
-        "settled_legs": len(leg_rows),
+        "settled_legs": len(seen_legs),
         "finished_predictions": len(seen_m),
         "league_acc": (league_hit / league_n) if league_n else None,
         "cup_acc": (cup_hit / cup_n) if cup_n else None,
+    }
+
+
+def select_picks(candidates, picks, seed, max_same_market, max_same_league):
+    """Lig sırasıyla ilerle. Her pazar sayımı için en iyi kısmi kuponu sakla."""
+    from collections import Counter
+    from itertools import groupby
+
+    limit = max_same_market or picks
+    per_league = max_same_league or picks
+    rng = np.random.default_rng(seed) if seed is not None else None
+    matches = {}
+    for c in candidates:
+        if c["options"]:
+            matches.setdefault(c["match_id"], c)
+
+    def league(c):
+        return str(c.get("competition") or c.get("league") or "")
+
+    groups = sorted({market_group(o[0]) for c in matches.values() for o in c["options"]})
+    states = {((0,) * len(groups), 0): (0.0, [])}
+    ranked = sorted(matches.values(), key=lambda c: (league(c), -max(o[1] for o in c["options"])))
+    for _, batch in groupby(ranked, key=league):
+        compressed = {}
+        for (counts, _used), entry in states.items():
+            key = (counts, 0)
+            if key not in compressed or compressed[key][0] < entry[0]:
+                compressed[key] = entry
+        states = compressed
+        for match in batch:
+            best = {}
+            for opt in match["options"]:
+                idx = groups.index(market_group(opt[0]))
+                weight = float(opt[2] if len(opt) > 2 else opt[1])
+                score = float(np.log(max(weight, 1e-10)))
+                if rng is not None:
+                    score += float(rng.gumbel())
+                if idx not in best or best[idx][0] < score:
+                    best[idx] = (score, opt)
+            for (counts, used), (total, chosen) in list(states.items()):
+                if used >= per_league or len(chosen) >= picks:
+                    continue
+                for idx, (score, opt) in best.items():
+                    if counts[idx] >= limit:
+                        continue
+                    key = (counts[:idx] + (counts[idx] + 1,) + counts[idx + 1 :], used + 1)
+                    if key in states and states[key][0] >= total + score:
+                        continue
+                    pick = {k: v for k, v in match.items() if k != "options"}
+                    pick.update(pick=opt[0], p=round(float(opt[1]), 6))
+                    states[key] = (total + score, chosen + [pick])
+    _, chosen = max(states.values(), key=lambda item: (len(item[1]), item[0]))
+    return {
+        "picks": sorted(chosen, key=lambda c: c["kickoff_utc"]),
+        "p": float(np.prod([c["p"] for c in chosen])) if chosen else 0.0,
+        "candidates": len(matches),
+        "market_counts": dict(Counter(c["pick"] for c in chosen)),
     }

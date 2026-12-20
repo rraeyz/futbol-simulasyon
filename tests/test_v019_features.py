@@ -270,6 +270,8 @@ def test_coupons_save_settle_and_reliability(conn):
         [{"match_id": 101, "home": "AwayFC", "away": "ThirdFC", "pick": "KG Var", "p": 0.60, "tier": "C"}],
         name="Yatan kupon",
     )
+    # Maç öncesinde oluşturulmuş örnek kuponlar.
+    conn.execute("UPDATE coupons SET created_at_utc='2026-12-18'")
     rep = coupons.settle_coupons(conn)
     assert rep["settled_legs"] == 3
     assert rep["settled_coupons"] == 2

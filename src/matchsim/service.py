@@ -791,7 +791,8 @@ def coupon_candidates(
         # Piyasa hibrit kalibrasyonu uygulanmamis yuksek belirsizlikli maclari disla;
         # piyasa uygulanmissa bile saf modelle piyasa arasinda >=15 puan ucurum varsa uyar/disla
         if exclude_uncertain and (
-            (high_unc and not mb.get("applied"))
+            tier == "M"
+            or (high_unc and not mb.get("applied"))
             or (mb.get("max_gap_pp") is not None and float(mb["max_gap_pp"]) >= 15.0)
         ):
             continue
@@ -840,58 +841,12 @@ def pick_coupon(
     picks: int = 3,
     seed: int | None = None,
     max_same_market: int = 2,
+    *,
+    max_same_league: int | None = None,
 ) -> dict:
-    """Her mactan en fazla bir secenek; ayni pazar en fazla max_same_market kez secilir (cesitlilik).
+    from matchsim.coupons import select_picks
 
-    seed None: oz-ogrenme guvenilirlik puani en yuksek secenekler. seed verilirse aralik icinden
-    guvenilirlik agirlikli rastgele secim yapar.
-    """
-    cap = max(1, int(max_same_market)) if max_same_market else picks
-    counts: dict[str, int] = {}
-    chosen = []
-
-    def _opt_score(o: tuple) -> float:
-        return float(o[2]) if len(o) >= 3 else float(o[1])
-
-    if seed is None:
-        ordered = sorted(cands, key=lambda c: -max(_opt_score(o) for o in c["options"]))
-        for c in ordered:
-            if len(chosen) >= picks:
-                break
-            opts = sorted(c["options"], key=lambda o: -_opt_score(o))
-            pick = next((o for o in opts if counts.get(o[0], 0) < cap), None)
-            if pick is None:
-                continue
-            counts[pick[0]] = counts.get(pick[0], 0) + 1
-            chosen.append({**c, "pick": pick})
-    else:
-        rng = np.random.default_rng(seed)
-        weights = np.array([max(0.05, max(_opt_score(o) for o in c["options"])) for c in cands], dtype=float)
-        probs = weights / weights.sum() if len(cands) and weights.sum() > 0 else None
-        order = rng.choice(len(cands), size=len(cands), replace=False, p=probs) if probs is not None else []
-        for i in order:
-            if len(chosen) >= picks:
-                break
-            c = cands[int(i)]
-            avail = [o for o in c["options"] if counts.get(o[0], 0) < cap]
-            if not avail:
-                continue
-            ow = np.array([max(0.05, _opt_score(o)) for o in avail], dtype=float)
-            pick = avail[int(rng.choice(len(avail), p=ow / ow.sum()))]
-            counts[pick[0]] = counts.get(pick[0], 0) + 1
-            chosen.append({**c, "pick": pick})
-    out = [
-        {k: v for k, v in c.items() if k != "options"}
-        | {"pick": c["pick"][0], "p": round(float(c["pick"][1]), 6)}
-        for c in chosen
-    ]
-    total = float(np.prod([c["p"] for c in out])) if out else 0.0
-    return {
-        "picks": sorted(out, key=lambda c: c["kickoff_utc"]),
-        "p": total,
-        "candidates": len(cands),
-        "market_counts": counts,
-    }
+    return select_picks(cands, picks, seed, max_same_market, max_same_league)
 
 
 def coupon_match_key(res: dict) -> str | int:
