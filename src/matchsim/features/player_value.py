@@ -45,6 +45,7 @@ class Values:
 
 
 MIN_PAIRS = 100  # iki puanin birlikte oldugu oyuncu-mac sayisi; altinda dagilim eslenir
+_WS_CACHE: dict[tuple, tuple[float, float]] = {}
 
 
 def ws_to_api(conn: sqlite3.Connection, before_utc: str | None = None) -> tuple[float, float]:
@@ -53,9 +54,27 @@ def ws_to_api(conn: sqlite3.Connection, before_utc: str | None = None) -> tuple[
     Iki puanin birlikte oldugu satir yeterliyse dogrusal regresyon; degilse iki dagilimin ortalama ve
     standart sapmasi eslenir; o da yoksa birim donusum. Yalnizca mactan onceki satirlar (sizinti yok).
     """
+    ver = (conn.execute("PRAGMA data_version").fetchone()[0], conn.total_changes)
+    ckey = (id(conn), ver, before_utc)
+    hit = _WS_CACHE.get(ckey)
+    if hit is not None:
+        return hit
+
+    # Hizli kisa devre: veritabaninda hic WhoScored puani yoksa 1M+ satiri bosuna tarama
+    has_ws = conn.execute(
+        "SELECT 1 FROM player_match_stats WHERE rating_ws IS NOT NULL LIMIT 1"
+    ).fetchone()
+    if has_ws is None:
+        res = (0.0, 1.0)
+        if len(_WS_CACHE) > 64:
+            _WS_CACHE.clear()
+        _WS_CACHE[ckey] = res
+        return res
+
     cut = " AND m.kickoff_utc < ?" if before_utc else ""
     args = (before_utc,) if before_utc else ()
-    base = " FROM player_match_stats s JOIN matches m ON m.id = s.match_id WHERE s.minutes >= 30" + cut
+    join_m = " JOIN matches m ON m.id = s.match_id" if before_utc else ""
+    base = f" FROM player_match_stats s{join_m} WHERE s.minutes >= 30" + cut
     pairs = np.array(
         conn.execute(
             f"SELECT s.rating_ws, s.rating{base} AND s.rating IS NOT NULL AND s.rating_ws IS NOT NULL", args
@@ -64,13 +83,31 @@ def ws_to_api(conn: sqlite3.Connection, before_utc: str | None = None) -> tuple[
     ).reshape(-1, 2)
     if len(pairs) >= MIN_PAIRS and pairs[:, 0].std() > 0:
         b, a = np.polyfit(pairs[:, 0], pairs[:, 1], 1)
-        return float(a), float(b)
-    ws = np.array([r[0] for r in conn.execute(f"SELECT s.rating_ws{base} AND s.rating_ws IS NOT NULL", args)])
-    api = np.array([r[0] for r in conn.execute(f"SELECT s.rating{base} AND s.rating IS NOT NULL", args)])
-    if len(ws) >= MIN_PAIRS and len(api) >= MIN_PAIRS and ws.std() > 0:
-        b = api.std() / ws.std()
-        return float(api.mean() - b * ws.mean()), float(b)
-    return 0.0, 1.0
+        res = (float(a), float(b))
+    else:
+        ws_row = conn.execute(
+            f"SELECT count(*), avg(s.rating_ws), avg(s.rating_ws * s.rating_ws){base}"
+            " AND s.rating_ws IS NOT NULL",
+            args,
+        ).fetchone()
+        api_row = conn.execute(
+            f"SELECT count(*), avg(s.rating), avg(s.rating * s.rating){base}"
+            " AND s.rating IS NOT NULL",
+            args,
+        ).fetchone()
+        ws_n, ws_m, ws_sq = int(ws_row[0] or 0), float(ws_row[1] or 0.0), float(ws_row[2] or 0.0)
+        api_n, api_m, api_sq = int(api_row[0] or 0), float(api_row[1] or 0.0), float(api_row[2] or 0.0)
+        ws_std = max(0.0, ws_sq - ws_m * ws_m) ** 0.5
+        api_std = max(0.0, api_sq - api_m * api_m) ** 0.5
+        if ws_n >= MIN_PAIRS and api_n >= MIN_PAIRS and ws_std > 0:
+            b = api_std / ws_std
+            res = (float(api_m - b * ws_m), float(b))
+        else:
+            res = (0.0, 1.0)
+    if len(_WS_CACHE) > 64:
+        _WS_CACHE.clear()
+    _WS_CACHE[ckey] = res
+    return res
 
 
 def player_values(

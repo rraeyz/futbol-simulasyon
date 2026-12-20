@@ -12,16 +12,29 @@ from matchsim.features import player_value
 conn = ui.conn()
 ui.css()
 
+@st.cache_data(ttl=300, show_spinner="Oyuncu listesi hazırlanıyor…")
+def _load_all_players(_conn, _db_ver: int) -> list[dict]:
+    rows = _conn.execute(
+        "SELECT p.id, p.name, p.position, t.id AS team_id, t.name AS team, sum(s.minutes) AS minutes,"
+        " sum(coalesce(s.goals, 0) + coalesce(s.assists, 0)) AS ga,"
+        " max(CASE WHEN s.rating IS NOT NULL OR s.rating_ws IS NOT NULL THEN 1 ELSE 0 END) AS has_rating"
+        " FROM players p JOIN player_match_stats s ON s.player_id = p.id"
+        " LEFT JOIN teams t ON t.id = coalesce(p.team_id, s.team_id)"
+        " WHERE s.minutes > 0 GROUP BY p.id ORDER BY minutes DESC"
+    ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["_nn"] = aliases.normalize(d["name"] or "")
+        d["_nt"] = aliases.normalize(d["team"] or "")
+        out.append(d)
+    return out
+
+
 st.title("🏃 Oyuncu profili")
 a, b = player_value.ws_to_api(conn)
-all_players = conn.execute(
-    "SELECT p.id, p.name, p.position, t.id AS team_id, t.name AS team, sum(s.minutes) AS minutes,"
-    " sum(coalesce(s.goals, 0) + coalesce(s.assists, 0)) AS ga,"
-    " max(CASE WHEN s.rating IS NOT NULL OR s.rating_ws IS NOT NULL THEN 1 ELSE 0 END) AS has_rating"
-    " FROM players p JOIN player_match_stats s ON s.player_id = p.id"
-    " LEFT JOIN teams t ON t.id = coalesce(s.team_id, p.team_id)"
-    " WHERE s.minutes > 0 GROUP BY p.id ORDER BY minutes DESC"
-).fetchall()
+_db_ver = int(conn.execute("PRAGMA data_version").fetchone()[0])
+all_players = _load_all_players(conn, _db_ver)
 if not all_players:
     st.info(
         "Henüz oyuncu istatistiği yok. Oyuncu verileri kadro kaynaklarından (API-Football, ESPN, "
@@ -50,20 +63,15 @@ def _label(r) -> str:
 
 pid: int | None = None
 if search_norm:
-    matches = [
-        r
-        for r in all_players
-        if search_norm in aliases.normalize(r["name"] or "")
-        or search_norm in aliases.normalize(r["team"] or "")
-    ]
+    matches = [r for r in all_players if search_norm in r["_nn"] or search_norm in r["_nt"]]
     if not matches:
         st.info(f"'{search_raw.strip()}' ile eşleşen oyuncu bulunamadı.")
         st.stop()
     # Tam ad eslesmesini one al, ardindan sureye gore sirala
     matches.sort(
         key=lambda r: (
-            aliases.normalize(r["name"] or "") == search_norm,
-            aliases.normalize(r["name"] or "").startswith(search_norm),
+            r["_nn"] == search_norm,
+            r["_nn"].startswith(search_norm),
             int(r["minutes"] or 0),
         ),
         reverse=True,
@@ -180,9 +188,9 @@ if picked["team_id"] is not None:
         " sum(coalesce(s.assists, 0)) AS assists,"
         " avg(coalesce(s.rating, ? + ? * s.rating_ws)) AS rating"
         " FROM player_match_stats s JOIN players p ON p.id = s.player_id"
-        " WHERE coalesce(s.team_id, p.team_id) = ? AND s.minutes > 0"
+        " WHERE (s.team_id = ? OR (s.team_id IS NULL AND p.team_id = ?)) AND s.minutes > 0"
         " GROUP BY p.id ORDER BY minutes DESC",
-        (a, b, picked["team_id"]),
+        (a, b, picked["team_id"], picked["team_id"]),
     ).fetchall()
     mdf = pd.DataFrame([dict(r) for r in mates])
     if not mdf.empty:

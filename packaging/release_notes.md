@@ -1,8 +1,14 @@
-## Futbol Maç Simülasyonu v0.19.1
+## Futbol Maç Simülasyonu v0.19.2
 
 > **Bu bir bahis tavsiyesi değildir.** Program olasılık ve senaryo hesaplar; hiçbir spor sonucu önceden bilinemez.
 
-### Hızlı Veri Güncelleme Ara Sürümü (`v0.19.1`)
+### Arayüz Donma Giderme (`v0.19.2`)
+
+- **`Oyuncu profili` ve sayfa arası 10–15 sn donma giderildi (`player_value.py`, `oyuncu.py`):**
+  - `ws_to_api()` her sayfa açılışında ve aramada 1,08M satırlık `player_match_stats` tablosunu 3 kez baştan tarayıp ~800 bin satırı Python belleğine çekiyordu; önbellekleme, hızlı kısa devre ve SQL toplu özet (`avg`) ile **milisaniye** seviyesine indi.
+  - `Oyuncu profili` sayfasındaki 1,08M satırlık tam oyuncu listesi `@st.cache_data` ve ön-normalize adlarla önbelleklendi; takım içi sıralama sorgusundaki indeksi devre dışı bırakan `coalesce(s.team_id, p.team_id)` kaldırılarak `idx_pms_team_match` kullanımına geçildi.
+
+### v0.19.1 Hızlı Veri Güncelleme Ara Sürümü (Bu Sürüme Dahildir)
 
 - **Güncelleme sonundaki 3,5+ dakikalık "Sofascore'da takılı kalma" giderildi (`scheduler.py`):**
   - Sofascore aslında 0,0 sn'de geçmesine rağmen hemen sonrasında `free_job` içinde tüm 33.500+ maçlık ağır kadro kalibrasyonu (`run_if_missing=True`) ve koşulsuz 94k oyuncu ikiz taraması çalıştığından ilerleme çubuğu son adımda 3,5+ dakika donuyordu.
