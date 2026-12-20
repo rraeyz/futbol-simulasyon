@@ -6,6 +6,7 @@ cikarilir, yerine ayni mevkide son bir yilda en cok ilk 11'de baslayan musait oy
 
 import sqlite3
 
+from matchsim.db import prematch
 from matchsim.ingest import fixtures as store
 from matchsim.ingest.providers.base import MissingKeyError, ProviderError, QuotaExceededError
 
@@ -15,7 +16,7 @@ def _xi(conn, match_id: int, team_id: int) -> list[dict]:
     photo_sel = ", p.photo_url" if "photo_url" in p_cols else ""
     rows = conn.execute(
         f"SELECT p.id AS player_id, p.api_id, p.name{photo_sel}, l.number, l.position, l.grid,"
-        " l.is_starter, l.formation"
+        " l.is_starter, l.formation, l.fetched_at_utc"
         " FROM lineups l JOIN players p ON p.id = l.player_id"
         " WHERE l.match_id = ? AND l.team_id = ? ORDER BY l.is_starter DESC, l.grid",
         (match_id, team_id),
@@ -23,10 +24,21 @@ def _xi(conn, match_id: int, team_id: int) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def lineup_for(conn: sqlite3.Connection, team_id: int, before_utc: str, match_id: int | None = None) -> dict:
+def lineup_for(
+    conn: sqlite3.Connection,
+    team_id: int,
+    before_utc: str,
+    match_id: int | None = None,
+    *,
+    as_of: bool = False,
+) -> dict:
     """{'source', 'formation', 'starters', 'subs', 'note'}"""
     if match_id is not None:
         rows = _xi(conn, match_id, team_id)
+        if as_of:
+            rows = prematch.squad(conn, match_id, team_id, before_utc) or [
+                r for r in rows if r["fetched_at_utc"] < before_utc
+            ]
         if sum(r["is_starter"] for r in rows) == 11:
             return _pack("Resmi 11", rows, "Maç öncesi açıklanan resmi kadro.")
     last = conn.execute(
@@ -65,7 +77,9 @@ def _unavailable(conn, match_id: int | None, team_id: int, before_utc: str | Non
     takimin en son cekilen guncel listesi."""
     sql = "SELECT player_id, reason FROM unavailable WHERE match_id = ? AND team_id = ? AND kind = 'missing'"
     if match_id is not None:
-        rows = conn.execute(sql, (match_id, team_id)).fetchall()
+        rows = conn.execute(
+            sql + " AND fetched_at_utc <= coalesce(?, '9999')", (match_id, team_id, before_utc)
+        ).fetchall()
         if rows:
             return {r[0]: r[1] for r in rows}
     last = conn.execute(

@@ -91,16 +91,20 @@ def predict_full(
     """
     from matchsim.features import context as ctx_mod
 
+    if match_id is not None:
+        venue = conn.execute("SELECT neutral FROM matches WHERE id=?", (match_id,)).fetchone()
+        neutral = neutral or bool(venue and venue[0])
     p = predict(conn, home_id, away_id, kickoff_utc, neutral=neutral)
-    lh_c, la_c, c_contrib = ctx_mod.adjust(
-        conn, home_id, away_id, kickoff_utc, p.lambda_home, p.lambda_away
-    )
+    lh_c, la_c, c_contrib = ctx_mod.adjust(conn, home_id, away_id, kickoff_utc, p.lambda_home, p.lambda_away)
     if c_contrib:
         p.lambda_home, p.lambda_away = lh_c, la_c
         p.contributions.setdefault("home", []).append((c_contrib[0][0], float(c_contrib[0][1])))
         p.contributions.setdefault("away", []).append((c_contrib[1][0], float(c_contrib[1][1])))
         p.method += " + bağlam"
-    lus = {s: lineup_for(conn, t, kickoff_utc, match_id) for s, t in (("home", home_id), ("away", away_id))}
+    lus = {
+        s: lineup_for(conn, t, kickoff_utc, match_id, as_of=True)
+        for s, t in (("home", home_id), ("away", away_id))
+    }
     xi, bench = {}, {}
     for s, lu in lus.items():
         if xis and xis.get(s):
@@ -183,9 +187,7 @@ def _jsonable(x):
 def analyse(p: Prediction, match_type: str) -> dict:
     """Analitik sonuc (aninda): kademe belirsizligi entegre skor matrisi, tum pazarlar, IY/MS, eleme."""
     sd_h, sd_a = analytic.tier_lambda_sd(p.tiers, p.method)
-    m = calibration.apply(
-        analytic.score_matrix_uncertain(p.lambda_home, p.lambda_away, p.rho, sd_h, sd_a)
-    )
+    m = calibration.apply(analytic.score_matrix_uncertain(p.lambda_home, p.lambda_away, p.rho, sd_h, sd_a))
     out = {
         "markets": analytic.markets(m),
         "ht_ft": analytic.ht_ft(p.lambda_home, p.lambda_away),
@@ -319,7 +321,15 @@ def scenario(res: dict, att_h: float, def_h: float, att_a: float, def_a: float) 
     lh = res["lambda_home"] * (1 + att_h) / (1 + def_a)
     la = res["lambda_away"] * (1 + att_a) / (1 + def_h)
     p = Prediction(lh, la, res["rho"], res["method"], res["tiers"])
-    return res | analyse(p, res["match_type"]) | {"lambda_home": lh, "lambda_away": la, "scenario": True}
+    result = res | _jsonable(analyse(p, res["match_type"]))
+    result.pop("preview", None)
+    return result | {
+        "lambda_home": lh,
+        "lambda_away": la,
+        "scenario": True,
+        "mc": None,
+        "changes": [att_h, def_h, att_a, def_a],
+    }
 
 
 def _match_fingerprint(
@@ -395,6 +405,7 @@ def run(
     }
     res = _jsonable(res)
     if save:
+
         def _save_simulation():
             existing = (
                 conn.execute(
@@ -489,7 +500,7 @@ def monte_carlo(conn, res: dict, progress=None) -> dict:
     m *= tau(x, y, np.full(m.shape, res["lambda_home"]), np.full(m.shape, res["lambda_away"]), res["rho"])
     k = analytic.markets(calibration.apply(m / m.sum()))
     res["mc"] = _jsonable({"n": len(hg), "markets": k, "effects": eff.__dict__})
-    if res.get("id"):
+    if res.get("id") and not res.get("scenario"):
         conn.execute("UPDATE simulations SET result_json = ? WHERE id = ?", (json.dumps(res), res["id"]))
         conn.commit()
     return res
@@ -506,7 +517,7 @@ def write_preview(conn, res: dict) -> dict:
     res["preview"] = preview.write(conn, res)
     res.pop("dossier", None)
     res.pop("review", None)
-    if res.get("id"):
+    if res.get("id") and not res.get("scenario"):
         conn.execute("UPDATE simulations SET result_json = ? WHERE id = ?", (json.dumps(res), res["id"]))
         conn.commit()
     return res
@@ -629,7 +640,7 @@ def recent(conn, hours: int = 48, limit: int = 200) -> list[dict]:
 
 def match_kind(competition: int | None, round_: str | None) -> str:
     """Fiksturden mac tipi: SL/AL eleme turu kupa (uzatma/penalti), digerleri lig maci."""
-    return "cup" if competition in (2, 3) and "League" not in (round_ or "") else "league"
+    return "cup" if competition in (2, 3, 848) and "League" not in (round_ or "") else "league"
 
 
 def run_fixture(conn, m) -> dict:
@@ -644,14 +655,23 @@ def run_fixture(conn, m) -> dict:
     )
 
 
-def upcoming(conn, days: int = 7, limit: int = 30) -> list[sqlite3.Row]:
-    now = datetime.now(UTC).isoformat(timespec="seconds")
+def upcoming(conn, days: int = 7, limit: int = 30, *, hours=None, match_id=None) -> list[sqlite3.Row]:
+    now = datetime.now(UTC)
+    end = now + timedelta(hours=hours if hours is not None else days * 24)
+    where = " AND m.id = ?" if match_id is not None else ""
     return conn.execute(
         "SELECT m.id, m.kickoff_utc, m.home_team_id, m.away_team_id, m.competition, l.name AS league, m.round"
         " FROM matches m LEFT JOIN leagues l ON l.id = m.competition"
-        " WHERE m.kickoff_utc >= ? AND m.kickoff_utc < datetime(?, ?) AND m.home_goals IS NULL"
-        " ORDER BY m.kickoff_utc LIMIT ?",
-        (now, now, f"+{days} days", limit),
+        " WHERE m.kickoff_utc > ? AND m.kickoff_utc < ? AND m.home_goals IS NULL"
+        " AND coalesce(m.status,'NS') NOT IN ('PST','CANC','ABD','SUSP','FT','AET','PEN')"
+        + where
+        + " ORDER BY m.kickoff_utc LIMIT ?",
+        (
+            now.isoformat(timespec="seconds"),
+            end.isoformat(timespec="seconds"),
+            *((match_id,) if match_id is not None else ()),
+            limit,
+        ),
     ).fetchall()
 
 
@@ -727,8 +747,7 @@ def coupon_candidates(
     rows = [
         m
         for m in upcoming(conn, days=days, limit=500)
-        if (not leagues or m["competition"] in leagues)
-        and (match_ids is None or m["id"] in match_ids)
+        if (not leagues or m["competition"] in leagues) and (match_ids is None or m["id"] in match_ids)
     ]
     tmap = teams_info_bulk(conn, [t for m in rows for t in (m["home_team_id"], m["away_team_id"])])
     cands = []
@@ -741,9 +760,7 @@ def coupon_candidates(
             tier == "M"
             or "Elo köprüsü" in (p.method or "")
             or any(
-                k in n
-                for n in (p.notes or [])
-                for k in ("az maç", "hiç maç", "son maç sonucu", "Farklı lig")
+                k in n for n in (p.notes or []) for k in ("az maç", "hiç maç", "son maç sonucu", "Farklı lig")
             )
         )
         # Piyasa hibriti uygulanmis ve model-piyasa farki kucuk (<10 puan) maclarda
@@ -772,9 +789,7 @@ def coupon_candidates(
         hb_mult = 1.04 if mb.get("applied") else 0.96
         allowed_names: set[str] | None = None
         if allowed_categories:
-            allowed_names = {
-                n for cat in allowed_categories for n in COUPON_MARKET_CATEGORIES.get(cat, ())
-            }
+            allowed_names = {n for cat in allowed_categories for n in COUPON_MARKET_CATEGORIES.get(cat, ())}
         options = []
         for name, f in COUPON_MARKETS:
             if allowed_names is not None and name not in allowed_names:
@@ -838,15 +853,9 @@ def pick_coupon(
             chosen.append({**c, "pick": pick})
     else:
         rng = np.random.default_rng(seed)
-        weights = np.array(
-            [max(0.05, max(_opt_score(o) for o in c["options"])) for c in cands], dtype=float
-        )
+        weights = np.array([max(0.05, max(_opt_score(o) for o in c["options"])) for c in cands], dtype=float)
         probs = weights / weights.sum() if len(cands) and weights.sum() > 0 else None
-        order = (
-            rng.choice(len(cands), size=len(cands), replace=False, p=probs)
-            if probs is not None
-            else []
-        )
+        order = rng.choice(len(cands), size=len(cands), replace=False, p=probs) if probs is not None else []
         for i in order:
             if len(chosen) >= picks:
                 break
@@ -890,9 +899,7 @@ def upsert_coupon_pick(coupon: dict, res: dict, label: str, prob: float) -> tupl
     replaced = key in coupon
     # Eski sim_id anahtarli kalinti varsa ayni maca ait olanlari da temizle
     old_keys = [
-        k
-        for k, v in list(coupon.items())
-        if k != key and isinstance(v, dict) and v.get("match_key") == key
+        k for k, v in list(coupon.items()) if k != key and isinstance(v, dict) and v.get("match_key") == key
     ]
     for ok in old_keys:
         del coupon[ok]
@@ -1048,7 +1055,7 @@ def season_outlook(
     }
 
 
-def refresh_predictions(conn: sqlite3.Connection, hours: int = 48) -> dict:
+def refresh_predictions(conn: sqlite3.Connection, hours: int = 48, *, match_id: int | None = None) -> dict:
     """Yaklasan maclarin tahminlerini gunceller; baslamis maclarinkini kilitler (CLAUDE.md 0.3).
 
     Kilitli satir veritabani tetikleyicisiyle korunur: mac basladiktan sonra degistirilemez/silinemez.
@@ -1061,9 +1068,15 @@ def refresh_predictions(conn: sqlite3.Connection, hours: int = 48) -> dict:
     ).rowcount
     seed = config.settings()["simulation"]["seed"]
     n = 0
-    for m in upcoming(conn, days=max(1, hours // 24), limit=2000):
+    conn.commit()
+    for m in upcoming(conn, hours=hours, limit=2000, match_id=match_id):
+        if conn.execute("SELECT 1 FROM predictions WHERE match_id=? AND locked=1", (m["id"],)).fetchone():
+            continue
         p, lu = predict_full(conn, m["home_team_id"], m["away_team_id"], m["kickoff_utc"], match_id=m["id"])
-        k = analytic.markets(calibration.apply(analytic.score_matrix(p.lambda_home, p.lambda_away, p.rho)))
+        k = analyse(p, "league")["markets"]
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+        if now >= m["kickoff_utc"]:
+            continue
         tier = max(p.tiers["home"][0], p.tiers["away"][0], key="ABCM".index)  # zayif olan belirler
         values = (
             p.model_version,
@@ -1094,8 +1107,32 @@ def refresh_predictions(conn: sqlite3.Connection, hours: int = 48) -> dict:
                 " match_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (*values, m["id"]),
             )
+        signature = _match_fingerprint(conn, m["id"], m["kickoff_utc"], "league", p, lu)
+        prev = conn.execute(
+            "SELECT signature,p_home,p_draw,p_away FROM forecast_history WHERE match_id=?"
+            " ORDER BY id DESC LIMIT 1",
+            (m["id"],),
+        ).fetchone()
+        probs = tuple(k["1x2"][key] for key in ("1", "X", "2"))
+        if prev is None or tuple(prev) != (signature, *probs):
+            conn.execute(
+                "INSERT INTO forecast_history(match_id,at_utc,kickoff_utc,model_version,"
+                "p_home,p_draw,p_away,source_home,source_away,blended,signature)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    m["id"],
+                    now,
+                    m["kickoff_utc"],
+                    p.model_version,
+                    *probs,
+                    lu["sources"]["home"],
+                    lu["sources"]["away"],
+                    int(bool((lu.get("market_blend") or {}).get("applied"))),
+                    signature,
+                ),
+            )
         n += 1
-    conn.commit()
+        conn.commit()
     return {"updated": n, "locked": locked}
 
 
@@ -1104,7 +1141,8 @@ def prediction_log(conn: sqlite3.Connection) -> list[dict]:
     rows = conn.execute(
         "SELECT p.match_id, m.kickoff_utc, l.name AS league, m.home_team_id, m.away_team_id, m.home_goals,"
         " m.away_goals, p.p_home, p.p_draw, p.p_away, p.p_over25, p.model_version, p.data_tier,"
-        " m.competition, m.round, (SELECT national FROM teams WHERE id = m.home_team_id) AS national"
+        " m.status, p.created_at_utc, p.lineup_json, m.competition, m.round,"
+        " (SELECT national FROM teams WHERE id = m.home_team_id) AS national"
         " FROM predictions p"
         " JOIN matches m ON m.id = p.match_id LEFT JOIN leagues l ON l.id = m.competition"
         " WHERE p.locked = 1 ORDER BY m.kickoff_utc"

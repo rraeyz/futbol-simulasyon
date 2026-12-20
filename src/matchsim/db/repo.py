@@ -38,7 +38,11 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
         if cur_ver < SCHEMA_VERSION:
             try:
                 conn.executescript(SCHEMA.read_text(encoding="utf-8"))
-                migrate(conn)
+                if cur_ver == 3:
+                    # v4 yalnızca ek tablolar içerir. Eski onarımları tekrarlama.
+                    conn.execute("PRAGMA user_version = 4")
+                else:
+                    migrate(conn)
                 conn.commit()
             except sqlite3.OperationalError as exc:
                 msg = str(exc).lower()
@@ -108,7 +112,7 @@ COLUMNS = {
 }
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def migrate(conn: sqlite3.Connection) -> None:

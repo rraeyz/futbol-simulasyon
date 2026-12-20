@@ -27,7 +27,9 @@ from matchsim.ingest.free_sources import _resolve_team
 log = logging.getLogger("matchsim.sportmonks")
 
 BASE = "https://api.sportmonks.com/v3/football"
-INCLUDE = "participants;scores;state;statistics;xGFixture;lineups.details;lineups.player;formations;round"
+INCLUDE = (
+    "participants;scores;state;statistics;xGFixture;lineups.details;lineups.player;formations;round;metadata"
+)
 
 # Sportmonks league_id -> (uygulama competition_id, ulke, Turkce etiket)
 LEAGUES: dict[int, tuple[int, str, str]] = {
@@ -371,6 +373,10 @@ def parse_fixture(fx: dict) -> dict | None:
         "season": _season_year(ko, comp_id),
         "round": round_name,
         "kickoff_utc": ko,
+        "confirmed": any(
+            m.get("type_id") == 572 and (m.get("values") or {}).get("confirmed") is True
+            for m in fx.get("metadata") or []
+        ),
         "status": status,
         "home_name": str(home_p.get("name") or "").strip(),
         "away_name": str(away_p.get("name") or "").strip(),
@@ -556,6 +562,20 @@ def _store_fixture(
     if parsed["home_xg"] is not None and parsed["away_xg"] is not None:
         if repo.set_xg(conn, match_id, parsed["home_xg"], parsed["away_xg"], source="sportmonks"):
             out["xg"] += 1
+
+    if (
+        parsed["status"] == "NS"
+        and parsed.get("confirmed")
+        and parsed["kickoff_utc"] > datetime.now(UTC).isoformat()
+    ):
+        from matchsim.db import prematch
+
+        for side, tid in (("home", hid), ("away", aid)):
+            players = [pl | {"minutes": None} for pl in parsed["players"].get(side) or []]
+            if players and backup.store_team(
+                conn, match_id, tid, "sportmonks_pre", players, parsed["formations"].get(side), out
+            ):
+                prematch.capture(conn, match_id, tid, "sportmonks_pre")
 
     if parsed["home_goals"] is not None:
         for side, tid in (("home", hid), ("away", aid)):

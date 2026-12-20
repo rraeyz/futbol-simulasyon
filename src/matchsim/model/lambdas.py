@@ -15,7 +15,7 @@ from matchsim import config
 from matchsim.features.data_tier import team_tier
 from matchsim.model import dixon_coles, elo, league_params
 
-MODEL_VERSION = "0.1.0"
+MODEL_VERSION = "0.20.0"
 SEASONS_BACK = 3
 MIN_TEAM_MATCHES = 10
 STALE_DAYS = 120
@@ -153,7 +153,9 @@ def _elo_state(conn, day: str):
         counts[r[1]] = counts.get(r[1], 0) + 1
     euro = [r for r in rows if r[6] in (2, 3, 848)]
     goals_eu = (
-        np.mean([r[2] + r[3] for r in euro]) if len(euro) > 30 else np.mean([r[2] + r[3] for r in rows])
+        np.mean([r[2] + r[3] for r in euro])
+        if len(euro) > 30
+        else (np.mean([r[2] + r[3] for r in rows]) if rows else 2.6)
     )
     since = (datetime.fromisoformat(f"{day}T00:00:00+00:00") - timedelta(days=4 * 365)).isoformat()
     nat = {r[0] for r in conn.execute("SELECT id FROM teams WHERE national = 1")}
@@ -352,9 +354,7 @@ def predict_league_pairs(
     placeholders = ",".join("?" * len(teams))
     tmeta = {
         r[0]: (r[1], bool(r[2]))
-        for r in conn.execute(
-            f"SELECT id, country, national FROM teams WHERE id IN ({placeholders})", teams
-        )
+        for r in conn.execute(f"SELECT id, country, national FROM teams WHERE id IN ({placeholders})", teams)
     }
     since = (date.fromisoformat(day) - timedelta(days=60)).isoformat()
     ext: dict[int, float] = {}

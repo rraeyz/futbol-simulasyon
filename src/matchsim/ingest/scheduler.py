@@ -174,13 +174,47 @@ def _process_lock(path: Path | None = None, stale_seconds: int = 1800):
 
 def prematch_job(conn: sqlite3.Connection, api: ApiFootball, fixture_api_id: int) -> None:
     m = conn.execute("SELECT id, kickoff_utc FROM matches WHERE api_id = ?", (fixture_api_id,)).fetchone()
-    try:
-        n_odds = store.store_odds(conn, m["id"], m["kickoff_utc"], api.odds(fixture_api_id))
-        n_xi = store.store_lineups(conn, m["id"], api.lineups(fixture_api_id, cache=False))
-        n_out = store.store_unavailable(conn, m["id"], api.injuries(fixture_api_id))
-        log.info("mac %s: %s oran, %s oyuncu, %s eksik kaydedildi", fixture_api_id, n_odds, n_xi, n_out)
-    except (ProviderError, QuotaExceededError) as e:
-        log.warning("mac %s: kayit basarisiz: %s", fixture_api_id, e)
+    if not m or m["kickoff_utc"] <= datetime.now(UTC).isoformat():
+        return
+    tasks = {
+        "kadro": lambda: store.store_lineups(conn, m["id"], api.lineups(fixture_api_id, cache=False)),
+        "oran": lambda: store.store_odds(conn, m["id"], m["kickoff_utc"], api.odds(fixture_api_id)),
+        "eksikler": lambda: store.store_unavailable(conn, m["id"], api.injuries(fixture_api_id)),
+    }
+    for label, fn in tasks.items():
+        try:
+            log.info("maç %s %s: %s", fixture_api_id, label, fn())
+        except (ProviderError, QuotaExceededError) as exc:
+            log.warning("maç %s %s alınamadı: %s", fixture_api_id, label, type(exc).__name__)
+    from matchsim import service
+
+    service.refresh_predictions(conn, match_id=m["id"])
+
+
+def check_squads(conn):
+    """Yalnızca ilk 11 bekleyen ligleri sorgula. Bir ligdeki maçlar tek toplu isteği paylaşır."""
+    from matchsim import service
+    from matchsim.ingest import sportmonks
+
+    if not sportmonks.enabled() or not config.env("SPORTMONKS_KEY"):
+        return
+    now = datetime.now(UTC)
+    targets = conn.execute(
+        "SELECT id,competition,kickoff_utc FROM matches m WHERE status='NS' AND kickoff_utc>?"
+        " AND kickoff_utc<=?"
+        " AND (SELECT count(*) FROM prematch_xi x WHERE x.match_id=m.id)<2",
+        (now.isoformat(), (now + timedelta(minutes=75)).isoformat()),
+    ).fetchall()
+    comps = {m["competition"] for m in targets}
+    leagues = [lid for lid in sportmonks.configured_leagues() if sportmonks.LEAGUES[lid][0] in comps]
+    if not leagues:
+        return
+    sportmonks.load(
+        conn, leagues=leagues, start_date=now.date(), end_date=(now + timedelta(minutes=75)).date()
+    )
+    for m in targets:
+        if conn.execute("SELECT 1 FROM prematch_xi WHERE match_id=?", (m["id"],)).fetchone():
+            service.refresh_predictions(conn, match_id=m["id"])
 
 
 def mark_missed(conn: sqlite3.Connection, match_id: int, kickoff_utc: str) -> None:
@@ -429,11 +463,7 @@ def free_job(conn: sqlite3.Connection, force_full: bool = False) -> dict:
                         "sig": _source_signature(name),
                     }
                     summary = (
-                        ", ".join(
-                            f"{k}={v}"
-                            for k, v in res_step.items()
-                            if isinstance(v, int) and v > 0
-                        )
+                        ", ".join(f"{k}={v}" for k, v in res_step.items() if isinstance(v, int) and v > 0)
                         if isinstance(res_step, dict)
                         else str(res_step)
                     )
@@ -748,10 +778,17 @@ def run(conn: sqlite3.Connection) -> None:
     )
     sched.add_job(catch_up, "cron", minute=20, args=[conn, api, sched, state], id="catch_up")
     if col.get("auto_update_enabled", True):
-        every_h = max(1, int(col.get("auto_update_hours", 6)))
         sched.add_job(
-            free_job, "interval", hours=every_h, args=[conn], id="free", misfire_grace_time=3600
+            check_squads,
+            "interval",
+            minutes=15,
+            args=[conn],
+            id="squads",
+            coalesce=True,
+            misfire_grace_time=300,
         )
+        every_h = max(1, int(col.get("auto_update_hours", 6)))
+        sched.add_job(free_job, "interval", hours=every_h, args=[conn], id="free", misfire_grace_time=3600)
     sched.add_job(predictions_job, "cron", minute=5, args=[conn], id="predictions", misfire_grace_time=1800)
     sched.add_job(
         precompute_job,

@@ -266,3 +266,26 @@ CREATE TABLE IF NOT EXISTS llm_usage (
     output_tokens INTEGER,
     usd REAL NOT NULL
 );
+
+-- Yalnızca değişen maç önü tahminleri. Kilitlenen kayıtlar aynen kalır.
+CREATE TABLE IF NOT EXISTS forecast_history (
+    id INTEGER PRIMARY KEY,
+    match_id INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+    at_utc TEXT NOT NULL,
+    kickoff_utc TEXT NOT NULL,
+    model_version TEXT NOT NULL,
+    p_home REAL NOT NULL, p_draw REAL NOT NULL, p_away REAL NOT NULL,
+    source_home TEXT, source_away TEXT, blended INTEGER NOT NULL,
+    signature TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_forecast_history ON forecast_history(match_id, id);
+
+CREATE TABLE IF NOT EXISTS prematch_xi (
+    match_id INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+    team_id INTEGER NOT NULL,
+    first_seen TEXT NOT NULL,
+    observed TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    squad TEXT NOT NULL,
+    PRIMARY KEY (match_id, team_id)
+);

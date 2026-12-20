@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 
 from matchsim.features import lineup_editor
 
-PRIORITY = {"espn": 1, "fbref": 2, "whoscored": 3, "sportmonks": 4}
+PRIORITY = {"sportmonks_pre": 0, "espn": 1, "fbref": 2, "whoscored": 3, "sportmonks": 4}
 SQL = "(" + ", ".join(f"'{s}'" for s in PRIORITY) + ")"  # SQL'de: source IN / NOT IN
 
 STAT_COLS = (
@@ -148,6 +148,16 @@ def store_team(
     found = _match(conn, team_id, players)
     key = lambda p: p["name"].strip(" .-\t")  # noqa: E731
     starters = [p for p in players if p.get("starter")]
+    if source == "sportmonks":
+        # Aynı maçın doğrulanmış kadrosunda birebir ve tekil isim, benzer isimlerden önce gelir.
+        known = conn.execute(
+            "SELECT p.name,min(p.id) FROM lineups l JOIN players p ON p.id=l.player_id"
+            " WHERE l.match_id=? AND l.team_id=? AND l.source='sportmonks_pre'"
+            " GROUP BY p.name HAVING count(*)=1",
+            (match_id, team_id),
+        )
+        for name, pid in known:
+            found[name.strip(" .-\t")] = ("ok", {"player_id": pid})
     unsure = [p["name"] for p in starters if found.get(key(p), ("yok", None))[0] == "belirsiz"]
     if len(starters) != 11 or unsure:
         out["eslesmeyen_oyuncu"] += unsure

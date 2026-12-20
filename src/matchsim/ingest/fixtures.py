@@ -118,10 +118,22 @@ def _adopt(conn: sqlite3.Connection, p: dict, team_id: int) -> None:
 
 def store_lineups(conn: sqlite3.Connection, match_id: int, lineups: list) -> int:
     """Resmi 11 + yedekler. Donen: kaydedilen oyuncu sayisi. Ayni macin ESPN yedek kadrosunun yerini alir."""
-    conn.execute(f"DELETE FROM lineups WHERE match_id = ? AND source IN {backup.SQL}", (match_id,))
+    from matchsim.db import prematch
+
     n, fetched = 0, now_utc()
     for side in lineups:
         team_id = aliases.lookup(conn, "api_football", side["team"]["id"])
+        starters = {i["player"].get("id") for i in side.get("startXI") or []} - {None}
+        if team_id is None or not starters:
+            continue
+        existing = conn.execute(
+            "SELECT count(*) FROM lineups WHERE match_id=? AND team_id=? AND is_starter=1",
+            (match_id, team_id),
+        ).fetchone()[0]
+        if len(starters) == 11 or existing <= len(starters):
+            conn.execute("DELETE FROM lineups WHERE match_id=? AND team_id=?", (match_id, team_id))
+        else:
+            continue
         for starter, key in ((1, "startXI"), (0, "substitutes")):
             for item in side.get(key) or []:
                 p = item["player"]
@@ -145,6 +157,7 @@ def store_lineups(conn: sqlite3.Connection, match_id: int, lineups: list) -> int
                     ),
                 )
                 n += 1
+        prematch.capture(conn, match_id, team_id, "api_football")
     conn.commit()
     return n
 
