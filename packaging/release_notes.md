@@ -1,8 +1,20 @@
-## Futbol Maç Simülasyonu v0.19.3
+## Futbol Maç Simülasyonu v0.19.4
 
 > **Bu bir bahis tavsiyesi değildir.** Program olasılık ve senaryo hesaplar; hiçbir spor sonucu önceden bilinemez.
 
-### Kupon Pazar Seçicisi ve Dolgu Pazar Temizliği (`v0.19.3`)
+### Arayüz Sekme, Filtre ve Toggle Gecikmelerinin Giderilmesi (`v0.19.4`)
+
+- **`config.settings()` ve `.env` mtime tabanlı bellek önbelleği (`config.py`, `keystore.py`):**
+  - `Ayarlar` sayfasında her tek tıklamada `config.settings()` 76 kez çağrılıp `yaml.safe_load()` ile 152 kez diskten saf Python YAML ayrıştırıyordu (**~1,45 sn** yalnızca YAML okuma gecikmesi).
+  - Dosya değişiklik zamanı (`mtime_ns`, `size`) kontrollü bellek önbelleği ve `CSafeLoader` ile sunucu yanıt süresi **`1.455 ms` → `~70 ms` (20× hızlanma)** seviyesine indirildi; dosya değiştiğinde önbellek anında yenilenir.
+- **`Kuponlar` sayfası filtre geçişi gecikmesi kaldırıldı (`kuponlar.py`, `ui.py`):**
+  - `Kayıtlı kuponlarım` sekmesinde 50 kayıtlı kuponun her biri ayrı bir ağır `st.dataframe` (52 Canvas veri ızgarası) ile çizildiği için `Tümü / Yatan / Bekleyen` geçişlerinde tarayıcı 1,5–2 sn kilitleniyordu; hafif HTML tablosuna (`.ms-table`) ve 10'arlı sayfalamaya geçilerek geçişler **~28 ms**'ye indi.
+  - Sekmeler tembel (lazy) bölüm seçiciye alındı; filtre değişiminde diğer sekmelerin sorguları çalışmaz.
+- **`Ayarlar` sekmeleri ve kaynak anahtarları hızlandırıldı (`ayarlar.py`):**
+  - 5 sekme tembel bölüm seçiciye alındı: `Veri kaynakları` sekmesinde ESPN/Sofascore anahtarına basıldığında artık `Görünüm` sekmesindeki 3.867 takımlık multiselect, 553 saat dilimi veya `Analiz yazısı` model listesi yeniden çalıştırılmaz.
+  - Toggle anahtarları `session_state` üzerinden tek kaynaklı yönetilerek tıklama sonrası geri zıplama engellendi; `Favori takımlar` aramalı hızlı yüklemeye geçirildi.
+
+### v0.19.3 Kupon Pazar Seçicisi (Bu Sürüme Dahildir)
 
 - **Çifte şans ve `1.5 Üst / 3.5 Alt` yığılması kaldırıldı (`service.py`, `kuponlar.py`, `coupon.py`):**
   - Kupon üreticisine **Dahil edilecek pazarlar** seçicisi eklendi: varsayılan olarak yalnızca ana analitik pazarlar (**`MS (1 / X / 2)`**, **`2.5 Alt / Üst`**, **`KG Var / Yok`**) aktiftir; **`Çifte şans`** ve **`1.5 Üst / 3.5 Alt`** varsayılan olarak kapalıdır (isteyen tek tıkla açabilir).

@@ -349,3 +349,28 @@ def test_media_url_cache_and_fallback(tmp_path, monkeypatch):
     )
     assert uri.startswith("data:image/svg+xml;base64,")
     assert not media.has_cached("teams_url", 99)
+
+
+def test_config_mtime_cache_refreshes_on_write(tmp_path, monkeypatch):
+    from matchsim import config
+
+    local_yaml = tmp_path / "settings.local.yaml"
+    env_file = tmp_path / ".env"
+    monkeypatch.setattr(config, "LOCAL_SETTINGS_PATH", local_yaml)
+    monkeypatch.setattr(config, "ENV_PATH", env_file)
+    config.clear_cache()
+
+    s1 = config.settings()
+    s1["espn"]["enabled"] = not s1["espn"]["enabled"]  # dis mutasyon onbellegi bozmamali
+    assert config.settings()["espn"]["enabled"] != s1["espn"]["enabled"]
+
+    config.save_local("espn.enabled", False)
+    assert config.settings()["espn"]["enabled"] is False
+    config.save_local("espn.enabled", True)
+    assert config.settings()["espn"]["enabled"] is True
+
+    env_file.write_text("TEST_CACHE_KEY=abc123\n", encoding="utf-8")
+    assert config.env("TEST_CACHE_KEY") == "abc123"
+    env_file.write_text("TEST_CACHE_KEY=xyz7890\n", encoding="utf-8")
+    assert config.env("TEST_CACHE_KEY") == "xyz7890"
+    config.clear_cache()

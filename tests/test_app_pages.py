@@ -327,6 +327,8 @@ def test_settings_started_and_favorites_controls(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(config.ROOT / "app"))
     st.cache_resource.clear()
     at = AppTest.from_file("../app/views/ayarlar.py", default_timeout=60).run()
+    at.session_state["ayarlar_active_section"] = "Görünüm"
+    at = at.run()
     assert not at.exception, at.exception
     toggle_labels = [t.label for t in at.toggle]
     assert "Maçlar ekranında 'Başlayan ve biten maçlar' bölümünü göster" in toggle_labels

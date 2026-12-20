@@ -1,6 +1,7 @@
 """Ayri Kuponlar sayfasi: akilli kupon uretme, kalici takip, otomatik sonuclandirma, oz-ogrenme ve AI."""
 
 import html
+import time
 from datetime import UTC, datetime, timedelta
 
 import pandas as pd
@@ -15,8 +16,12 @@ from matchsim.model.lambdas import DOMESTIC_CUP_IDS
 conn = ui.conn()
 ui.css()
 
-# Sayfa acildiginda bitmis maclara ait bekleyen kuponlari otomatik sonuclandir
-_settled_now = coupon_mod.settle_coupons(conn)
+# Sayfa acildiginda bitmis maclara ait bekleyen kuponlari en fazla 60 sn'de bir otomatik sonuclandir
+_now_ts = time.monotonic()
+_settled_now = {"settled_legs": 0, "settled_coupons": 0}
+if _now_ts - float(st.session_state.get("_kp_last_settle_ts", 0.0)) > 60.0:
+    _settled_now = coupon_mod.settle_coupons(conn)
+    st.session_state["_kp_last_settle_ts"] = _now_ts
 
 st.title("🎫 Kuponlar")
 st.caption(
@@ -28,12 +33,24 @@ if _settled_now["settled_legs"] > 0:
         f"{_settled_now['settled_legs']} kupon ayağı ve {_settled_now['settled_coupons']} kupon güncellendi."
     )
 
-tab_gen, tab_saved, tab_learn = st.tabs(
-    ["🎯 Kupon oluştur", "📋 Kayıtlı kuponlarım", "📊 Kupon performansı ve öz-öğrenme"]
+_KP_SECTIONS = [
+    "🎯 Kupon oluştur",
+    "📋 Kayıtlı kuponlarım",
+    "📊 Kupon performansı ve öz-öğrenme",
+]
+active_section = (
+    st.segmented_control(
+        "Bölüm",
+        _KP_SECTIONS,
+        default=_KP_SECTIONS[0],
+        label_visibility="collapsed",
+        key="kp_active_section",
+    )
+    or _KP_SECTIONS[0]
 )
 
 # --- 1) Kupon olustur ----------------------------------------------------------------------------
-with tab_gen:
+if active_section == _KP_SECTIONS[0]:
     now = datetime.now(UTC)
     opts = explore.fixture_options(conn, now.isoformat(), (now + timedelta(days=10)).isoformat())
     sel = ui.match_filter("kp", opts)
@@ -217,7 +234,7 @@ with tab_gen:
             st.rerun()
 
 # --- 2) Kayitli kuponlarim -----------------------------------------------------------------------
-with tab_saved:
+elif active_section == _KP_SECTIONS[1]:
     fc1, fc2 = st.columns([3, 1], vertical_alignment="bottom")
     st_filter = (
         fc1.segmented_control(
@@ -231,10 +248,16 @@ with tab_saved:
     )
     if fc2.button("🔄 Sonuçları güncelle", width="stretch", key="kp_settle_btn"):
         rep = coupon_mod.settle_coupons(conn)
+        st.session_state["_kp_last_settle_ts"] = time.monotonic()
         st.toast(f"Güncellendi: {rep['settled_legs']} ayak, {rep['settled_coupons']} kupon.")
         st.rerun()
 
-    saved_list = coupon_mod.list_coupons(conn, status=st_filter, limit=50)
+    limit_key = f"kp_saved_limit_{st_filter}"
+    show_limit = int(st.session_state.get(limit_key, 10))
+    saved_list = coupon_mod.list_coupons(conn, status=st_filter, limit=show_limit + 1)
+    has_more = len(saved_list) > show_limit
+    saved_list = saved_list[:show_limit]
+
     if not saved_list:
         st.info(
             "Henüz kayıtlı kupon yok. 'Kupon oluştur' sekmesinden veya Maçlar sayfasından kupon "
@@ -259,20 +282,27 @@ with tab_saved:
                     coupon_mod.delete_coupon(conn, cp["id"])
                     st.rerun()
 
-                leg_rows = []
+                trs = []
                 for lg in cp["legs"]:
-                    leg_rows.append(
-                        {
-                            "Durum": leg_icon.get(lg["outcome"], "⏳"),
-                            "Maç": f"{lg['home_name']} – {lg['away_name']}",
-                            "Lig": lg["league"] or "—",
-                            "Seçim": lg["pick"],
-                            "Olasılık": ui.pct(lg["prob"]),
-                            "Kademe": lg["data_tier"] or "—",
-                            "Skor": lg["actual_score"] or "—",
-                        }
+                    trs.append(
+                        "<tr>"
+                        f"<td>{leg_icon.get(lg['outcome'], '⏳')}</td>"
+                        f"<td><b>{html.escape(lg['home_name'])} – {html.escape(lg['away_name'])}</b></td>"
+                        f"<td>{html.escape(lg['league'] or '—')}</td>"
+                        f"<td>{html.escape(lg['pick'])}</td>"
+                        f"<td>{ui.pct(lg['prob'])}</td>"
+                        f"<td>{html.escape(lg['data_tier'] or '—')}</td>"
+                        f"<td>{html.escape(lg['actual_score'] or '—')}</td>"
+                        "</tr>"
                     )
-                st.dataframe(pd.DataFrame(leg_rows), hide_index=True, width="stretch")
+                st.html(
+                    "<table class='ms-table'>"
+                    "<thead><tr>"
+                    "<th>Durum</th><th>Maç</th><th>Lig</th><th>Seçim</th>"
+                    "<th>Olasılık</th><th>Kademe</th><th>Skor</th>"
+                    "</tr></thead>"
+                    f"<tbody>{''.join(trs)}</tbody></table>"
+                )
 
                 if cp.get("ai_review"):
                     with st.expander("🤖 Yapay zeka değerlendirmesi"):
@@ -286,9 +316,13 @@ with tab_saved:
                             )
                             coupon_mod.update_ai_review(conn, cp["id"], rev["text"])
                         st.rerun()
+        if has_more:
+            if st.button("Daha fazla kupon göster (+10)", key=f"more_{limit_key}", width="stretch"):
+                st.session_state[limit_key] = show_limit + 10
+                st.rerun()
 
 # --- 3) Kupon performansi ve oz-ogrenme ----------------------------------------------------------
-with tab_learn:
+elif active_section == _KP_SECTIONS[2]:
     rel = coupon_mod.market_reliability(conn)
     cs = rel["coupons"]
     settled_total = cs["won"] + cs["lost"]

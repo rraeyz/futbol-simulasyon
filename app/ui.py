@@ -200,6 +200,11 @@ def css():
     .ms-stat-val {{color:{fg};font-size:1.55rem;font-weight:700;line-height:1.2;margin:2px 0}}
     .ms-stat-sub {{color:{muted};font-size:0.78rem}}
     .ms-muted {{color:{muted};font-size:0.82rem}}
+    .ms-table {{width:100%;border-collapse:collapse;font-size:0.86rem;margin:6px 0}}
+    .ms-table th {{text-align:left;color:{muted};font-weight:600;padding:6px 8px;
+                  border-bottom:1px solid {border};font-size:0.8rem}}
+    .ms-table td {{padding:6px 8px;border-bottom:1px solid {border};color:{fg}}}
+    .ms-table tr:last-child td {{border-bottom:none}}
     .ms-team {{display:flex;align-items:center;gap:10px;font-weight:600;font-size:1.02rem}}
     .ms-team img {{width:30px;height:30px;object-fit:contain;flex-shrink:0}}
     .ms-big img {{width:64px;height:64px;object-fit:contain}}

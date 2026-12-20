@@ -39,6 +39,7 @@ def save(name: str, value: str) -> None:
         config.ENV_PATH.chmod(0o600)
     set_key(config.ENV_PATH, name, value, quote_mode="never")
     os.environ[name] = value
+    config.clear_cache()
 
 
 def pool(name: str) -> list[str]:

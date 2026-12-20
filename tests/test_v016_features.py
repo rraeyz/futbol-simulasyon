@@ -145,9 +145,11 @@ def test_oyuncu_single_search_and_ayarlar_hybrid_toggle(tmp_path, monkeypatch):
     root = Path(__file__).resolve().parents[1]
     monkeypatch.syspath_prepend(str(root / "app"))
     monkeypatch.setattr(config, "DB_PATH", db)
+    import streamlit as st
     import ui as ui_mod
 
     ui_mod.conn.clear()
+    st.cache_data.clear()
 
     # 1. Bos acilista tek arama kutusu var, kafa karistiran sag selectbox yok
     at = AppTest.from_file(root / "app/views/oyuncu.py", default_timeout=20).run()
@@ -169,6 +171,8 @@ def test_oyuncu_single_search_and_ayarlar_hybrid_toggle(tmp_path, monkeypatch):
 
     # 4. Ayarlar -> Simulasyon sekmesinde piyasa hibrit anahtari mevcut
     at_cfg = AppTest.from_file(root / "app/views/ayarlar.py", default_timeout=20).run()
+    at_cfg.session_state["ayarlar_active_section"] = "Simülasyon"
+    at_cfg.run()
     assert not at_cfg.exception
     assert any("Piyasa destekli hibrit" in tg.label for tg in at_cfg.toggle)
 

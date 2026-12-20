@@ -21,9 +21,22 @@ ui.css()
 cfg = config.settings()
 st.title("Ayarlar")
 
-tab_src, tab_sim, tab_collect, tab_text, tab_view = st.tabs(
-    ["Veri kaynakları", "Simülasyon", "Veri toplama", "Analiz yazısı", "Görünüm"]
+_AYAR_SECTIONS = ["Veri kaynakları", "Simülasyon", "Veri toplama", "Analiz yazısı", "Görünüm"]
+active_tab = (
+    st.segmented_control(
+        "Ayarlar bölümü",
+        _AYAR_SECTIONS,
+        default=_AYAR_SECTIONS[0],
+        label_visibility="collapsed",
+        key="ayarlar_active_section",
+    )
+    or _AYAR_SECTIONS[0]
 )
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _all_timezones() -> list[str]:
+    return sorted(z for z in available_timezones() if "/" in z)
 
 
 @st.cache_data(ttl=3600, show_spinner="Model listesi alınıyor…")
@@ -65,6 +78,18 @@ def _save_toggle(path: str, state_key: str) -> None:
     st.session_state["_pending_toast"] = "Kaydedildi"
 
 
+def _setting_toggle(label: str, path: str, state_key: str, initial: bool, help: str | None = None) -> bool:
+    """value/key cakisip geri zıplamasin diye state_key uzerinden yonetilen toggle."""
+    st.session_state.setdefault(state_key, bool(initial))
+    return st.toggle(
+        label,
+        key=state_key,
+        on_change=_save_toggle,
+        args=(path, state_key),
+        help=help,
+    )
+
+
 def saved(path: str, value) -> None:
     config.save_local(path, value)
     st.toast("Kaydedildi")
@@ -72,15 +97,16 @@ def saved(path: str, value) -> None:
 
 
 # --- Veri kaynaklari ----------------------------------------------------------------------------
-with tab_src:
+if active_tab == "Veri kaynakları":
     st.caption(
         "Program her veri türü için sıradaki **kullanılabilir** kaynağı kullanır: anahtarı girilmiş, "
         "bağlayıcısı hazır ve bugünkü kotası dolmamış olan. Kota dolar ya da kaynak hata verirse "
         "kendiliğinden bir sonrakine geçer. Anahtarlar yalnızca bu bilgisayarda saklanır."
     )
+    statuses = {name: router.status(conn, name) for name in router.SOURCES}
     rows = []
     for name, src in router.SOURCES.items():
-        ok, why = router.status(conn, name)
+        ok, why = statuses[name]
         n_keys = len(keystore.pool(src.key_env)) if src.key_env else 0
         key = (
             "gerekmez"
@@ -133,23 +159,21 @@ with tab_src:
             on_click=_apply_vpn_mode,
             args=(True, False, False, "VPN Açık Modu etkinleştirildi"),
         )
-        st.toggle(
+        _setting_toggle(
             "football-data.co.uk kaynağını kullan (kulüp ligi skorları, şut ve kapanış oranları)",
+            "free_sources.football_data_uk.enabled",
+            "cfg_fdu_enabled",
             free_sources.football_data_uk_enabled(),
-            key="cfg_fdu_enabled",
-            on_change=_save_toggle,
-            args=("free_sources.football_data_uk.enabled", "cfg_fdu_enabled"),
             help=(
                 "Türkiye'de VPN gerektiriyorsa VPN kapalıyken bunu kapatıp yalnızca VPN açıkken "
                 "açabilirsiniz."
             ),
         )
-        st.toggle(
+        _setting_toggle(
             "API-Football kaynağını kullan (güncel skor, fikstür, resmi 11 — VPN açıkken kapatın)",
+            "api_football.enabled",
+            "cfg_af_enabled",
             router.api_football_enabled(),
-            key="cfg_af_enabled",
-            on_change=_save_toggle,
-            args=("api_football.enabled", "cfg_af_enabled"),
             help="API-Football VPN/Proxy tespit ettiğinde hesabı askıya alabilir. VPN açıkken bu anahtarı "
             "kapatırsanız programa kayıtlı API anahtarından tek bir istek bile gönderilmez.",
         )
@@ -229,12 +253,11 @@ with tab_src:
                 keystore.save("API_FOOTBALL_DAILY_LIMIT", str(new_limit))
                 st.rerun()
 
-    sm_on = st.toggle(
+    sm_on = _setting_toggle(
         f"Sportmonks kaynağını kullan ({len(sportmonks.LEAGUES)} lig: skor, gerçek maç/oyuncu xG, resmi 11)",
+        "sportmonks.enabled",
+        "cfg_sportmonks_enabled",
         sportmonks.enabled(),
-        key="cfg_sportmonks_enabled",
-        on_change=_save_toggle,
-        args=("sportmonks.enabled", "cfg_sportmonks_enabled"),
         help="Sportmonks API anahtarı kayıtlıysa seçili liglerin skor, gerçek xG, resmi 11 ve oyuncu "
         "istatistiklerini çeker. Deneme süreniz bitince tek tıkla kapatabilirsiniz.",
     )
@@ -303,12 +326,11 @@ with tab_src:
             if picked_sm_win != cur_sm_win:
                 saved("sportmonks.window", picked_sm_win)
 
-    espn_on = st.toggle(
+    espn_on = _setting_toggle(
         f"ESPN kaynağını kullan ({len(espn.LEAGUES)} lig ve kupa: ilk 11 ve oyuncu istatistiği)",
+        "espn.enabled",
+        "cfg_espn_enabled",
         espn.enabled(),
-        key="cfg_espn_enabled",
-        on_change=_save_toggle,
-        args=("espn.enabled", "cfg_espn_enabled"),
         help="Günlük güncellemede bitmiş maçların eksik ilk 11'i ve oyuncu istatistiği ESPN'den doldurulur "
         "(anahtar ve tarayıcı gerekmez). API-Football, WhoScored ve FBref verisine dokunulmaz; onlar "
         "sonradan gelirse ESPN satırlarının yerini alır. İlk çalışma sezon başından beri bütün günleri "
@@ -423,12 +445,11 @@ with tab_src:
                 )
             if batch != espn_cfg.get("batch_limit", 20):
                 saved("espn.batch_limit", int(batch))
-    sd_on = st.toggle(
+    sd_on = _setting_toggle(
         "soccerdata kaynağını kullan (Understat xG)",
+        "soccerdata.enabled",
+        "cfg_sd_enabled",
         soccerdata_adapter.enabled(),
-        key="cfg_sd_enabled",
-        on_change=_save_toggle,
-        args=("soccerdata.enabled", "cfg_sd_enabled"),
         help="Günlük güncellemede büyük 5 ligin boş xG alanları Understat'tan doldurulur. Kütüphane "
         "kurulu değilse ya da site yanıt vermezse program diğer kaynaklarla devam eder.",
     )
@@ -452,12 +473,11 @@ with tab_src:
         ("sofascore", "Sofascore kaynağını kullan (eksik maç skorları)", "Bitmiş maçların eksik skorları."),
     ):
         tkey = f"cfg_sd_{key}"
-        sd_toggles[key] = st.toggle(
+        sd_toggles[key] = _setting_toggle(
             label,
+            f"soccerdata.{key}",
+            tkey,
             soccerdata_adapter.on(key),
-            key=tkey,
-            on_change=_save_toggle,
-            args=(f"soccerdata.{key}", tkey),
             help=help_,
         )
     sd_cfg = cfg.get("soccerdata") or {}
@@ -660,22 +680,34 @@ with tab_src:
 
     with st.expander("Veri türü başına kaynak sırası"):
         st.caption(
-            "Soldaki önce denenir. Sırayı değiştirmek için seçimleri kaldırıp istediğiniz sırayla ekleyin."
+            "Soldaki önce denenir. Sırayı değiştirmek için düzenlemeyi açıp seçimleri istediğiniz "
+            "sırayla ayarlayın."
         )
-        for dtype, label in router.DATA_TYPES.items():
-            chain = router.chain(conn, dtype)
-            current = [n for n, _, _ in chain]
-            pick = st.multiselect(
-                label,
-                router.DEFAULT_ORDER[dtype],
-                default=current,
-                format_func=lambda n: (
-                    router.SOURCES[n].label + ("" if router.status(conn, n)[0] else " (kapalı)")
-                ),
-                key=f"order_{dtype}",
-            )
-            if pick and pick != current and st.button("Sırayı kaydet", key=f"save_{dtype}"):
-                saved(f"routing.{dtype}", pick)
+        if st.toggle("Kaynak sırasını düzenle", value=False, key="cfg_edit_routing"):
+            for dtype, label in router.DATA_TYPES.items():
+                chain = router.chain(conn, dtype)
+                current = [n for n, _, _ in chain]
+                pick = st.multiselect(
+                    label,
+                    router.DEFAULT_ORDER[dtype],
+                    default=current,
+                    format_func=lambda n: (
+                        router.SOURCES[n].label + ("" if statuses.get(n, (False, ""))[0] else " (kapalı)")
+                    ),
+                    key=f"order_{dtype}",
+                )
+                if pick and pick != current and st.button("Sırayı kaydet", key=f"save_{dtype}"):
+                    saved(f"routing.{dtype}", pick)
+        else:
+            routing_cfg = cfg.get("routing") or {}
+            for dtype, label in router.DATA_TYPES.items():
+                order = routing_cfg.get(dtype) or router.DEFAULT_ORDER[dtype]
+                parts = [
+                    router.SOURCES[n].label + ("" if statuses.get(n, (False, ""))[0] else " (kapalı)")
+                    for n in order
+                    if n in router.SOURCES
+                ]
+                st.caption(f"**{label}:** " + " → ".join(parts))
 
     _poll_sec = 3 if scheduler.free_job_status()["running"] else None
 
@@ -751,7 +783,7 @@ with tab_src:
     _free_update_panel()
 
 # --- Simulasyon ---------------------------------------------------------------------------------
-with tab_sim:
+elif active_tab == "Simülasyon":
     sim, tiers = cfg["simulation"], cfg["probability_tiers"]
     st.markdown(
         "**Kaç kez simüle edilir?** Özet, skor tablosu ve bütün pazarlar **analitik** hesaplanır: "
@@ -825,7 +857,7 @@ with tab_sim:
             saved("probability_tiers.balanced", safe_bal)
 
 # --- Veri toplama -------------------------------------------------------------------------------
-with tab_collect:
+elif active_tab == "Veri toplama":
     col = cfg["collector"]
     st.caption(
         "Program açıkken arka planda çalışır: her gün sonuçları ve fikstürü günceller; seçili turnuvalarda "
@@ -877,7 +909,7 @@ with tab_collect:
     st.caption(f"Veri klasörü: `{config.DATA_DIR}` · {size:.0f} MB")
 
 # --- Analiz yazisi (Faz 5) ---------------------------------------------------------------------
-with tab_text:
+elif active_tab == "Analiz yazısı":
     pv = cfg["preview"]
     st.caption(
         "Maç önü yazısı varsayılan olarak şablondan üretilir (ücretsiz). Bir dil modeli seçerseniz metni o "
@@ -966,9 +998,9 @@ with tab_text:
         )
 
 # --- Gorunum ------------------------------------------------------------------------------------
-with tab_view:
+elif active_tab == "Görünüm":
     st.markdown("**Gece / gündüz görünümü:** sağ üstteki ⋮ menüsü → *Ayarlar* → *Tema*.")
-    zones = sorted(z for z in available_timezones() if "/" in z)
+    zones = _all_timezones()
     tz = st.selectbox("Saat dilimi", zones, zones.index(cfg["timezone"]) if cfg["timezone"] in zones else 0)
     if tz != cfg["timezone"]:
         saved("timezone", tz)
@@ -1023,15 +1055,43 @@ with tab_view:
     )
     if fav_leagues != (fav_cfg.get("leagues") or []):
         saved("favorites.leagues", fav_leagues)
-    all_teams = dict(conn.execute("SELECT id, name FROM teams ORDER BY name COLLATE NOCASE").fetchall())
+    cur_fav_teams = [int(t) for t in (fav_cfg.get("teams") or [])]
+    team_q = st.text_input(
+        "Favori takım ara (tüm takımlarda aramak için yazın)",
+        placeholder="Örn. Fenerbahçe, Galatasaray, Real Madrid…",
+        key="cfg_fav_team_search",
+    ).strip()
+    if team_q:
+        rows_t = conn.execute(
+            "SELECT id, name FROM teams WHERE lower(name) LIKE ? ORDER BY name COLLATE NOCASE LIMIT 150",
+            (f"%{team_q.lower()}%",),
+        ).fetchall()
+    else:
+        rows_t = conn.execute(
+            """WITH recent AS (
+                   SELECT home_team_id AS id FROM matches WHERE kickoff_utc >= datetime('now', '-120 days')
+                   UNION
+                   SELECT away_team_id AS id FROM matches WHERE kickoff_utc >= datetime('now', '-120 days')
+               )
+               SELECT t.id, t.name FROM teams t
+               JOIN recent r ON r.id = t.id
+               ORDER BY t.name COLLATE NOCASE LIMIT 250"""
+        ).fetchall()
+    team_opts = dict(rows_t)
+    if cur_fav_teams:
+        ph = ",".join("?" * len(cur_fav_teams))
+        for tid, tname in conn.execute(
+            f"SELECT id, name FROM teams WHERE id IN ({ph})", cur_fav_teams
+        ).fetchall():
+            team_opts[tid] = tname
     fav_teams = st.multiselect(
         "Favori takımlar (Maçlar ekranında en üstte gösterilir)",
-        list(all_teams),
-        default=[tid for tid in (fav_cfg.get("teams") or []) if tid in all_teams],
-        format_func=all_teams.get,
+        list(team_opts),
+        default=[tid for tid in cur_fav_teams if tid in team_opts],
+        format_func=team_opts.get,
         key="cfg_fav_teams",
     )
-    if fav_teams != (fav_cfg.get("teams") or []):
+    if fav_teams != cur_fav_teams:
         saved("favorites.teams", fav_teams)
     if updater.installed():
         auto = st.toggle(
