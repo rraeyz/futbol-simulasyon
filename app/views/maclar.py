@@ -181,6 +181,8 @@ def home_screen():
             ),
         )
     up = centre.shortlist(up, fav_teams, fav_leagues, now)
+    if up:
+        up = centre.find_matches(up)
     if not opts["teams"]:
         total_matches = conn.execute("SELECT count(*) FROM matches").fetchone()[0]
         if total_matches == 0:
@@ -896,26 +898,8 @@ def match_screen(sim_id: int):
     h = {**res["home"], **{k: v for k, v in h_info.items() if v is not None}}
     a = {**res["away"], **{k: v for k, v in a_info.items() if v is not None}}
     ui.prefetch_teams([h, a], max_wait=1.5)
-    c1, c2, c3 = st.columns([4, 2, 4], vertical_alignment="center")
-    c1.html(
-        f'<div class="ms-big">{ui.logo(h)}<div>{html.escape(h["name"])}</div>'
-        f"{ui.badge(*res['tiers']['home'])}</div>"
-    )
     rv = service.match_review(conn, res)
-    center = c2.empty()
-    eh, ea = res["markets"]["exp_goals"]
-    if rv:
-        mtype_lbl = service.MATCH_TYPES[res["match_type"]]
-        center.html(
-            f'<div class="ms-big"><div class="ms-muted">✅ Maç Bitti · {mtype_lbl}</div>'
-            f'<div style="font-size:2.3rem;color:#22c55e">{rv["score"][0]} – {rv["score"][1]}</div>'
-            + f'<div class="ms-muted">Model ön-tahmini: {eh:.1f} – {ea:.1f} gol · '.replace(".", ",")
-            + f"{ui.local_time(res['kickoff_utc'])}</div></div>"
-        )
-    c3.html(
-        f'<div class="ms-big">{ui.logo(a)}<div>{html.escape(a["name"])}</div>'
-        f"{ui.badge(*res['tiers']['away'])}</div>"
-    )
+    board = st.empty()
     if rv:
         with st.container(border=True):
             st.markdown(f"**Maç bitti: {rv['score'][0]} – {rv['score'][1]}.** Tahminle karşılaştırma:")
@@ -926,14 +910,7 @@ def match_screen(sim_id: int):
         st.warning("**Eksik veri:** " + " ".join(res["notes"]), icon="ℹ️")
     base = res
     res = scenario_box(base)
-    if not rv:
-        eh, ea = res["markets"]["exp_goals"]
-        label = "Senaryo" if res.get("scenario") else service.MATCH_TYPES[res["match_type"]]
-        center.html(
-            f'<div class="ms-big"><div class="ms-muted">{label}</div>'
-            f'<div style="font-size:2rem">{eh:.1f} – {ea:.1f}</div>'.replace(".", ",")
-            + f'<div class="ms-muted">beklenen gol · {ui.local_time(res["kickoff_utc"])}</div></div>'
-        )
+    centre.scoreboard(board, h, a, res, rv)
     centre.compare(base, res)
     tabs = st.tabs(
         ["Özet", "Kadrolar", "Derin analiz", "Dinamik simülasyon", "Tahmin geçmişi", "Model şeffaflığı"],

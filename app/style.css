@@ -46,4 +46,13 @@
 .fs-title{border-left:4px solid #10b988;padding:3px 0 4px 19px;margin:10px 0 16px}
 .fs-title small{font-size:.79rem;letter-spacing:.065em;font-weight:600;opacity:.75}
 .stApp .fs-title h1{padding:4px 0 0;margin:0;font-size:clamp(1.6rem,3vw,2.05rem)}
+.fs-board{background:radial-gradient(ellipse at 50% 110%,#15433f,transparent 70%),#101e33;color:#fff;text-align:center;border-radius:20px;padding:20px clamp(10px,4vw,62px)}
+.fs-duel{display:grid;grid-template-columns:1fr 1fr 1fr;align-items:center;gap:6px;margin:18px 0}
+.fs-duel strong{display:block;font-size:clamp(.87rem,1.7vw,1.36rem);overflow-wrap:anywhere;line-height:1.2;margin:7px 0}
+.fs-duel img{width:clamp(42px,6vw,74px);aspect-ratio:1;object-fit:contain;filter:drop-shadow(0 3px 6px #0004)}
+.fs-duel small{color:#bccee4}.fs-duel b{display:block;white-space:nowrap;font-size:clamp(1rem,3.1vw,2.9rem);letter-spacing:-.04em}
+.fs-board .fs-probs span{color:white;font-size:1rem}
+.fs-line{display:flex;gap:3px;border-radius:6px;overflow:hidden}
+.fs-line i{height:6px;background:#46dbaf}.fs-line i:nth-child(2){background:#b7c7dc}.fs-line i:last-child{background:#649aff}
+@media(max-width:540px){.fs-duel .ms-badge{font-size:.66rem;white-space:normal}.fs-board .fs-eyebrow{font-size:.7rem}}
 </style>

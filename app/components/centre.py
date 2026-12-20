@@ -196,3 +196,69 @@ def compare(base, current):
             if st.button("Karşılaştırmayı temizle"):
                 cases.clear()
                 st.rerun()
+
+
+def find_matches(matches):
+    import unicodedata
+
+    def fold(value):
+        return (
+            unicodedata.normalize("NFKD", value.casefold().replace("ı", "i"))
+            .encode("ascii", "ignore")
+            .decode()
+        )
+
+    search, order = st.columns([3, 2])
+    words = fold(
+        search.text_input(
+            "Fikstürde ara", placeholder="Takım veya lig adı", icon=":material/search:", key="fixture_text"
+        )
+    ).split()
+    sort = order.selectbox(
+        "Sıralama", ["Favoriler önce", "Başlama saati", "En dengeli", "En belirgin favori"]
+    )
+    if words:
+
+        def matches_words(m):
+            names = fold(" ".join(m.get(k) or "" for k in ("home", "away", "league")))
+            return all(word in names for word in words)
+
+        matches = [m for m in matches if matches_words(m)]
+    if sort == "Başlama saati":
+        matches = sorted(matches, key=lambda m: m["kickoff_utc"])
+    elif sort in ("En dengeli", "En belirgin favori"):
+
+        def rank(m):
+            probs = [m.get(k) for k in ("p_home", "p_draw", "p_away")]
+            if None in probs:
+                return (1, 0, m["kickoff_utc"])
+            return (0, max(probs) if sort == "En dengeli" else -max(probs), m["kickoff_utc"])
+
+        matches = sorted(matches, key=rank)
+        st.caption(
+            "Otomatik 1-X-2 tahminindeki en yüksek olasılığa göre sıralandı. Tahminsiz maçlar en sonda."
+        )
+    return matches
+
+
+def scoreboard(slot, home, away, res, review):
+    def side(team, key):
+        badge = ui.badge(*res["tiers"][key])
+        return f"<div>{ui.logo(team)}<strong>{html.escape(team['name'])}</strong>{badge}</div>"
+
+    if review:
+        value = " – ".join(map(str, review["score"]))
+        label = "Maç bitti"
+    else:
+        value = " – ".join(ui.fmt_num(v, 2) for v in res["markets"]["exp_goals"])
+        label = "Senaryo · Beklenen gol" if res.get("scenario") else "Beklenen gol"
+    k = res["markets"]["1x2"]
+    slot.html(f"""<section class="fs-board">
+    <div class="fs-eyebrow">{ui.local_time(res["kickoff_utc"])} ·
+    {service.MATCH_TYPES[res["match_type"]]}</div>
+    <div class="fs-duel">{side(home, "home")}<div><small>{label}</small>
+    <b>{value}</b></div>{side(away, "away")}</div>
+    {strip([k[x] for x in ("1", "X", "2")], "")}
+    <div class="fs-line" aria-hidden="true">
+    {"".join(f'<i style="flex:{k[x]}"></i>' for x in ("1", "X", "2"))}
+    </div></section>""")
