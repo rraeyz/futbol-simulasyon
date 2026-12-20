@@ -1,8 +1,17 @@
-## Futbol Maç Simülasyonu v0.19.0
+## Futbol Maç Simülasyonu v0.19.1
 
 > **Bu bir bahis tavsiyesi değildir.** Program olasılık ve senaryo hesaplar; hiçbir spor sonucu önceden bilinemez.
 
-### Öne Çıkan Yenilikler ve Düzeltmeler
+### Hızlı Veri Güncelleme Ara Sürümü (`v0.19.1`)
+
+- **Güncelleme sonundaki 3,5+ dakikalık "Sofascore'da takılı kalma" giderildi (`scheduler.py`):**
+  - Sofascore aslında 0,0 sn'de geçmesine rağmen hemen sonrasında `free_job` içinde tüm 33.500+ maçlık ağır kadro kalibrasyonu (`run_if_missing=True`) ve koşulsuz 94k oyuncu ikiz taraması çalıştığından ilerleme çubuğu son adımda 3,5+ dakika donuyordu.
+  - Ağır kadro kalibrasyonu artık veri güncellemesini bloklamaz (`run_if_missing=False`); oyuncu ikiz taraması yalnızca yeni kadro/oyuncu eklendiyse ve ilerleme metni güncellenerek çalışır.
+  - Kapalı tutulan kaynaklar (Sofascore, FBref, WhoScored, Understat, API-Football, football-data.co.uk vb.) artık aktif adım listesine eklenmez, başta tek satırda atlandığı bildirilir.
+- **`beyondELO` 245 sn → <1 sn hızlandırıldı (`free_sources.py`):**
+  - 3.500+ kulüp için her seferinde tüm `teams` tablosunu tarayan N+1 sorgu döngüsü tek seferlik bellek içi eşleştirmeye (`O(1)`) alındı.
+
+### v0.19.0 ile Gelen Ana Yenilikler (Bu Sürüme Dahildir)
 
 - **🎫 Ayrı Kuponlar Sayfası, Otomatik Sonuç Takibi, Öz-Öğrenme ve AI İncelemesi (`app/views/kuponlar.py`, `src/matchsim/coupons.py`):**
   - Yan menüye bağımsız **Kuponlar** sayfası eklendi: akıllı kupon üretme, kayıtlı kuponları maç sonuçlarıyla otomatik sonuçlandırma (`✅/❌/⏳`) ve **Pazar Bazlı Öz-Öğrenme** sekmesi.

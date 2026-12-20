@@ -1041,10 +1041,40 @@ def load_beyondelo(conn: sqlite3.Connection) -> dict:
                 (m["home_score"], m["away_score"], mid),
             ).rowcount:
                 out["sonuc"] += 1
-    for name, (_, rating, as_of) in ratings.items():
-        team_id = _resolve_team(conn, name, source="beyondelo", fuzzy=False)
+    # O(1) toplu bellek ici eslestirme: 3500+ kulup icin N+1 SQL taramasini (~245 sn -> <0.3 sn) onler
+    alias_map = {
+        str(k): int(tid)
+        for tid, k in conn.execute(
+            "SELECT team_id, source_key FROM team_aliases WHERE source = 'beyondelo'"
+        )
+    }
+    by_key: dict[str, list[tuple[int, str | None]]] = {}
+    for tid, tname, tcountry in conn.execute("SELECT id, name, country FROM teams WHERE national = 0"):
+        by_key.setdefault(aliases._key(tname), []).append((int(tid), aliases._norm_country(tcountry)))
+    new_aliases: list[tuple[int, str]] = []
+    for name, (ccode, rating, as_of) in ratings.items():
+        team_id = alias_map.get(name)
+        if team_id is None:
+            cand_c = aliases._norm_country(UEFA_COUNTRIES.get(ccode))
+            eq_keys = aliases._equivalent_keys(name)
+            hits: list[int] = []
+            for ek in eq_keys:
+                for tid, tc in by_key.get(ek, ()):
+                    if cand_c is None or tc is None or tc == cand_c:
+                        hits.append(tid)
+            uniq = list(dict.fromkeys(hits))
+            if len(uniq) == 1:
+                team_id = uniq[0]
+                alias_map[name] = team_id
+                new_aliases.append((team_id, name))
         if team_id is not None:
             elo_rows.append((team_id, as_of, rating))
+    if new_aliases:
+        conn.executemany(
+            "INSERT INTO team_aliases (team_id, source, source_key) VALUES (?, 'beyondelo', ?)"
+            " ON CONFLICT (source, source_key) DO NOTHING",
+            new_aliases,
+        )
     conn.executemany(
         "INSERT OR REPLACE INTO elo (team_id, date, elo, source) VALUES (?, ?, ?, 'beyondelo')", elo_rows
     )

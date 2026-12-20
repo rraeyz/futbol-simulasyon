@@ -316,23 +316,87 @@ def free_job(conn: sqlite3.Connection, force_full: bool = False) -> dict:
         )
         from matchsim.ingest import sportmonks
 
-        steps = (
-            ("kulup", "Kulüp sonuçları (football-data.co.uk)", free_sources.load_football_data_uk),
-            ("milli", "Milli maçlar", free_sources.load_international),
-            ("fikstur", "Haftalık fikstür", free_sources.load_fixtures),
-            ("sportmonks", "Sportmonks (skor, xG, kadro)", sportmonks.load),
-            ("api_football", "API-Football (skor, fikstür, kadro)", _api_football_step),
-            ("sampiyonlar_ligi", "Şampiyonlar Ligi", free_sources.load_football_data_org),
-            ("oranlar", "Oranlar ve fikstür", free_sources.load_odds_api),
-            ("uefa_sonuclari", "UEFA sonuçları", free_sources.load_odds_scores),
-            ("beyondelo", "beyondELO", free_sources.load_beyondelo),
-            ("understat_xg", "Understat xG", soccerdata_adapter.load_understat_xg),
-            ("whoscored", "WhoScored kadroları", soccerdata_adapter.load_whoscored),
-            ("whoscored_eksik", "WhoScored sakat/cezalı", soccerdata_adapter.load_whoscored_missing),
-            ("fbref", "FBref kadroları", soccerdata_adapter.load_fbref),
-            ("espn_kadro", "ESPN kadroları", espn.load_lineups),
-            ("sofascore", "Sofascore skorları", soccerdata_adapter.load_sofascore),
+        sd_cfg = config.settings().get("soccerdata") or {}
+        fdu_on = free_sources.football_data_uk_enabled
+        all_steps = (
+            ("kulup", "Kulüp sonuçları (football-data.co.uk)", free_sources.load_football_data_uk, fdu_on),
+            ("milli", "Milli maçlar", free_sources.load_international, lambda: True),
+            ("fikstur", "Haftalık fikstür", free_sources.load_fixtures, fdu_on),
+            (
+                "sportmonks",
+                "Sportmonks (skor, xG, kadro)",
+                sportmonks.load,
+                lambda: sportmonks.enabled() and bool(config.env("SPORTMONKS_KEY")),
+            ),
+            (
+                "api_football",
+                "API-Football (skor, fikstür, kadro)",
+                _api_football_step,
+                lambda: router.api_football_enabled() and bool(config.env("API_FOOTBALL_KEY")),
+            ),
+            (
+                "sampiyonlar_ligi",
+                "Şampiyonlar Ligi",
+                free_sources.load_football_data_org,
+                lambda: bool(config.env("FOOTBALL_DATA_ORG_KEY")),
+            ),
+            (
+                "oranlar",
+                "Oranlar ve fikstür",
+                free_sources.load_odds_api,
+                lambda: bool(config.env("ODDS_API_KEY")),
+            ),
+            (
+                "uefa_sonuclari",
+                "UEFA sonuçları",
+                free_sources.load_odds_scores,
+                lambda: bool(config.env("ODDS_API_KEY")),
+            ),
+            (
+                "beyondelo",
+                "beyondELO",
+                free_sources.load_beyondelo,
+                lambda: bool(config.env("BEYONDELO_KEY")),
+            ),
+            (
+                "understat_xg",
+                "Understat xG",
+                soccerdata_adapter.load_understat_xg,
+                lambda: bool(sd_cfg.get("enabled")),
+            ),
+            (
+                "whoscored",
+                "WhoScored kadroları",
+                soccerdata_adapter.load_whoscored,
+                lambda: bool(sd_cfg.get("whoscored")),
+            ),
+            (
+                "whoscored_eksik",
+                "WhoScored sakat/cezalı",
+                soccerdata_adapter.load_whoscored_missing,
+                lambda: bool(sd_cfg.get("whoscored")),
+            ),
+            (
+                "fbref",
+                "FBref kadroları",
+                soccerdata_adapter.load_fbref,
+                lambda: bool(sd_cfg.get("fbref")),
+            ),
+            ("espn_kadro", "ESPN kadroları", espn.load_lineups, espn.enabled),
+            (
+                "sofascore",
+                "Sofascore skorları",
+                soccerdata_adapter.load_sofascore,
+                lambda: bool(sd_cfg.get("sofascore")),
+            ),
         )
+        steps = [(name, label, fn) for name, label, fn, is_on in all_steps if is_on()]
+        skipped_off = [label for _, label, _, is_on in all_steps if not is_on()]
+        if skipped_off:
+            tail = "…" if len(skipped_off) > 6 else ""
+            logs = _append_log(
+                f"ℹ️ Kapalı kaynaklar atlandı ({len(skipped_off)}): {', '.join(skipped_off[:6])}{tail}"
+            )
         _write_shared_status(
             running=True, step="Başlatılıyor…", step_index=0, step_total=len(steps), logs=logs
         )
@@ -390,23 +454,37 @@ def free_job(conn: sqlite3.Connection, force_full: bool = False) -> dict:
                     running=True, step=label, step_index=idx, step_total=len(steps), logs=logs
                 )
             _save_checkpoints(checkpoints)
+            added_players = any(
+                isinstance(v, dict) and (v.get("kadro", 0) > 0 or v.get("yeni_oyuncu", 0) > 0)
+                for v in report.values()
+            )
             if not control.should_stop():
-                try:
-                    from matchsim.db import aliases as db_aliases
+                if added_players:
+                    try:
+                        from matchsim.db import aliases as db_aliases
 
-                    rep_pl = db_aliases.repair_duplicate_players(conn)
-                    if rep_pl.get("merged_players") or rep_pl.get("filled_positions"):
-                        report["oyuncu_birlestirme"] = rep_pl
-                        logs = _append_log(
-                            f"🧩 Oyuncu eşleştirme: {rep_pl['merged_players']} ikiz birleştirildi, "
-                            f"{rep_pl['filled_positions']} mevki tamamlandı."
+                        logs = _append_log("▶ Son kontrol: oyuncu eşleştirme…")
+                        _write_shared_status(
+                            running=True,
+                            step="Son kontrol: oyuncu eşleştirme…",
+                            step_index=len(steps),
+                            step_total=len(steps),
+                            logs=logs,
                         )
-                except Exception as e:
-                    log.warning("oyuncu birlestirme kontrolu basarisiz: %s", e)
+                        rep_pl = db_aliases.repair_duplicate_players(conn)
+                        if rep_pl.get("merged_players") or rep_pl.get("filled_positions"):
+                            report["oyuncu_birlestirme"] = rep_pl
+                            logs = _append_log(
+                                f"🧩 Oyuncu eşleştirme: {rep_pl['merged_players']} ikiz birleştirildi, "
+                                f"{rep_pl['filled_positions']} mevki tamamlandı."
+                            )
+                    except Exception as e:
+                        log.warning("oyuncu birlestirme kontrolu basarisiz: %s", e)
                 try:
                     from matchsim.eval import lineup_calibration
 
-                    lc = lineup_calibration.status(conn, run_if_missing=True)
+                    # Agir kalibrasyon veri guncellemesini 3-4 dk bloklamasin: yalnizca mevcut durumu oku
+                    lc = lineup_calibration.status(conn, run_if_missing=False)
                     if lc.get("ready_leagues"):
                         report["kadro_ablasyon"] = {
                             "hazir_lig": len(lc["ready_leagues"]),
