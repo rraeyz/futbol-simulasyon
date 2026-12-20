@@ -830,7 +830,7 @@ wheels = [
 
 [[package]]
 name = "matchsim"
-version = "0.19.4"
+version = "0.20.0"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
@@ -861,7 +861,7 @@ requires-dist = [
     { name = "requests", specifier = ">=2.32" },
     { name = "scipy", specifier = ">=1.13" },
     { name = "soccerdata", specifier = ">=2026.43" },
-    { name = "streamlit", specifier = ">=1.46" },
+    { name = "streamlit", specifier = ">=1.68" },
     { name = "tzdata", specifier = ">=2024.1" },
 ]
 

@@ -23,7 +23,7 @@ if _now_ts - float(st.session_state.get("_kp_last_settle_ts", 0.0)) > 60.0:
     _settled_now = coupon_mod.settle_coupons(conn)
     st.session_state["_kp_last_settle_ts"] = _now_ts
 
-st.title("🎫 Kuponlar")
+ui.heading("Kuponlar", "Maç merkezi")
 st.caption(
     "Akıllı kombinasyon oluştur, kuponlarını kaydet, maçlar bittikçe tutma durumlarını otomatik takip et ve "
     "modelin geçmiş pazar güvenilirliğiyle kendini nasıl eğittiğini gör. " + ui.DISCLAIMER

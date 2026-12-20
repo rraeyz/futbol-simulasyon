@@ -7,19 +7,27 @@ from matchsim.ingest import scheduler
 st.set_page_config(page_title="Maç Simülasyonu", page_icon="⚽", layout="wide")
 
 nav = st.navigation(
-    [
-        st.Page("views/maclar.py", title="Maçlar", icon="⚽", default=True),
-        st.Page("views/canli.py", title="Canlı takip", icon="🔴"),
-        st.Page("views/kuponlar.py", title="Kuponlar", icon="🎫"),
-        st.Page("views/kesfet.py", title="Keşfet", icon="🔎"),
-        st.Page("views/takim.py", title="Takım", icon="🛡️"),
-        st.Page("views/oyuncu.py", title="Oyuncu", icon="🏃"),
-        st.Page("views/sezon.py", title="Sezon", icon="🏆"),
-        st.Page("views/turnuva.py", title="Avrupa kupaları", icon="🌍"),
-        st.Page("views/performans.py", title="Performans", icon="📈"),
-        st.Page("views/veri_durumu.py", title="Veri durumu", icon="📊"),
-        st.Page("views/ayarlar.py", title="Ayarlar", icon="⚙️"),
-    ]
+    {
+        "Maç merkezi": [
+            st.Page("views/maclar.py", title="Maçlar", icon=":material/sports_soccer:", default=True),
+            st.Page("views/canli.py", title="Canlı takip", icon=":material/sensors:"),
+            st.Page("views/kuponlar.py", title="Kuponlar", icon=":material/confirmation_number:"),
+        ],
+        "Keşfet": [
+            st.Page("views/kesfet.py", title="Ligler ve fikstür", icon=":material/explore:"),
+            st.Page("views/takim.py", title="Takımlar", icon=":material/shield:"),
+            st.Page("views/oyuncu.py", title="Oyuncular", icon=":material/person:"),
+        ],
+        "Organizasyonlar": [
+            st.Page("views/sezon.py", title="Sezon", icon=":material/leaderboard:"),
+            st.Page("views/turnuva.py", title="Avrupa kupaları", icon=":material/emoji_events:"),
+        ],
+        "Sistem": [
+            st.Page("views/performans.py", title="Performans", icon=":material/monitoring:"),
+            st.Page("views/veri_durumu.py", title="Veri durumu", icon=":material/database:"),
+            st.Page("views/ayarlar.py", title="Ayarlar", icon=":material/settings:"),
+        ],
+    }
 )
 
 
@@ -68,7 +76,7 @@ def auto_update_tick() -> bool:
 tab_watcher()
 auto_update_tick()
 with st.sidebar:
-    st.caption(f"Sürüm v{__version__}")
+    st.caption(f"FutbolSim  /  v{__version__}")
     update_box()
     if st.button("Programı kapat", width="stretch", help="Arayüzü ve arka plandaki veri toplayıcıyı kapatır"):
         st.success("Program kapatılıyor. Bu sekmeyi kapatabilirsiniz; yeniden açmak için kısayola tıklayın.")

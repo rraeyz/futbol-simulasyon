@@ -1,0 +1,198 @@
+"""Maç merkezinin özetleri, filtreleri ve tahmin geçmişi."""
+
+import html
+from datetime import UTC, datetime, timedelta
+
+import pandas as pd
+import streamlit as st
+import ui
+
+from matchsim import service
+
+
+def header(conn, now):
+    local = now.astimezone(ui.TZ)
+    start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    dates = [d.astimezone(UTC).isoformat() for d in (start, start + timedelta(days=1))]
+    total, finished = conn.execute(
+        "SELECT count(*),count(home_goals) FROM matches WHERE kickoff_utc>=? AND kickoff_utc<?"
+        " AND coalesce(status,'NS') NOT IN ('PST','CANC','ABD')",
+        dates,
+    ).fetchone()
+    horizon = (now + timedelta(hours=48)).isoformat()
+    ready, confirmed = conn.execute(
+        "SELECT count(*),coalesce(sum((SELECT count(*) FROM prematch_xi x WHERE x.match_id=m.id)=2),0)"
+        " FROM matches m WHERE kickoff_utc>? AND kickoff_utc<? AND home_goals IS NULL AND EXISTS"
+        " (SELECT 1 FROM predictions p WHERE p.match_id=m.id AND p.locked=0)",
+        (now.isoformat(), horizon),
+    ).fetchone()
+    months = "Ocak Şubat Mart Nisan Mayıs Haziran Temmuz Ağustos Eylül Ekim Kasım Aralık".split()
+    days = "Pazartesi Salı Çarşamba Perşembe Cuma Cumartesi Pazar".split()
+    date = f"{local.day} {months[local.month - 1]} {local.year} · {days[local.weekday()]}"
+    stats = [
+        ("Bugünkü maçlar", total),
+        ("Tamamlanan", finished),
+        ("48 saat · Tahmin", ready),
+        ("Kadroları hazır", confirmed),
+    ]
+    cards = "".join(f"<div><b>{n}</b><span>{title}</span></div>" for title, n in stats)
+    st.html(f"""<header class="fs-hero">
+    <div class="fs-eyebrow">FUTBOLSİM &nbsp; / &nbsp; {date}</div>
+    <h1>Maç merkezi</h1><div class="fs-kpis">{cards}</div>
+    <div aria-hidden="true" class="fs-field"><i></i><i></i><i></i><i></i></div></header>""")
+
+
+def shortlist(matches, fav_teams, fav_leagues, now):
+    labels = ["Tümü", "Bugün", "Yarın", "48 saat", "Favoriler"]
+    selected = st.pills("Hızlı seçim", labels, default="Tümü", key="quick_day", label_visibility="collapsed")
+    if selected == "Favoriler":
+        if not (fav_teams or fav_leagues):
+            st.caption("Favorilerini Ayarlar bölümünden ekleyebilirsin.")
+        return [
+            m
+            for m in matches
+            if m["competition"] in fav_leagues or {m["home_team_id"], m["away_team_id"]} & fav_teams
+        ]
+    if selected == "48 saat":
+        return [m for m in matches if datetime.fromisoformat(m["kickoff_utc"]) < now + timedelta(hours=48)]
+    if selected in ("Bugün", "Yarın"):
+        day = now.astimezone(ui.TZ).date() + timedelta(days=int(selected == "Yarın"))
+        return [
+            m for m in matches if datetime.fromisoformat(m["kickoff_utc"]).astimezone(ui.TZ).date() == day
+        ]
+    return matches
+
+
+def forecast_cards(conn, matches):
+    if not matches:
+        return {}
+    ids = [m["id"] for m in matches]
+    return {
+        r["match_id"]: dict(r)
+        for r in conn.execute(
+            "SELECT match_id,p_home,p_draw,p_away,created_at_utc FROM predictions"
+            f" WHERE locked=0 AND match_id IN ({','.join('?' for _ in ids)}) ORDER BY id",
+            ids,
+        )
+    }
+
+
+def strip(probs, caption):
+    labels = ("1", "X", "2")
+    values = "".join(f"<span>{k} <b>{ui.pct(v, 0)}</b></span>" for k, v in zip(labels, probs, strict=True))
+    return f'<div class="fs-probs">{values}</div><div class="ms-muted">{html.escape(caption)}</div>'
+
+
+def timeline(conn, res):
+    if not res.get("match_id"):
+        st.info("Zaman çizelgesi fikstürden açılan maçların otomatik tahminlerini gösterir.")
+        return
+    rows = conn.execute(
+        "SELECT * FROM forecast_history WHERE match_id=? ORDER BY id", (res["match_id"],)
+    ).fetchall()
+    st.subheader("Tahmin geçmişi")
+    st.caption("Otomatik modelin değişen tahminleri kaydedilir. Kişisel senaryolar bu grafiğe girmez.")
+    if not rows:
+        st.info("Bu maç için henüz zaman damgalı tahmin yok. Kayıtlar bu sürümden itibaren birikir.")
+        return
+    chart = pd.DataFrame(
+        [
+            {
+                "Zaman": ui.local_time(r["at_utc"]),
+                "1": r["p_home"],
+                "X": r["p_draw"],
+                "2": r["p_away"],
+                "Ev": r["source_home"] or "—",
+                "Deplasman": r["source_away"] or "—",
+                "Piyasa": "Dahil" if r["blended"] else "Hariç",
+                "Sürüm": r["model_version"],
+            }
+            for r in rows
+        ]
+    )
+    if len(rows) > 1:
+        delta = 100 * (rows[-1]["p_home"] - rows[0]["p_home"])
+        st.caption(
+            f"Ev sahibi galibiyeti ilk kayıttan bu yana {delta:+.2f} puan değişti.".replace(".", ",", 1)
+        )
+        plot = chart[["1", "X", "2"]] * 100
+        plot.index = pd.to_datetime([r["at_utc"] for r in rows], utc=True).tz_convert(ui.TZ)
+        st.line_chart(plot, color=["#10b981", "#94a3b8", "#4789ff"], y_label="Olasılık (%)")
+    st.dataframe(
+        chart.iloc[::-1],
+        hide_index=True,
+        width="stretch",
+        column_config={k: st.column_config.NumberColumn(format="percent") for k in ("1", "X", "2")},
+    )
+    st.download_button(
+        "Geçmişi indir",
+        chart.to_csv(index=False).encode("utf-8-sig"),
+        file_name=f"tahmin-{res['match_id']}.csv",
+        mime="text/csv",
+    )
+
+
+def archive(conn, open_sim):
+    count = conn.execute("SELECT count(*) FROM simulations").fetchone()[0]
+    if not count:
+        st.caption("İlk simülasyonundan sonra geçmişini burada görebilirsin.")
+        return
+    pages = (count + 5) // 6
+    page = st.number_input(f"{count} kayıt · Sayfa", min_value=1, max_value=pages, step=1, key="histpage")
+    hist = service.history(conn, limit=6, offset=(page - 1) * 6)
+    for r in hist:
+        with st.container(border=True):
+            a, b, c, d = st.columns([4, 5, 1, 1], vertical_alignment="center")
+            a.html(ui.team_html(r["home"]) + ui.team_html(r["away"]))
+            a.caption(ui.local_time(r["created_at_utc"]))
+            b.html(ui.prob_bar(*(r["markets"]["1x2"][key] for key in ("1", "X", "2"))))
+            rv = service.match_review(conn, r)
+            if rv:
+                b.caption(f"Sonuç {rv['score'][0]} – {rv['score'][1]} · RPS {ui.fmt_num(rv['rps'], 3)}")
+            if c.button("Aç", key=f"open_{r['id']}"):
+                open_sim(r["id"])
+                st.rerun()
+            with d.popover(":material/delete:", help="Kaydı sil"):
+                st.write("Bu simülasyon geçmişten silinsin mi?")
+                if st.button("Sil", key=f"del_{r['id']}"):
+                    service.delete(conn, r["id"])
+                    st.rerun()
+
+
+def compare(base, current):
+    """En fazla beş geçici senaryoyu aynı maçın model çıktısıyla karşılaştır."""
+    key = f"variants_{base['id']}_{base.get('fingerprint', '')}"
+    cases = st.session_state.setdefault(key, {})
+    if not cases and not current.get("scenario"):
+        return
+
+    def row(r):
+        k = r["markets"]
+        return {
+            **{label: ui.pct(v) for label, v in k["1x2"].items()},
+            "2,5 üst": ui.pct(k["over_under"]["2.5"]["ust"]),
+            "KG var": ui.pct(k["btts"]["var"]),
+            "Beklenen gol": " – ".join(ui.fmt_num(v) for v in k["exp_goals"]),
+        }
+
+    with st.expander("Senaryoları karşılaştır", icon=":material/compare_arrows:"):
+        st.caption(
+            "Değişimler sırasıyla ev ve deplasmanın hücum / savunma yüzdeleridir. Bu oturumda saklanır."
+        )
+        if current.get("scenario"):
+            changes = current["changes"]
+            label = "Ev {:+.0%} / {:+.0%}   ·   Dep {:+.0%} / {:+.0%}".format(*changes)
+            if st.button("Karşılaştırmaya ekle", disabled=len(cases) >= 5 or label in cases):
+                cases[label] = row(current)
+        if cases:
+            data = pd.DataFrame.from_dict({"Model": row(base), **cases}, orient="index")
+            st.dataframe(data, width="stretch")
+            st.download_button(
+                "Karşılaştırmayı indir",
+                data.to_csv().encode("utf-8-sig"),
+                file_name="senaryolar.csv",
+                mime="text/csv",
+            )
+            if st.button("Karşılaştırmayı temizle"):
+                cases.clear()
+                st.rerun()

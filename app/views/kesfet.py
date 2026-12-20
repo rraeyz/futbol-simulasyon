@@ -12,7 +12,7 @@ conn = ui.conn()
 ui.css()
 POS = ui.POS_LONG
 
-st.title("🔎 Keşfet")
+ui.heading("Ligler ve fikstür", "Keşfet")
 st.caption(
     "Lig, takım ve ülke seçip fikstürü gör, istediğin maçı simüle et; oyuncuları, takımları ve ligleri "
     "incele. Oyuncu puanı API-Football ölçeğinde."

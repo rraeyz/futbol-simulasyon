@@ -118,10 +118,11 @@ def lineup_editor(conn, res: dict, xi: dict, unavailable_fn, open_sim_fn):
                     before_utc=res.get("kickoff_utc"),
                 )
                 squad_by = {p["player_id"]: p for p in squad}
-                # Mevcut ilk 11 oyunculari aktif filtre disinda kalmissa yine de secilebilir olsun
+                # Yalnızca bu maçın resmî kadrosu, geçmiş maç kanıtı olmadan oyuncu ekleyebilir.
+                official = xi.get(side, {}).get("source") == "Resmi 11"
                 for st_p in xi.get(side, {}).get("starters", []):
                     pid = st_p.get("player_id")
-                    if pid is not None and pid not in squad_by:
+                    if official and pid is not None and pid not in squad_by:
                         squad_by[pid] = {
                             "player_id": pid,
                             "api_id": st_p.get("api_id"),
@@ -130,7 +131,7 @@ def lineup_editor(conn, res: dict, xi: dict, unavailable_fn, open_sim_fn):
                         }
                         squad.append(squad_by[pid])
                 if len(squad) < 11:
-                    st.caption("Bu takımın oyuncu listesi yok; kadro düzenlenemez (tahmin takım gücünden).")
+                    st.caption("Güncel 11 doğrulanamadı. Eski oyuncuları yalnızca senaryo için açabilirsin.")
                     ok_all = False
                     continue
                 cur = xi.get(side, {}).get("formation")
@@ -194,6 +195,11 @@ def lineup_editor(conn, res: dict, xi: dict, unavailable_fn, open_sim_fn):
                 chosen[side] = [
                     {**p, "grid": sl["grid"], "number": None} for p, sl in zip(picks, slots, strict=True) if p
                 ]
+        if len(chosen) == 2 and {p["player_id"] for p in chosen["home"]} & {
+            p["player_id"] for p in chosen["away"]
+        }:
+            st.error("Aynı oyuncu iki takımın kadrosunda birden yer alamaz.")
+            ok_all = False
         if not ok_all or len(chosen) < 2:
             st.button(
                 "🔄 Seçili 11 ile yeniden simüle et",

@@ -6,8 +6,8 @@ from datetime import UTC, datetime, timedelta
 import pandas as pd
 import streamlit as st
 import ui
+from components import centre, lineup_ui, match_panels, onboarding
 from components import coupon as coupon_ui
-from components import lineup_ui, match_panels, onboarding
 
 from matchsim import config, explore, service
 from matchsim.features.typical_xi import fetch_recent_lineup, lineup_for
@@ -34,7 +34,7 @@ def close_sim():
 
 
 @st.cache_data(ttl=600)
-def team_options() -> list[tuple[int, str]]:
+def team_options(database: str) -> list[tuple[int, str]]:
     rows = conn.execute(
         "SELECT t.id, t.name, t.country, t.national FROM teams t WHERE t.id IN ("
         " SELECT home_team_id FROM matches UNION SELECT away_team_id FROM matches"
@@ -47,10 +47,6 @@ def team_options() -> list[tuple[int, str]]:
         return r["name"] + (f" · {ui.country_tr(r['country'])}" if r["country"] else "")
 
     return [(r["id"], label(r)) for r in rows]
-
-
-# Lig filtresinde once gosterilenler: Super Lig, SL/AL/KL, buyuk 5 lig, milli turnuvalar.
-PRIORITY = [203, 2, 3, 848, 39, 140, 135, 78, 61, 1, 4, 5, 960, 10]
 
 
 def coupon_suggestion(fx):
@@ -88,7 +84,11 @@ def started_box(sel: dict):
     only_pred = st.toggle("Yalnızca tahmini olanlar", value=only_default, key="started_pred")
     if only_pred:
         games = [g for g in games if g["pred"]]
-    visible_started = games[:30]
+    num = st.session_state.get("started_n", 6)
+    visible_started = games[:num]
+    if len(games) > num and st.button("Daha fazla sonuç göster", key="more_started"):
+        st.session_state["started_n"] = num + 6
+        st.rerun()
     tmap_started = service.teams_info_bulk(
         conn, [t for g in visible_started for t in (g["home_team_id"], g["away_team_id"])]
     )
@@ -121,12 +121,10 @@ def started_box(sel: dict):
 
 # ---------------------------------------------------------------------------------------------
 def home_screen():
-    st.title("⚽ Maç simülasyonu")
-    st.caption("Yaklaşan bir maçı seç ya da istediğin iki takımı eşleştir. " + ui.DISCLAIMER)
-
-    with st.container(border=True):
-        st.subheader("Serbest eşleşme")
-        opts = team_options()
+    now = datetime.now(UTC)
+    centre.header(conn, now)
+    with st.expander("Serbest eşleşme · İki takım seç", icon=":material/swap_horiz:"):
+        opts = team_options(str(config.DB_PATH))
         labels = dict(opts)
         c1, c2, c3 = st.columns([5, 5, 3], vertical_alignment="bottom")
         home = c1.selectbox(
@@ -153,11 +151,10 @@ def home_screen():
             st.rerun()
 
     st.subheader("Yaklaşan maçlar")
-    now = datetime.now(UTC)
     opts = explore.fixture_options(conn, now.isoformat(), (now + timedelta(days=15)).isoformat())
-    present = {x["id"] for x in opts["leagues"]}
-    sel = ui.match_filter("up", opts, default_leagues=[lid for lid in PRIORITY if lid in present][:3])
-    days = st.slider("Kaç gün içindeki maçlar", 1, 14, 7, key="up_days")
+    with st.expander("Lig, ülke, takım ve tarih filtreleri", icon=":material/tune:"):
+        sel = ui.match_filter("up", opts)
+        days = st.slider("Kaç gün içindeki maçlar", 1, 14, 7, key="up_days")
     fx = explore.Filter(
         countries=sel["countries"],
         kind=sel["kind"],
@@ -166,7 +163,7 @@ def home_screen():
         since=now.isoformat(timespec="seconds"),
         until=(now + timedelta(days=days)).isoformat(timespec="seconds"),
     )
-    shown = st.session_state.get("up_n", 24)
+    shown = st.session_state.get("up_n", 9)
     up = explore.fixtures(conn, fx, "upcoming", limit=500)
     fav_cfg = config.settings().get("favorites") or {}
     fav_teams = set(fav_cfg.get("teams") or [])
@@ -183,6 +180,7 @@ def home_screen():
                 m["kickoff_utc"],
             ),
         )
+    up = centre.shortlist(up, fav_teams, fav_leagues, now)
     if not opts["teams"]:
         total_matches = conn.execute("SELECT count(*) FROM matches").fetchone()[0]
         if total_matches == 0:
@@ -195,52 +193,7 @@ def home_screen():
     elif not up:
         st.info("Bu filtreyle yaklaşan maç yok; filtreyi genişlet ya da gün sayısını artır.")
     else:
-        st.caption(f"{len(up)} maç. Kupon önerisi de bu filtredeki maçlardan yapılır.")
-    with st.expander("⚡ Toplu simülasyon: filtredeki tüm maçları simüle et"):
-        st.caption(
-            "Seçili filtreye (ülke, kulüp/milli, lig, takım) uyan maçlar tek düğmeyle parça parça "
-            "simüle edilir. Başlamış/bitmiş maçlar yalnızca kendi başlama saatinden önceki veriyle "
-            "(sızıntısız) hesaplanır ve 'geriye dönük' etiketi alır; aynı maç ve veri için önceki "
-            "simülasyon güncellenir."
-        )
-        b_col1, b_col2 = st.columns([3, 2])
-        batch_when = b_col1.segmented_control(
-            "Kapsam",
-            ["upcoming", "played", "all"],
-            default="all",
-            format_func={"upcoming": "Yaklaşan", "played": "Başlamış / bitmiş", "all": "Hepsi"}.get,
-            key="batch_when",
-        ) or "all"
-        batch_days = b_col2.slider("Geçmiş/gelecek gün penceresi", 1, 30, days, key="batch_days")
-        batch_fx = explore.Filter(
-            countries=sel["countries"],
-            kind=sel["kind"],
-            leagues=sel["leagues"],
-            teams=sel["teams"],
-            since=(now - timedelta(days=batch_days)).isoformat(timespec="seconds")
-            if batch_when != "upcoming"
-            else now.isoformat(timespec="seconds"),
-            until=(now + timedelta(days=batch_days)).isoformat(timespec="seconds"),
-        )
-        batch_rows = explore.fixtures(conn, batch_fx, batch_when, limit=200)
-        st.caption(f"Bu kapsamda {len(batch_rows)} maç bulundu.")
-        if st.button(
-            f"Filtredeki {len(batch_rows)} maçı simüle et",
-            disabled=not batch_rows,
-            key="run_batch_btn",
-        ):
-            bar = st.progress(0.0, text="Toplu simülasyon başlatılıyor…")
-            rep = service.run_batch(
-                conn,
-                batch_rows,
-                progress=lambda frac: bar.progress(frac, text=f"Simüle ediliyor… {ui.pct(frac, 0)}"),
-            )
-            bar.empty()
-            st.success(
-                f"{rep['total']} maç işlendi: {rep['created']} yeni, {rep['updated']} güncellendi "
-                f"({rep['retrospective']} geriye dönük)."
-            )
-    coupon_suggestion(fx)
+        st.caption(f"{len(up)} maç · Saatler {ui.TZ} saat diliminde")
     visible_up = up[:shown]
     tmap_up = service.teams_info_bulk(
         conn, [t for m in visible_up for t in (m["home_team_id"], m["away_team_id"])]
@@ -260,6 +213,7 @@ def home_screen():
                 except ValueError:
                     pass
     cols = st.columns(3)
+    forecasts = centre.forecast_cards(conn, visible_up)
     for i, m in enumerate(visible_up):
         h = tmap_up.get(m["home_team_id"], {"id": m["home_team_id"], "name": m.get("home", "")})
         a = tmap_up.get(m["away_team_id"], {"id": m["away_team_id"], "name": m.get("away", "")})
@@ -273,14 +227,17 @@ def home_screen():
         pill = ""
         if sim_hit:
             sk = sim_hit[1]["markets"]["1x2"]
-            pill = (
-                f'<div class="ms-sim-pill">Simüle edildi · '
-                f"{ui.pct(sk['1'], 0)} - {ui.pct(sk['X'], 0)} - {ui.pct(sk['2'], 0)}</div>"
+            pill = centre.strip([sk[k] for k in ("1", "X", "2")], "Kayıtlı simülasyon")
+        elif m["id"] in forecasts:
+            row = forecasts[m["id"]]
+            pill = centre.strip(
+                [row[k] for k in ("p_home", "p_draw", "p_away")],
+                "Otomatik · " + ui.local_time(row["created_at_utc"]),
             )
         with cols[i % 3], st.container(border=True):
             st.html(
                 f'<div class="ms-muted">{star}'
-                f'{html.escape(ui.comp_label(m.get("competition"), m.get("league")))} · '
+                f"{html.escape(ui.comp_label(m.get('competition'), m.get('league')))} · "
                 f"{ui.local_time(m['kickoff_utc'])}</div>"
                 f"{ui.team_html(h)}{ui.team_html(a)}{pill}"
             )
@@ -312,56 +269,83 @@ def home_screen():
                         "birkaç saniye sonra tekrar deneyin."
                     )
     if len(up) > shown and st.button(f"Daha fazla göster ({len(up) - shown} maç daha)"):
-        st.session_state["up_n"] = shown + 24
+        st.session_state["up_n"] = shown + 9
         st.rerun()
 
-    started_box(sel)
-
-    st.subheader("Son simülasyonlar")
-    hist = service.history(conn)
-    if not hist:
-        st.caption("Henüz simülasyon yok. Sonuçlar burada saklanır; sen silene kadar durur.")
-    for r in hist:
-        k = r["markets"]["1x2"]
-        with st.container(border=True):
-            c1, c2, c3, c4 = st.columns([4, 5, 1, 1], vertical_alignment="center")
-            c1.html(
-                f"{ui.team_html(r['home'])}{ui.team_html(r['away'])}"
-                f'<div class="ms-muted">{service.MATCH_TYPES[r["match_type"]]} · '
-                f"{ui.local_time(r['created_at_utc'])}</div>"
+    st.subheader("Analiz araçları")
+    with st.expander("Toplu simülasyon · Gelişmiş filtreler"):
+        st.caption(
+            "Seçili filtreye (ülke, kulüp/milli, lig, takım) uyan maçlar tek düğmeyle parça parça "
+            "simüle edilir. Başlamış/bitmiş maçlar yalnızca kendi başlama saatinden önceki veriyle "
+            "(sızıntısız) hesaplanır ve 'geriye dönük' etiketi alır; aynı maç ve veri için önceki "
+            "simülasyon güncellenir."
+        )
+        b_col1, b_col2 = st.columns([3, 2])
+        batch_when = (
+            b_col1.segmented_control(
+                "Kapsam",
+                ["upcoming", "played", "all"],
+                default="all",
+                format_func={"upcoming": "Yaklaşan", "played": "Başlamış / bitmiş", "all": "Hepsi"}.get,
+                key="batch_when",
             )
-            c2.html(ui.prob_bar(k["1"], k["X"], k["2"]))
-            rv = service.match_review(conn, r)
-            if rv:
-                c2.html(f'<div class="ms-muted">{review_tag(rv)}</div>')
-            if c3.button("Aç", key=f"open_{r['id']}"):
-                open_sim(r["id"])
-                st.rerun()
-            if c4.button("Sil", key=f"del_{r['id']}"):
-                service.delete(conn, r["id"])
-                st.rerun()
+            or "all"
+        )
+        batch_days = b_col2.slider("Geçmiş/gelecek gün penceresi", 1, 30, days, key="batch_days")
+        batch_fx = explore.Filter(
+            countries=sel["countries"],
+            kind=sel["kind"],
+            leagues=sel["leagues"],
+            teams=sel["teams"],
+            since=(now - timedelta(days=batch_days)).isoformat(timespec="seconds")
+            if batch_when != "upcoming"
+            else now.isoformat(timespec="seconds"),
+            until=(now + timedelta(days=batch_days)).isoformat(timespec="seconds"),
+        )
+        batch_rows = explore.fixtures(conn, batch_fx, batch_when, limit=200)
+        st.caption(
+            f"Lig ve takım filtrelerine göre {len(batch_rows)} maç · En fazla 200 · Hızlı seçim hariç."
+        )
+        if st.button(
+            f"Filtredeki {len(batch_rows)} maçı simüle et",
+            disabled=not batch_rows,
+            key="run_batch_btn",
+        ):
+            bar = st.progress(0.0, text="Toplu simülasyon başlatılıyor…")
+            rep = service.run_batch(
+                conn,
+                batch_rows,
+                progress=lambda frac: bar.progress(frac, text=f"Simüle ediliyor… {ui.pct(frac, 0)}"),
+            )
+            bar.empty()
+            st.success(
+                f"{rep['total']} maç işlendi: {rep['created']} yeni, {rep['updated']} güncellendi "
+                f"({rep['retrospective']} geriye dönük)."
+            )
+    coupon_suggestion(fx)
+    started_box(sel)
+    st.subheader("Son simülasyonlar")
+    centre.archive(conn, open_sim)
 
 
 # ---------------------------------------------------------------------------------------------
-def _hydrate_xi(
-    saved_pairs: list, current_lu: dict, team_id: int
-) -> list[dict]:
+def _hydrate_xi(saved_pairs: list, current_lu: dict, team_id: int) -> list[dict]:
     """Simulasyonda dondurulmus (player_id, position) listesini saha cizimi icin oyuncu kartina cevirir."""
     if not saved_pairs:
-        return current_lu.get("starters") or []
+        return []
     by_id = {
-        r["player_id"]: dict(r)
-        for r in (current_lu.get("starters") or []) + (current_lu.get("subs") or [])
+        r["player_id"]: dict(r) for r in (current_lu.get("starters") or []) + (current_lu.get("subs") or [])
     }
     missing_ids = [int(x[0]) for x in saved_pairs if int(x[0]) not in by_id]
     if missing_ids:
         ph = ",".join("?" * len(missing_ids))
         for r in conn.execute(
-            f"SELECT id, api_id, name, position FROM players WHERE id IN ({ph})", missing_ids
+            f"SELECT id, api_id, name, position, photo_url FROM players WHERE id IN ({ph})", missing_ids
         ):
             by_id[r["id"]] = {
                 "player_id": r["id"],
                 "api_id": r["api_id"],
+                "photo_url": r["photo_url"],
                 "name": r["name"],
                 "position": r["position"],
                 "grid": None,
@@ -384,7 +368,7 @@ def lineups(res: dict):
     stale_lineup = False
     for side in ("home", "away"):
         team = res[side]
-        lu = lineup_for(conn, team["id"], before, res.get("match_id"))
+        lu = lineup_for(conn, team["id"], before, res.get("match_id"), as_of=True)
         tried = st.session_state.setdefault("lineup_tried", set())
         if (
             lu["source"] is None
@@ -396,17 +380,23 @@ def lineups(res: dict):
             with st.spinner(f"{team['name']}: son maç kadrosu API-Football'dan çekiliyor…"):
                 got = fetch_recent_lineup(conn, ApiFootball(conn), team["id"], before)
             if got:
-                lu = lineup_for(conn, team["id"], before, res.get("match_id"))
-        if saved_xi.get(side):
+                lu = lineup_for(conn, team["id"], before, res.get("match_id"), as_of=True)
+        if saved_xi.get(side) or side in saved_sources:
+            if lu["source"] == "Resmi 11" and saved_sources.get(side) not in ("Resmi 11", "Seçilen 11"):
+                stale_lineup = True
             cur_ids = [r["player_id"] for r in lu.get("starters") or []]
-            sav_ids = [int(x[0]) for x in saved_xi[side]]
+            sav_ids = [int(x[0]) for x in saved_xi.get(side, [])]
             if cur_ids and set(cur_ids) != set(sav_ids) and saved_sources.get(side) != "Seçilen 11":
                 stale_lineup = True
             lu = {
                 **lu,
-                "starters": _hydrate_xi(saved_xi[side], lu, team["id"]),
-                "source": saved_sources.get(side) or lu["source"],
+                "starters": _hydrate_xi(saved_xi.get(side, []), lu, team["id"]),
+                "source": saved_sources.get(side),
+                "note": "Bu simülasyonda kullanılan kadro."
+                if saved_xi.get(side)
+                else "Kayıt sırasında kadro yoktu.",
             }
+            lu["subs"] = _hydrate_xi((saved_lu.get("bench") or {}).get(side, []), lu, team["id"])
         xi[side] = lu
     if stale_lineup:
         r1, r2 = st.columns([5, 2], vertical_alignment="center")
@@ -438,7 +428,7 @@ def lineups(res: dict):
     if not (xi["home"]["starters"] or xi["away"]["starters"]):
         st.info(
             "İki takım için de kadro verisi yok; tahmin takım güçlerinden yapıldı (Kademe C/M). "
-            "Toplayıcı maçtan 45 dakika önce resmi 11'i kaydeder; API anahtarı varsa son maç kadrosu "
+            "Resmî 11 sağlayıcıdan alındığında tahmin yenilenir. API anahtarı varsa son maç kadrosu "
             "da otomatik çekilir."
         )
         return xi
@@ -529,10 +519,9 @@ def market_box(res: dict) -> None:
             }
             for lab, m, p, _ in rows
         ]
-        chart_rows = (
-            [{"Seçenek": lab, "Kaynak": "Model", "Olasılık": m} for lab, m, _, _ in rows]
-            + [{"Seçenek": lab, "Kaynak": "Piyasa", "Olasılık": p} for lab, _, p, _ in rows]
-        )
+        chart_rows = [{"Seçenek": lab, "Kaynak": "Model", "Olasılık": m} for lab, m, _, _ in rows] + [
+            {"Seçenek": lab, "Kaynak": "Piyasa", "Olasılık": p} for lab, _, p, _ in rows
+        ]
         palette = ["#1f8a5b", "#3c7dd9"]
 
     c_tbl.dataframe(pd.DataFrame(tbl_rows), hide_index=True, width="stretch")
@@ -570,10 +559,7 @@ def summary_tab(res: dict):
     x = k["1x2"]
     rg = ranges(
         json.dumps(
-            {
-                key: res.get(key)
-                for key in ("lambda_home", "lambda_away", "rho", "seed", "tiers", "method")
-            }
+            {key: res.get(key) for key in ("lambda_home", "lambda_away", "rho", "seed", "tiers", "method")}
         )
     )
     st.html(ui.prob_bar(x["1"], x["X"], x["2"]))
@@ -596,8 +582,7 @@ def summary_tab(res: dict):
         ui.stat_card(
             "KG Var",
             ui.pct(k["btts"]["var"]),
-            f"adil oran {ui.odds(k['btts']['var'])} · "
-            f"{ui.pct(rg['kg'][0], 0)}–{ui.pct(rg['kg'][1], 0)[1:]}",
+            f"adil oran {ui.odds(k['btts']['var'])} · {ui.pct(rg['kg'][0], 0)}–{ui.pct(rg['kg'][1], 0)[1:]}",
         )
     )
     eh, ea = k["exp_goals"]
@@ -799,11 +784,16 @@ def dynamic_tab(res: dict):
         f"Dakika dakika {ui.fmt_int(n)} maç oynatılır: skor durumu (geride olan takım baskı kurar). "
         "Kırmızı kart ve veri kademesine göre beklenen gol belirsizliği de simülasyona dahildir."
     )
+    signature = (res["id"], tuple(res.get("changes", [])))
+    if res.get("scenario") and st.session_state.get("scenario_key") == signature:
+        res["mc"] = st.session_state.get("scenario_mc")
     if st.button("Dinamik simülasyonu çalıştır", type="primary"):
         bar = st.progress(0.0, text="Simüle ediliyor…")
         service.monte_carlo(
             conn, res, progress=lambda f: bar.progress(f, text=f"Simüle ediliyor… {ui.pct(f, 0)}")
         )
+        if res.get("scenario"):
+            st.session_state.update(scenario_key=signature, scenario_mc=res["mc"])
         bar.empty()
     if res.get("mc"):
         mc, an = res["mc"]["markets"], res["markets"]
@@ -829,8 +819,9 @@ def dynamic_tab(res: dict):
         max_se = 1.96 * (0.25 / max(1, n_mc)) ** 0.5 * 100
         st.dataframe(df, hide_index=True, width="stretch")
         st.caption(
-            f"{n_mc:,} simülasyon (simülasyon hassasiyeti en fazla ±{max_se:.2f} puan, %95 güven). "
-            .replace(",", ".")
+            f"{n_mc:,} simülasyon (simülasyon hassasiyeti en fazla ±{max_se:.2f} puan, %95 güven). ".replace(
+                ",", "."
+            )
             + "Analitik ile dinamik arasındaki fark skor durumu (geride olan takımın baskısı), "
             "kırmızı kart ve model belirsizliği etkilerinden gelir. " + ui.DISCLAIMER
         )
@@ -838,7 +829,13 @@ def dynamic_tab(res: dict):
 
 def scenario_box(res: dict) -> dict:
     """Senaryo kaydiricilari: analitik sonuc aninda yeniden hesaplanir, once/sonra gosterilir."""
-    with st.expander("🎚️ Senaryo: takım gücünü değiştir (eksik oyuncu, yorgunluk, motivasyon…)"):
+
+    def reset():
+        for k in ("att_home", "att_away", "def_home", "def_away"):
+            st.session_state[f"{k}_{res['id']}"] = 0
+
+    with st.expander("Senaryo · Takım gücünü değiştir", icon=":material/tune:"):
+        st.button("Değişiklikleri sıfırla", key=f"reset_{res['id']}", on_click=reset)
         c1, c2 = st.columns(2)
         vals = {}
         for col, side in ((c1, "home"), (c2, "away")):
@@ -905,20 +902,15 @@ def match_screen(sim_id: int):
         f"{ui.badge(*res['tiers']['home'])}</div>"
     )
     rv = service.match_review(conn, res)
+    center = c2.empty()
     eh, ea = res["markets"]["exp_goals"]
     if rv:
         mtype_lbl = service.MATCH_TYPES[res["match_type"]]
-        c2.html(
+        center.html(
             f'<div class="ms-big"><div class="ms-muted">✅ Maç Bitti · {mtype_lbl}</div>'
             f'<div style="font-size:2.3rem;color:#22c55e">{rv["score"][0]} – {rv["score"][1]}</div>'
             + f'<div class="ms-muted">Model ön-tahmini: {eh:.1f} – {ea:.1f} gol · '.replace(".", ",")
-            + f'{ui.local_time(res["kickoff_utc"])}</div></div>'
-        )
-    else:
-        c2.html(
-            f'<div class="ms-big"><div class="ms-muted">{service.MATCH_TYPES[res["match_type"]]}</div>'
-            f'<div style="font-size:2rem">{eh:.1f} – {ea:.1f}</div>'.replace(".", ",")
-            + f'<div class="ms-muted">beklenen gol · {ui.local_time(res["kickoff_utc"])}</div></div>'
+            + f"{ui.local_time(res['kickoff_utc'])}</div></div>"
         )
     c3.html(
         f'<div class="ms-big">{ui.logo(a)}<div>{html.escape(a["name"])}</div>'
@@ -932,24 +924,41 @@ def match_screen(sim_id: int):
     form_row(res)
     if res["notes"]:
         st.warning("**Eksik veri:** " + " ".join(res["notes"]), icon="ℹ️")
-    lineup_editor(res, lineups(res))
-    res = scenario_box(res)
-    tabs = st.tabs(["Özet", "Derin analiz", "Model şeffaflığı", "Dinamik simülasyon"])
-    with tabs[0]:
-        summary_tab(res)
-    with tabs[1]:
-        deep_tab(res)
-    with tabs[2]:
-        transparency_tab(res)
-    with tabs[3]:
-        dynamic_tab(res)
+    base = res
+    res = scenario_box(base)
+    if not rv:
+        eh, ea = res["markets"]["exp_goals"]
+        label = "Senaryo" if res.get("scenario") else service.MATCH_TYPES[res["match_type"]]
+        center.html(
+            f'<div class="ms-big"><div class="ms-muted">{label}</div>'
+            f'<div style="font-size:2rem">{eh:.1f} – {ea:.1f}</div>'.replace(".", ",")
+            + f'<div class="ms-muted">beklenen gol · {ui.local_time(res["kickoff_utc"])}</div></div>'
+        )
+    centre.compare(base, res)
+    tabs = st.tabs(
+        ["Özet", "Kadrolar", "Derin analiz", "Dinamik simülasyon", "Tahmin geçmişi", "Model şeffaflığı"],
+        key=f"sections_{sim_id}",
+        on_change="rerun",
+    )
+    panels = [
+        lambda: summary_tab(res),
+        lambda: lineup_editor(base, lineups(base)),
+        lambda: deep_tab(res),
+        lambda: dynamic_tab(res),
+        lambda: centre.timeline(conn, base),
+        lambda: transparency_tab(res),
+    ]
+    for tab, render in zip(tabs, panels, strict=True):
+        if tab.open:
+            with tab:
+                render()
+    if res.get("scenario"):
+        st.caption("Senaryo geçici. Ana kayda dönmek için değişiklikleri sıfırla.")
+        return
     ctx = match_panels.context_box(conn, res)
     rg_export = ranges(
         json.dumps(
-            {
-                key: res.get(key)
-                for key in ("lambda_home", "lambda_away", "rho", "seed", "tiers", "method")
-            }
+            {key: res.get(key) for key in ("lambda_home", "lambda_away", "rho", "seed", "tiers", "method")}
         )
     )
     match_panels.export_box(res, rg_export, ctx)

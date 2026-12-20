@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import streamlit as st
 import ui
+from components import health
 
 from matchsim import config, service
 from matchsim.db import aliases
@@ -13,7 +14,7 @@ from matchsim.ingest import scheduler
 conn = ui.conn()
 ui.css()
 tz = ZoneInfo(config.settings()["timezone"])
-st.title("📊 Veri durumu")
+ui.heading("Veri durumu", "Sistem")
 
 LABELS = [
     ("matches", "Maç"),
@@ -33,13 +34,17 @@ row2 = st.columns(3)
 for col, (lbl, n) in zip(row2, counts[4:], strict=True):
     col.html(ui.stat_card(lbl, ui.fmt_int(n)))
 
+health.render(conn)
+
 SOURCES = {
+    "sportmonks": "Sportmonks",
+    "espn": "ESPN",
+    "api_football": "API-Football",
     "football_data_uk": "Kulüp ligleri (football-data.co.uk)",
     "intl": "Milli maçlar (martj42 arşivi)",
     "football_data_org": "Avrupa kupaları (football-data.org)",
     "odds_api": "Fikstür ve oranlar (The Odds API)",
     "beyondelo": "Avrupa kupaları (beyondELO, CC BY 4.0)",
-    "api_football": "API-Football",
 }
 st.subheader("Kaynak başına maç")
 by_source = dict(conn.execute("SELECT coalesce(source, '?'), count(*) FROM matches GROUP BY 1").fetchall())
@@ -111,9 +116,7 @@ if last.exists():
                     "Eşleşecek kulüp",
                     ordered_ids,
                     format_func=lambda tid, _tl=team_labels, _sg={s["id"]: s["score"] for s in sugg}: (
-                        f"★ {_tl[tid]} (benzerlik %{_sg[tid] * 100:.0f})"
-                        if tid in _sg
-                        else _tl[tid]
+                        f"★ {_tl[tid]} (benzerlik %{_sg[tid] * 100:.0f})" if tid in _sg else _tl[tid]
                     ),
                     key=f"unm_pick_{idx}_{src_name}_{raw_team}",
                     label_visibility="collapsed",
@@ -156,7 +159,6 @@ if last.exists():
 
 st.subheader("Kaynak bazında ayrıntılı kayıtlar")
 source_names = {
-    "api_football": "API-Football",
     "football_data_uk": "football-data.co.uk",
     "football_data_org": "football-data.org",
     "intl": "Uluslararası maç arşivi",
@@ -229,8 +231,7 @@ if lc["leagues"]:
     st.subheader("Kadro katmanı ablasyon durumu")
     ready_txt = (
         ", ".join(
-            f"{ui.comp_label(lg['competition'], lg['name'])} ({lg['matches']})"
-            for lg in lc["ready_leagues"]
+            f"{ui.comp_label(lg['competition'], lg['name'])} ({lg['matches']})" for lg in lc["ready_leagues"]
         )
         if lc["ready_leagues"]
         else "henüz yok"

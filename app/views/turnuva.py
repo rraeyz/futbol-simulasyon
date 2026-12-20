@@ -8,7 +8,7 @@ from matchsim import service
 
 conn = ui.conn()
 ui.css()
-st.title("🌍 Avrupa kupaları")
+ui.heading("Avrupa kupaları", "Organizasyonlar")
 st.caption(
     "36 takımlı lig aşaması, play-off, son 16 ve sonrası; kura da her simülasyonda yeniden çekilir. "
     + ui.DISCLAIMER

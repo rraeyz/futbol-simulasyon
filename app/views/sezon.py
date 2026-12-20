@@ -7,7 +7,7 @@ from matchsim import export, service
 
 conn = ui.conn()
 ui.css()
-st.title("🏆 Sezon simülasyonu")
+ui.heading("Sezon simülasyonu", "Organizasyonlar")
 st.caption(
     "Ligin kalan bütün maçları bugünkü modelle 10.000 kez oynatılır; puan eşitliği ligin kurallarıyla "
     "çözülür. Takım güçlerindeki belirsizlik de her sezonda yeniden çekilir. " + ui.DISCLAIMER

@@ -1,0 +1,49 @@
+<style>
+.stMainBlockContainer {max-width:1460px;padding-top:3.4rem;padding-inline:clamp(1rem,3vw,3.6rem)}
+.stApp {font-variant-numeric:tabular-nums}
+.stApp h1,.stApp h2,.stApp h3 {letter-spacing:-.035em;line-height:1.18}
+.stApp h1 {font-size:2.1rem}
+.stApp h3 {font-size:1.22rem}
+[data-testid="stSidebar"] {border-right:1px solid #8596ad30}
+[data-testid="stSidebarNav"] {padding-top:1rem}
+[data-testid="stSidebarNav"] a {border-radius:10px;padding:.45rem .75rem}
+[data-testid="stSidebarNav"] a[aria-current="page"] {background:#12b48820;box-shadow:inset 3px 0 #13ad86}
+.stButton button,.stDownloadButton button {border-radius:10px;font-weight:600}
+.fs-hero {isolation:isolate;position:relative;overflow:hidden;background:linear-gradient(112deg,#0c1930 10%,#102c40 58%,#066555);
+ color:#f7fcff;padding:26px clamp(18px,3vw,40px);border-radius:20px}
+.stApp .fs-hero h1 {margin:0;padding:.45rem 0 1.25rem;color:#fff;font-size:clamp(1.9rem,3vw,2.65rem)}
+.fs-eyebrow {color:#88f0cf;font-size:.79rem;font-weight:650;letter-spacing:.065em}
+.fs-kpis {display:grid;grid-template-columns:repeat(4,1fr);gap:12px;width:72%;max-width:780px}
+.fs-kpis div+div {border-left:1px solid #e1fff626;padding-left:clamp(10px,1.6vw,26px)}
+.fs-kpis b {display:block;color:#fff;font-size:1.55rem;line-height:1.2}
+.fs-kpis span {color:#c3d5e6;font-size:.83rem}
+.fs-field {position:absolute;z-index:-1;right:-45px;top:-40px;width:30%;height:310px;transform:rotate(-22deg);
+ border:2px solid #9fffd441;border-radius:7px;background:repeating-linear-gradient(#d4ffed08 0 33px,transparent 33px 66px)}
+.fs-field:before,.fs-field:after,.fs-field i{content:"";position:absolute}
+.fs-field:before{width:100%;height:2px;top:50%;background:#9fffd441}
+.fs-field:after{top:50%;left:50%;transform:translate(-50%,-50%);width:74px;height:74px;border:2px solid #9fffd441;border-radius:50%}
+.fs-field i{width:11px;height:11px;border:2px solid #adf8df;border-radius:50%;background:#1ac68f;box-shadow:0 0 0 7px #adf8df18}
+.fs-field i:first-child{left:20%;top:33%}.fs-field i:nth-child(2){left:48%;top:60%}
+.fs-field i:nth-child(3){left:62%;top:29%;background:#eef7ff}.fs-field i:last-child{left:29%;top:78%;background:#eef7ff}
+.fs-probs {display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:.75rem 0 .42rem}
+.fs-probs span {font-size:.85rem;padding:6px 3px;text-align:center;border-radius:7px;background:#8e9cb221}
+.fs-probs span:first-child {background:#10bb8720}.fs-probs span:last-child {background:#528bff24}
+.ms-team {margin:.5rem 0;min-height:32px;line-height:1.22;overflow-wrap:anywhere}
+.ms-stat-card {border-radius:15px;border-color:#8596ad42}
+.ms-stat-val {font-variant-numeric:tabular-nums;letter-spacing:-.04em}
+.ms-bar {height:31px;font-size:.82rem}
+.ms-1,.ms-A {background:#08795c}.ms-X {background:#566682}.ms-2,.ms-B {background:#285ec3}
+.ms-C {background:#905506}
+.ms-table {display:block;overflow-x:auto}
+.stTabs [role=tablist]{gap:1.3rem}
+@media (max-width:1100px){.fs-kpis{width:85%}.fs-field{opacity:.52;width:24%}}
+@media (max-width:760px){
+ .fs-kpis{grid-template-columns:1fr 1fr;width:100%}.fs-kpis div:nth-child(3){border:0;padding:0}
+ .fs-field{opacity:.35}.fs-hero{border-radius:14px}.fs-kpis span{font-size:.78rem}
+ .pl .nm{font-size:9px;max-width:58px}.pl img{height:25px;width:25px}.pitch{aspect-ratio:1/1}
+ .stMainBlockContainer{padding-inline:14px}.ms-stat-card{min-height:68px}
+}
+.fs-title{border-left:4px solid #10b988;padding:3px 0 4px 19px;margin:10px 0 16px}
+.fs-title small{font-size:.79rem;letter-spacing:.065em;font-weight:600;opacity:.75}
+.stApp .fs-title h1{padding:4px 0 0;margin:0;font-size:clamp(1.6rem,3vw,2.05rem)}
+</style>

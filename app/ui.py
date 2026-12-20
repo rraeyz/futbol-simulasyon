@@ -187,7 +187,7 @@ def dark() -> bool:
 def css():
     d = dark()
     card, border, muted, fg = (
-        ("#18211c", "#2a3a31", "#9fb3a8", "#edf5f0") if d else ("#ffffff", "#dfe7e2", "#5f7268", "#17211c")
+        ("#121e30", "#29394e", "#adbed4", "#edf4ff") if d else ("#ffffff", "#dce4ec", "#576881", "#142037")
     )
     st.html(f"""<style>
     .ms-card {{background:{card};border:1px solid {border};border-radius:14px;padding:14px 16px;
@@ -238,6 +238,7 @@ def css():
     .stApp [data-stale="true"] {{opacity:1 !important;transition:none !important}}
     [data-testid="stAppViewContainer"] {{transition:none !important}}
     </style>""")
+    st.html(Path(__file__).with_name("style.css").read_text(encoding="utf-8"))
 
 
 def stat_card(label: str, value: str, sub: str = "") -> str:
@@ -579,3 +580,10 @@ def match_filter(key: str, opts: dict, default_leagues=(), title: str | None = N
             key=f"{key}_t",
         )
     return {"countries": countries, "kind": kind, "leagues": leagues, "teams": teams}
+
+
+def heading(title, section):
+    st.html(
+        f'<div class="fs-title"><small>FutbolSim &nbsp; / &nbsp; {html.escape(section)}</small>'
+        f"<h1>{html.escape(title)}</h1></div>"
+    )

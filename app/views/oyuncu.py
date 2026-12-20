@@ -7,17 +7,16 @@ import ui
 
 from matchsim import config, explore
 from matchsim.db import aliases
-from matchsim.features import player_value
+from matchsim.features import lineup_editor, player_value
 
 conn = ui.conn()
 ui.css()
 
+
 @st.cache_data(ttl=300, show_spinner="Oyuncu listesi hazırlanıyor…")
-def _load_all_players(_conn, _db_ver: int) -> list[dict]:
+def _load_all_players(_conn, database: str, revision: int) -> list[dict]:
     rows = _conn.execute(
-        "SELECT p.id, p.name, p.position, t.id AS team_id, t.name AS team, sum(s.minutes) AS minutes,"
-        " sum(coalesce(s.goals, 0) + coalesce(s.assists, 0)) AS ga,"
-        " max(CASE WHEN s.rating IS NOT NULL OR s.rating_ws IS NOT NULL THEN 1 ELSE 0 END) AS has_rating"
+        "SELECT p.id, p.name, p.position, t.id AS team_id, t.name AS team, sum(s.minutes) AS minutes"
         " FROM players p JOIN player_match_stats s ON s.player_id = p.id"
         " LEFT JOIN teams t ON t.id = coalesce(p.team_id, s.team_id)"
         " WHERE s.minutes > 0 GROUP BY p.id ORDER BY minutes DESC"
@@ -31,11 +30,9 @@ def _load_all_players(_conn, _db_ver: int) -> list[dict]:
     return out
 
 
-st.title("🏃 Oyuncu profili")
-a, b = player_value.ws_to_api(conn)
-_db_ver = int(conn.execute("PRAGMA data_version").fetchone()[0])
-all_players = _load_all_players(conn, _db_ver)
-if not all_players:
+ui.heading("Oyuncu profili", "Keşfet")
+total = conn.execute("SELECT count(*) FROM players").fetchone()[0]
+if not total or not conn.execute("SELECT 1 FROM player_match_stats WHERE minutes>0 LIMIT 1").fetchone():
     st.info(
         "Henüz oyuncu istatistiği yok. Oyuncu verileri kadro kaynaklarından (API-Football, ESPN, "
         "WhoScored, FBref) geldikçe burada görünür."
@@ -46,8 +43,7 @@ fav_teams = set((config.settings().get("favorites") or {}).get("teams") or [])
 search_raw = st.text_input(
     "Oyuncu veya takım ara",
     placeholder=(
-        f"{ui.fmt_int(len(all_players))} oyuncu içinde ad veya takım yazın "
-        "(ör. Lamine Yamal, Cristiano Ronaldo)…"
+        f"{ui.fmt_int(total)} oyuncu içinde ad veya takım yazın (ör. Lamine Yamal, Cristiano Ronaldo)…"
     ),
     key="player_page_search",
 )
@@ -55,14 +51,13 @@ search_norm = aliases.normalize(search_raw) if search_raw.strip() else ""
 
 
 def _label(r) -> str:
-    return (
-        f"{r['name']} · {r['team'] or '—'} "
-        f"({ui.pos_label(r['position'])}, {ui.fmt_int(r['minutes'])} dk)"
-    )
+    return f"{r['name']} · {r['team'] or '—'} ({ui.pos_label(r['position'])}, {ui.fmt_int(r['minutes'])} dk)"
 
 
 pid: int | None = None
 if search_norm:
+    revision = conn.execute("PRAGMA data_version").fetchone()[0]
+    all_players = _load_all_players(conn, str(config.DB_PATH), revision)
     matches = [r for r in all_players if search_norm in r["_nn"] or search_norm in r["_nt"]]
     if not matches:
         st.info(f"'{search_raw.strip()}' ile eşleşen oyuncu bulunamadı.")
@@ -90,7 +85,23 @@ if search_norm:
             key="player_page_pick",
         )
 else:
-    fav_players = [r for r in all_players if r["team_id"] in fav_teams]
+    fav_players = []
+    for tid in sorted(fav_teams):
+        active = [r["player_id"] for r in lineup_editor.squad(conn, tid)]
+        if not active:
+            continue
+        placeholders = ",".join("?" for _ in active)
+        fav_players.extend(
+            dict(r)
+            for r in conn.execute(
+                "SELECT p.id,p.name,p.position,t.id team_id,t.name team,sum(s.minutes) minutes "
+                "FROM players p JOIN player_match_stats s ON s.player_id=p.id JOIN teams t ON t.id=s.team_id "
+                f"WHERE t.id=? AND s.minutes>0 AND p.id IN ({placeholders}) "
+                "GROUP BY p.id ORDER BY minutes DESC",
+                (tid, *active),
+            )
+        )
+    fav_players = list({r["id"]: r for r in fav_players}.values())
     if fav_players:
         players = fav_players[:200]
         labels = {r["id"]: _label(r) for r in players}
@@ -122,9 +133,7 @@ total_assists = int(df["assists"].fillna(0).sum())
 avg_rating = float(df["rating"].dropna().mean()) if df["rating"].notna().any() else None
 total_xg = float(df["xg"].dropna().sum()) if df["xg"].notna().any() else None
 
-st.subheader(
-    f"{picked['name']} · {picked['team'] or '—'} ({ui.pos_label(picked['position'], long=True)})"
-)
+st.subheader(f"{picked['name']} · {picked['team'] or '—'} ({ui.pos_label(picked['position'], long=True)})")
 c1, c2, c3, c4, c5 = st.columns(5)
 c1.html(ui.stat_card("Maç", ui.fmt_int(len(df))))
 c2.html(ui.stat_card("Dakika", ui.fmt_int(total_min)))
@@ -181,7 +190,10 @@ else:
     )
 
 if picked["team_id"] is not None:
+    a, b = player_value.ws_to_api(conn)
     st.subheader(f"Takım içindeki yeri ({picked['team'] or '—'})")
+    past = st.toggle("Kulüp arşivini dahil et", key="all_mates")
+    active = {p["player_id"] for p in lineup_editor.squad(conn, picked["team_id"])}
     mates = conn.execute(
         "SELECT p.id, p.name, coalesce(max(s.position), p.position) AS pos,"
         " sum(s.minutes) AS minutes, sum(coalesce(s.goals, 0)) AS goals,"
@@ -192,19 +204,21 @@ if picked["team_id"] is not None:
         " GROUP BY p.id ORDER BY minutes DESC",
         (a, b, picked["team_id"], picked["team_id"]),
     ).fetchall()
-    mdf = pd.DataFrame([dict(r) for r in mates])
+    mdf = pd.DataFrame([dict(r) for r in mates if past or r["id"] in active])
     if not mdf.empty:
         mdf["G+A/90"] = ((mdf["goals"] + mdf["assists"]) * 90 / mdf["minutes"]).round(2)
         mdf["pos"] = mdf["pos"].map(ui.pos_label)
-        min_rank = int((mdf["minutes"] > total_min).sum()) + 1
-        ga90_val = (total_goals + total_assists) * 90 / max(1, total_min)
-        ga_rank = int((mdf["G+A/90"] > ga90_val).sum()) + 1
+        current = mdf.loc[mdf["id"] == pid]
+        if not current.empty:
+            min_rank = int((mdf["minutes"] > current.iloc[0]["minutes"]).sum()) + 1
+            ga_rank = int((mdf["G+A/90"] > current.iloc[0]["G+A/90"]).sum()) + 1
+            st.caption(
+                f"Kulüpteki dakika sırası {min_rank} / {len(mdf)} · G+A/90 sırası {ga_rank} / {len(mdf)}"
+            )
+        else:
+            st.caption("Güncel kadroda görünmeyen oyuncunun sırası hesaplanmadı.")
         mdf["G+A/90"] = mdf["G+A/90"].map(ui.fmt_num)
         mdf["rating"] = mdf["rating"].map(ui.fmt_num)
-        st.caption(
-            f"Takımda süre sıralaması: **{min_rank}. / {len(mdf)}** · "
-            f"G+A/90 sıralaması: **{ga_rank}. / {len(mdf)}**"
-        )
         st.dataframe(
             mdf.rename(
                 columns={

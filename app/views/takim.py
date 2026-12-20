@@ -6,14 +6,13 @@ import streamlit as st
 import ui
 
 from matchsim import config, service
-from matchsim.db import aliases
 from matchsim.features import lineup_editor as le
 from matchsim.features import player_value
 
 conn = ui.conn()
 ui.css()
 
-st.title("🛡️ Takım profili")
+ui.heading("Takım profili", "Keşfet")
 teams = conn.execute(
     "SELECT t.id, t.name, t.country, t.national FROM teams t WHERE t.id IN ("
     " SELECT home_team_id FROM matches UNION SELECT away_team_id FROM matches"
@@ -136,7 +135,12 @@ with tab_form:
         )
 
 with tab_squad:
-    squad = le.squad(conn, team_id)
+    old = st.toggle("Arşivdeki oyuncuları göster", key="team_archive")
+    squad = le.squad(conn, team_id, include_former=old)
+    if not old:
+        st.caption(
+            "Son 120 gündeki maç kadrolarından çıkarılmıştır. Daha yeni kulüp kayıtları dikkate alınır."
+        )
     if not squad:
         st.info("Bu takım için kayıtlı kadro verisi yok.")
     else:
@@ -151,10 +155,8 @@ with tab_squad:
                 (a, b, team_id),
             ).fetchall()
         }
-        # Gorunum katmaninda da normalize ad bazli tekillestirme (cift oyuncu koruyucusu)
-        deduped: dict[str, dict] = {}
+        squad_rows = []
         for p in squad:
-            nk = aliases.normalize(p["name"]) or str(p["player_id"])
             st_row = stats.get(p["player_id"], {})
             entry = {
                 "Oyuncu": p["name"],
@@ -163,27 +165,10 @@ with tab_squad:
                 "Dakika": int(st_row.get("minutes", 0) or 0),
                 "Gol": int(st_row.get("goals", 0) or 0),
                 "Asist": int(st_row.get("assists", 0) or 0),
-                "Puan": (
-                    round(float(st_row["rating"]), 2)
-                    if st_row.get("rating") is not None
-                    else None
-                ),
+                "Puan": (round(float(st_row["rating"]), 2) if st_row.get("rating") is not None else None),
             }
-            if nk not in deduped:
-                deduped[nk] = entry
-            else:
-                prev = deduped[nk]
-                prev["Mevki"] = prev["Mevki"] or entry["Mevki"]
-                prev["Maç"] += entry["Maç"]
-                prev["Dakika"] += entry["Dakika"]
-                prev["Gol"] += entry["Gol"]
-                prev["Asist"] += entry["Asist"]
-                if prev["Puan"] is None and entry["Puan"] is not None:
-                    prev["Puan"] = entry["Puan"]
-        squad_rows = []
-        for row in deduped.values():
-            row["Mevki"] = ui.pos_label(row["Mevki"])
-            squad_rows.append(row)
+            entry["Mevki"] = ui.pos_label(entry["Mevki"])
+            squad_rows.append(entry)
         squad_df = pd.DataFrame(squad_rows).sort_values(
             ["Dakika", "Maç", "Oyuncu"], ascending=[False, False, True]
         )
@@ -241,9 +226,7 @@ with tab_fix:
                         "Turnuva": ui.comp_label(r["competition"], r["league"]),
                         "Ev sahibi": r["home"],
                         "Skor": (
-                            f"{r['home_goals']}-{r['away_goals']}"
-                            if r["home_goals"] is not None
-                            else "—"
+                            f"{r['home_goals']}-{r['away_goals']}" if r["home_goals"] is not None else "—"
                         ),
                         "Deplasman": r["away"],
                     }

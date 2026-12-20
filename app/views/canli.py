@@ -45,8 +45,7 @@ def _render_live_coupon(res: dict, coupon_key: str) -> None:
     probs = dict(opts)
     with st.expander("🎫 Canlı kupona ekle (sol menüdeki kuponla birleşir)"):
         st.caption(
-            "Seçtiğiniz pazarın olasılığı ve adil oranı sol menüdeki Kupon özetine eklenir. "
-            + ui.DISCLAIMER
+            "Seçtiğiniz pazarın olasılığı ve adil oranı sol menüdeki Kupon özetine eklenir. " + ui.DISCLAIMER
         )
         c1, c2 = st.columns([4, 2], vertical_alignment="bottom")
         pick = c1.selectbox(
@@ -152,7 +151,9 @@ def _render_live_result(res: dict, key_suffix: str = "main") -> None:
             alt.Chart(melted)
             .mark_line(point=True)
             .encode(
-                x=alt.X("minute:Q", title="Dakika", scale=alt.Scale(domain=[0, 90])),
+                x=alt.X(
+                    "minute:Q", title="Dakika", scale=alt.Scale(domain=[0, max(90, int(sdf["minute"].max()))])
+                ),
                 y=alt.Y("Olasılık:Q", axis=alt.Axis(format="%"), scale=alt.Scale(domain=[0, 1])),
                 color=alt.Color("Sonuç:N", legend=alt.Legend(orient="top")),
                 tooltip=["minute", "Sonuç", alt.Tooltip("Olasılık:Q", format=".1%")],
@@ -282,9 +283,7 @@ def _live_detail_screen() -> None:
         w_hr = w4.number_input("Ev kırmızı", 0, 4, cur_hr, key=f"wi_hr_{ev_key}")
         w_ar = w5.number_input("Dep. kırmızı", 0, 4, cur_ar, key=f"wi_ar_{ev_key}")
         if st.button("Özel senaryoyu hesapla", type="primary", key=f"wi_run_{ev_key}"):
-            _run_scenario(
-                f"Özel ({int(w_min)}' · {int(w_hg)}-{int(w_ag)})", w_min, w_hg, w_ag, w_hr, w_ar
-            )
+            _run_scenario(f"Özel ({int(w_min)}' · {int(w_hg)}-{int(w_ag)})", w_min, w_hg, w_ag, w_hr, w_ar)
 
         wi_pack = st.session_state.get("live_whatif")
         if wi_pack and isinstance(wi_pack, dict) and wi_pack.get("res"):
@@ -312,7 +311,7 @@ def _live_detail_screen() -> None:
             st.dataframe(pd.DataFrame(diff_rows), hide_index=True, width="stretch")
 
 
-st.title("🔴 Canlı maç takibi")
+ui.heading("Canlı maç takibi", "Maç merkezi")
 st.caption(
     "Maç sırasındaki dakika, uzatma süresi, skor ve kırmızı kartlara göre kalan süre dakika bazlı "
     "Monte Carlo ile simüle edilir; canlı taramadan gelen biten skorlar veritabanına da işlenir. "
@@ -420,11 +419,7 @@ else:
                     ev["state"], ev["state"]
                 )
                 clk_lbl = ev.get("clock_label") or f"{ev['minute']}'"
-                red = (
-                    f" · 🟥 {ev['home_red']}-{ev['away_red']}"
-                    if (ev["home_red"] or ev["away_red"])
-                    else ""
-                )
+                red = f" · 🟥 {ev['home_red']}-{ev['away_red']}" if (ev["home_red"] or ev["away_red"]) else ""
                 with st.container(border=True):
                     c1, c2, c3 = st.columns([5, 3, 2], vertical_alignment="center")
                     c1.markdown(

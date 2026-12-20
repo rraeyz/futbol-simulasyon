@@ -6,6 +6,15 @@ Arayüz tarayıcında açılır, internete bir şey yüklemez.
 
 > **Bu bir bahis tavsiyesi değildir.** Program olasılık hesaplar; hiçbir sonuç kesin değildir.
 
+## Maç ve kadro takibi
+
+- **Maçlar** ekranında gün ve favorilere göre filtrele. Bir maçı açıp kadroyu veya hücum ayarlarını değiştirerek aynı oturumda beş senaryoya kadar karşılaştır.
+- **Veri durumu** ekranında maç öncesinde alınan 11'lerin kapsamını kontrol et. Tutarlılık taraması çift taraflı oyuncu kayıtlarını ve aynı kulübün iki tarafta göründüğü maçları sayar. Ham kayıtlar korunur.
+- **Performans** ekranında aynı maç grubundaki tahminleri karşılaştır. Deneysel kalibrasyonun değerlendirilmesi varsayılan modeli değiştirmez.
+- **Veri durumu → Veritabanı yedekleri** bölümünden anında kopya alabilir veya haftalık yedeklemeyi açabilirsin. Haftalık yedekleme başlangıçta kapalıdır. Son iki otomatik kopya veri dizinindeki `yedekler` klasöründe saklanır. Anahtarlar ve medya bu kopyalara dahil edilmez.
+
+Maç önü takibi için otomatik güncellemeyi aç ve uygulamayı maçtan önce çalışır durumda tut. Kapsam sağlayıcıya ve lige bağlıdır. Güncel oyuncu listesi yakın tarihli maç kayıtlarından çıkarılır. Sakatlık, transfer veya uzun süre forma giymeme durumunda eksikler olabilir. Sürüm 0.20.0 öncesinde kaydedilmemiş kadro ve tahmin değişimleri zaman çizelgesinde yer almaz.
+
 ## Kurulum
 
 ### Windows

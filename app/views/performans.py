@@ -5,7 +5,15 @@ import streamlit as st
 import ui
 
 from matchsim import export, service
-from matchsim.eval import backtest, calibration, lineup_calibration, metrics, self_learn, walkforward
+from matchsim.eval import (
+    backtest,
+    calibration,
+    experiment,
+    lineup_calibration,
+    metrics,
+    self_learn,
+    walkforward,
+)
 from matchsim.features import context
 
 conn = ui.conn()
@@ -38,7 +46,7 @@ def calibration_chart(points):
     )
 
 
-st.title("📈 Model ne kadar doğru?")
+ui.heading("Model ne kadar doğru?", "Sistem")
 with st.container(border=True):
     st.markdown(
         "**Bu sayfa ne işe yarar? Sizin bir şey yapmanız gerekir mi?**  \n"
@@ -51,7 +59,25 @@ with st.container(border=True):
     )
 
 log = service.prediction_log(conn)
-done = [r for r in log if "rps" in r]
+done = [
+    r
+    for r in log
+    if "rps" in r and r.get("status") not in ("PEN", "AET") and r["created_at_utc"] < r["kickoff_utc"]
+]
+if done:
+    with st.expander("Özeti filtrele · Model, veri kaynağı ve kadro"):
+        c1, c2, c3 = st.columns(3)
+        version = c1.selectbox("Model sürümü", ["Tümü", *sorted({r["model_version"] for r in done})])
+        source = c2.selectbox("Piyasa verisi", ["Tümü", "Bağımsız", "Hibrit"])
+        squad = c3.selectbox("Resmî kadro", ["Tümü", "İki takım", "Tek takım", "Yok"])
+        done = [
+            r
+            for r in done
+            if (version == "Tümü" or r["model_version"] == version)
+            and (source == "Tümü" or r["hybrid"] == (source == "Hibrit"))
+            and (squad == "Tümü" or r["official"] == {"İki takım": 2, "Tek takım": 1, "Yok": 0}[squad])
+        ]
+    st.caption("Özet, başlama saatinden önceki tahminleri kapsar. Uzatma ve penaltı sonuçları hariçtir.")
 cal = calibration.status()
 lc = lineup_calibration.status(conn)
 ctx_ab = context.ablation(conn)
@@ -75,7 +101,7 @@ tab_summary, tab_learn, tab_history = st.tabs(
 with tab_summary:
     c1, c2, c3 = st.columns(3)
     c1.html(ui.stat_card("Kilitli tahmin", ui.fmt_int(len(log)), "maç öncesi dondurulmuş"))
-    c2.html(ui.stat_card("Sonuçlanan", ui.fmt_int(len(done)), "skoru girilmiş maç"))
+    c2.html(ui.stat_card("Örneklem", ui.fmt_int(len(done)), "seçili maçlar"))
     c3.html(
         ui.stat_card(
             "Ortalama RPS",
@@ -85,6 +111,35 @@ with tab_summary:
     )
 
     if done:
+        hits = sum(
+            np.argmax([r["p_home"], r["p_draw"], r["p_away"]])
+            == (0 if r["home_goals"] > r["away_goals"] else 1 if r["home_goals"] == r["away_goals"] else 2)
+            for r in done
+        )
+        c1, c2, c3 = st.columns(3)
+        c1.html(ui.stat_card("1-X-2 isabeti", ui.pct(hits / len(done)), f"{hits} / {len(done)}"))
+        c2.html(ui.stat_card("İki resmî kadro", sum(r["official"] == 2 for r in done), "tahmine kaydedilen"))
+        c3.html(ui.stat_card("Hibrit", sum(r["hybrid"] for r in done), "piyasa destekli tahmin"))
+        with st.expander("Model deneyi · Beraberlik ve olasılık kalibrasyonu"):
+            st.write(
+                "Aday model, 1-X-2 olasılıklarının keskinliğini ve beraberlik ağırlığını geçmişten öğrenir. "
+                "Her test günü için önceki gün dışarıda bırakılır. Canlı model değişmez."
+            )
+            if st.button("Zamana göre test et"):
+                report = experiment.evaluate(done)
+                if not report:
+                    st.info("En az 100 normal süre sonucu ve bir günlük aradan sonra test maçı gerekiyor.")
+                else:
+                    st.caption(f"{report['first']} – {report['last']} · {report['days']} test günü")
+                    st.dataframe(
+                        pd.DataFrame([report["base"], report["trial"]], index=["Kayıtlı", "Aday"]),
+                        column_config={"İsabet": st.column_config.NumberColumn(format="percent")},
+                    )
+                    if report["interval"]:
+                        lo, hi = report["interval"]
+                        st.caption(f"RPS farkı · Gün bazında %95 bootstrap aralığı [{lo:.5f}, {hi:.5f}]")
+                    else:
+                        st.info("10 test gününden az veri var. Farkın kalıcı olduğu söylenemez.")
         both = [r for r in done if "market_rps" in r]
         if both:
             st.caption(
@@ -122,16 +177,16 @@ with tab_summary:
         if len(done) < 2:
             st.caption("Grafik ikinci sonuçlanan maçtan sonra çizilir.")
         else:
-            cum = pd.DataFrame({"Maç": range(1, len(done) + 1), "Model": np.cumsum([r["rps"] for r in done])})
+            comparison = both or done
+            cum = pd.DataFrame(
+                {"Maç": range(1, len(comparison) + 1), "Model": np.cumsum([r["rps"] for r in comparison])}
+            )
             cum["Model"] /= cum["Maç"]
             if both:
-                mk = [r.get("market_rps") for r in done]
-                run_s, k_cnt, vals = 0.0, 0, []
-                for v in mk:
-                    if v is not None:
-                        run_s, k_cnt = run_s + v, k_cnt + 1
-                    vals.append(run_s / k_cnt if k_cnt else None)
-                cum["Piyasa (kapanış)"] = vals
+                st.caption(
+                    f"İki seri aynı {len(both)} maçı içerir. Hibrit sayısı {sum(r['hybrid'] for r in both)}."
+                )
+                cum["Piyasa (kapanış)"] = np.cumsum([r["market_rps"] for r in both]) / cum["Maç"]
             st.line_chart(cum.set_index("Maç"))
 
         g1, g2 = st.columns(2)
@@ -147,6 +202,10 @@ with tab_summary:
                             "Grup": g,
                             "Maç": len(v),
                             "RPS": round(sum(x["rps"] for x in v) / len(v), 4),
+                            "Ortak maç": sum("market_rps" in x for x in v),
+                            "Model (ortak)": np.mean([x["rps"] for x in v if "market_rps" in x])
+                            if any("market_rps" in x for x in v)
+                            else None,
                             "Piyasa RPS": (
                                 round(
                                     sum(x["market_rps"] for x in v if "market_rps" in x)
@@ -381,9 +440,7 @@ with tab_learn:
                 f"(görülmemiş test RPS {mp['rps_test_default']:.4f} → {mp['rps_test_learned']:.4f})."
             )
         else:
-            st.info(
-                "Tüm katmanlar güncellendi; mevcut varsayılan parametreler görülmemiş testte korundu."
-            )
+            st.info("Tüm katmanlar güncellendi; mevcut varsayılan parametreler görülmemiş testte korundu.")
         st.rerun()
 
     st.markdown("**Hata analizinden çıkarılan güncel dersler**")

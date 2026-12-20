@@ -19,7 +19,7 @@ from matchsim.ingest import (
 conn = ui.conn()
 ui.css()
 cfg = config.settings()
-st.title("Ayarlar")
+ui.heading("Ayarlar", "Sistem")
 
 _AYAR_SECTIONS = ["Veri kaynakları", "Simülasyon", "Veri toplama", "Analiz yazısı", "Görünüm"]
 active_tab = (

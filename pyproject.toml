@@ -1,6 +1,6 @@
 [project]
 name = "matchsim"
-version = "0.19.4"
+version = "0.20.0"
 description = "Futbol maç simülasyon motoru (yerel analiz aracı; bahis tavsiyesi değildir)"
 requires-python = ">=3.12"
 dependencies = [
@@ -9,7 +9,7 @@ dependencies = [
     "pyyaml>=6.0",
     "apscheduler>=3.10,<4",
     "tzdata>=2024.1",
-    "streamlit>=1.46",
+    "streamlit>=1.68",
     "numpy>=2.0",
     "scipy>=1.13",
     "anthropic>=2.20.0",
