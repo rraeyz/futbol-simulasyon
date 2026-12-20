@@ -312,8 +312,47 @@ def local_time(iso: str | None) -> str:
 fmt_dt_tr = local_time
 
 
+def prefetch_teams(teams, max_wait: float = 1.5) -> None:
+    """Gorunur takimlarin eksik armalarini (api_football, football-data.org, CDN) onbellege alir."""
+    api_ids = []
+    crest_ids = []
+    url_items = []
+    for t in teams:
+        if not isinstance(t, dict):
+            continue
+        if media.has_cached("teams", t.get("api_id")) or media.has_cached("crests", t.get("crest_id")):
+            continue
+        if media.has_cached("teams_url", t.get("id")):
+            continue
+        if t.get("logo_url") and t.get("id") is not None:
+            url_items.append((int(t["id"]), str(t["logo_url"])))
+        elif t.get("api_id") is not None:
+            api_ids.append(t["api_id"])
+            if t.get("crest_id") is not None:
+                crest_ids.append(t["crest_id"])
+        elif t.get("crest_id") is not None:
+            crest_ids.append(t["crest_id"])
+    if url_items:
+        media.prefetch_urls("teams_url", url_items, background=True, max_wait=max_wait)
+    if api_ids:
+        media.prefetch("teams", api_ids, background=True, max_wait=max_wait)
+    if crest_ids:
+        media.prefetch("crests", crest_ids, background=True, max_wait=max_wait)
+
+
 def logo(team: dict, cls: str = "") -> str:
     name = team.get("name")
+    if media.has_cached("teams", team.get("api_id")):
+        uri = media.data_uri("teams", team.get("api_id"), allow_network=False, label=name)
+        return f'<img class="{cls}" src="{uri}" alt="">'
+    if media.has_cached("crests", team.get("crest_id")):
+        uri = media.data_uri("crests", team.get("crest_id"), allow_network=False, label=name)
+        return f'<img class="{cls}" src="{uri}" alt="">'
+    if media.has_cached("teams_url", team.get("id")) and team.get("logo_url"):
+        uri = media.url_data_uri(
+            "teams_url", team.get("id"), team.get("logo_url"), allow_network=False, label=name
+        )
+        return f'<img class="{cls}" src="{uri}" alt="">'
     if team.get("api_id") is None and team.get("crest_id"):
         uri = media.data_uri("crests", team["crest_id"], allow_network=False, label=name)
         return f'<img class="{cls}" src="{uri}" alt="">'
@@ -376,12 +415,22 @@ def pitch(home_xi: list[dict], away_xi: list[dict]) -> str:
         '<div class="ln" style="left:0;top:37%;height:26%;width:5%;border-left:none"></div>'
         '<div class="ln" style="right:0;top:37%;height:26%;width:5%;border-right:none"></div>'
     )
+    all_pls = home_xi + away_xi
     media.prefetch(
         "players",
-        [p.get("api_id") for p in home_xi + away_xi],
+        [p.get("api_id") for p in all_pls if not media.has_cached("players_url", p.get("player_id"))],
         background=True,
-        max_wait=2.0,
+        max_wait=1.5,
     )
+    url_pls = [
+        (int(p["player_id"]), str(p["photo_url"]))
+        for p in all_pls
+        if p.get("player_id") is not None
+        and p.get("photo_url")
+        and not media.has_cached("players", p.get("api_id"))
+    ]
+    if url_pls:
+        media.prefetch_urls("players_url", url_pls, background=True, max_wait=1.5)
     out = []
     for players, side, ring in ((home_xi, "home", "#1f8a5b"), (away_xi, "away", "#3c7dd9")):
         for p, x, y in _positions(players):
@@ -389,7 +438,14 @@ def pitch(home_xi: list[dict], away_xi: list[dict]) -> str:
                 x, y = 100.0 - x, 100.0 - y
             edge_cls = " pl-left" if x <= 10.0 else (" pl-right" if x >= 90.0 else "")
             no = f'<span class="no">{p["number"]}</span>' if p.get("number") else ""
-            uri = media.data_uri("players", p.get("api_id"), allow_network=False)
+            if media.has_cached("players", p.get("api_id")):
+                uri = media.data_uri("players", p.get("api_id"), allow_network=False)
+            elif p.get("photo_url") and media.has_cached("players_url", p.get("player_id")):
+                uri = media.url_data_uri(
+                    "players_url", p.get("player_id"), p.get("photo_url"), allow_network=False
+                )
+            else:
+                uri = media.data_uri("players", p.get("api_id"), allow_network=False)
             out.append(
                 f'<div class="pl{edge_cls}" style="left:{x:.1f}%;top:{y:.1f}%;--ring:{ring}">'
                 f'<img src="{uri}" alt="">{no}'

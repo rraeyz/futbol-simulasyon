@@ -279,15 +279,19 @@ with tab_src:
                 on_click=_set_sm_leagues,
                 args=(sportmonks.INTL_SM_IDS + sportmonks.MISSING_EURO_SM_IDS,),
             )
-            sm_picked = st.multiselect(
-                "Sportmonks ligleri",
-                sm_choices,
-                default=sm_default or sm_choices,
-                format_func=lambda lid: sportmonks.LEAGUES[lid][2],
-                key="sm_leagues",
-            )
-            if sm_picked != sm_default:
-                saved("sportmonks.leagues", sm_picked)
+            with st.expander(
+                f"Seçili ligleri düzenle ({len(sm_default)}/{len(sm_choices)} lig)",
+                expanded=False,
+            ):
+                sm_picked = st.multiselect(
+                    "Sportmonks ligleri",
+                    sm_choices,
+                    default=sm_default or sm_choices,
+                    format_func=lambda lid: sportmonks.LEAGUES[lid][2],
+                    key="sm_leagues",
+                )
+                if sm_picked != sm_default:
+                    saved("sportmonks.leagues", sm_picked)
             sm_wins = list(sportmonks.WINDOW_OPTIONS)
             cur_sm_win = sm_cfg.get("window", sm_wins[1])
             picked_sm_win = st.selectbox(
@@ -358,15 +362,19 @@ with tab_src:
                 on_click=_set_espn_leagues,
                 args=(league_choices,),
             )
-            selected_leagues = st.multiselect(
-                "ESPN ligleri ve Avrupa kupaları",
-                league_choices,
-                default=[x for x in default_leagues if x in league_choices],
-                format_func=lambda code: espn.LEAGUE_LABELS.get(code, code),
-                key="espn_leagues",
-            )
-            if selected_leagues != default_leagues:
-                saved("espn.leagues", selected_leagues)
+            with st.expander(
+                f"Seçili ESPN liglerini düzenle ({len(default_leagues)}/{len(league_choices)} lig)",
+                expanded=False,
+            ):
+                selected_leagues = st.multiselect(
+                    "ESPN ligleri ve Avrupa kupaları",
+                    league_choices,
+                    default=[x for x in default_leagues if x in league_choices],
+                    format_func=lambda code: espn.LEAGUE_LABELS.get(code, code),
+                    key="espn_leagues",
+                )
+                if selected_leagues != default_leagues:
+                    saved("espn.leagues", selected_leagues)
             windows = list(espn.WINDOW_OPTIONS)
             current_window = espn_cfg.get("window", windows[1])
             window = st.selectbox(
@@ -794,15 +802,20 @@ with tab_sim:
             saved("simulation.market_blend.weight_cm", round(new_cm / 100.0, 2))
 
     with st.form("sim"):
-        n = st.select_slider(
-            "Monte Carlo tekrar sayısı", [10_000, 20_000, 50_000, 100_000, 200_000], sim["n_match"]
-        )
-        seed = st.number_input("Tohum (aynı tohum = aynı sonuç)", 0, 2**31 - 1, int(sim["seed"]))
         c1, c2 = st.columns(2)
         bal_val = min(0.72, max(0.50, float(tiers["balanced"])))
         high_val = min(0.95, max(bal_val + 0.05, float(tiers["high"])))
         high = c1.slider("'Yüksek olasılık' eşiği", 0.60, 0.95, high_val, 0.01)
         bal = c2.slider("'Dengeli' eşiği", 0.50, 0.72, bal_val, 0.01)
+        with st.expander("⚙️ Gelişmiş ayarlar (Monte Carlo tekrar sayısı ve tohum)", expanded=False):
+            st.caption(
+                "Varsayılan 50.000 tekrar (±0,44 puan hassasiyet) analitik dışı dakika dakika dinamik "
+                "simülasyon için idealdir; normal kullanımda değiştirmeniz gerekmez."
+            )
+            n = st.select_slider(
+                "Monte Carlo tekrar sayısı", [10_000, 20_000, 50_000, 100_000, 200_000], sim["n_match"]
+            )
+            seed = st.number_input("Tohum (aynı tohum = aynı sonuç)", 0, 2**31 - 1, int(sim["seed"]))
         if st.form_submit_button("Kaydet", type="primary"):
             config.save_local("simulation.n_match", int(n))
             config.save_local("simulation.seed", int(seed))

@@ -83,11 +83,24 @@ def wanted(conn: sqlite3.Connection, match_id: int, team_ids, source: str) -> bo
 
 def _match(conn: sqlite3.Connection, team_id: int, players: list[dict]) -> dict[str, tuple[str, dict | None]]:
     """ad -> (durum, oyuncu): 'ok' eslesti, 'yok' kadroda yok, 'belirsiz' birden fazla aday."""
-    squad = lineup_editor.squad(conn, team_id)
+    squad = lineup_editor.squad(conn, team_id, include_former=True)
     names = [p["name"] for p in players if p.get("name")]
     if not squad:
         return {n.strip(" .-\t"): ("yok", None) for n in names}
     return {r["input"]: (r["status"], r["player"]) for r in lineup_editor.match_text("\n".join(names), squad)}
+
+
+def _sync_player_meta(conn: sqlite3.Connection, player_id: int, p: dict) -> None:
+    sm_id = p.get("sportmonks_id")
+    photo = p.get("photo_url")
+    pos = p.get("position")
+    if sm_id is not None or photo or pos:
+        conn.execute(
+            "UPDATE players SET sportmonks_id = coalesce(sportmonks_id, ?),"
+            " photo_url = coalesce(photo_url, ?),"
+            " position = coalesce(position, ?) WHERE id = ?",
+            (sm_id, photo, pos, player_id),
+        )
 
 
 def fill_gaps(conn: sqlite3.Connection, match_id: int, team_id: int, source: str, players: list[dict]) -> int:
@@ -142,13 +155,25 @@ def store_team(
         return False
     ids: dict[str, int] = {}
     for p in players:
+        sm_id = p.get("sportmonks_id")
+        if sm_id is not None:
+            sm_row = conn.execute(
+                "SELECT id FROM players WHERE sportmonks_id = ? LIMIT 1", (int(sm_id),)
+            ).fetchone()
+            if sm_row is not None:
+                pid = int(sm_row[0])
+                ids[key(p)] = pid
+                _sync_player_meta(conn, pid, p)
+                continue
         status, hit = found.get(key(p), ("yok", None))
         if status == "ok":
             ids[key(p)] = hit["player_id"]
+            _sync_player_meta(conn, hit["player_id"], p)
         elif status == "yok" and p.get("name"):
             ids[key(p)] = conn.execute(
-                "INSERT INTO players (team_id, name, position) VALUES (?, ?, ?)",
-                (team_id, p["name"], p.get("position")),
+                "INSERT INTO players (team_id, name, position, photo_url, sportmonks_id)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (team_id, p["name"], p.get("position"), p.get("photo_url"), sm_id),
             ).lastrowid
             out["yeni_oyuncu"] = out.get("yeni_oyuncu", 0) + 1
     if len({ids.get(key(p)) for p in starters} - {None}) != 11:  # iki ad ayni oyuncuya baglandi

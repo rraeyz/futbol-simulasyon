@@ -186,7 +186,7 @@ probability_tiers: {high: 0.75, balanced: 0.55}
 preview:
   provider: none
   monthly_limit_usd: 5.0
-  model: {anthropic: claude-opus-5-5, openai: "", gemini: gemini-3.8-flash, openrouter: "openrouter/free"}
+  model: {anthropic: claude-opus-5-5, openai: "", gemini: gemini-2.5-flash, openrouter: "openrouter/free"}
   price_per_mtok: {anthropic: [4.0, 20.0], openai: [0.0, 0.0], gemini: [0.0, 0.0], openrouter: [0.0, 0.0]}
 
 simulation:

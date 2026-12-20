@@ -42,12 +42,17 @@ def team_name(conn, team_id: int) -> str:
     return conn.execute("SELECT name FROM teams WHERE id = ?", (team_id,)).fetchone()[0]
 
 
+DOMESTIC_CUP_IDS = frozenset({45, 48, 66, 81, 90, 96, 137, 143, 147, 181, 206, 551})
+
+
 def domestic_league(conn, team_id: int, before: str) -> int | None:
-    """Takimin mac oncesindeki son yerel ligi (UEFA turnuvalari 'World' ulkesiyle gelir)."""
+    """Takimin mac oncesindeki son yerel ligi (UEFA turnuvalari ve ulusal kupalar haric)."""
+    cup_sql = ",".join(str(c) for c in sorted(DOMESTIC_CUP_IDS))
     row = conn.execute(
         "SELECT m.competition FROM matches m JOIN leagues l ON l.id = m.competition"
         " WHERE ? IN (m.home_team_id, m.away_team_id) AND m.kickoff_utc < ?"
-        " AND coalesce(l.country, 'World') != 'World' ORDER BY m.kickoff_utc DESC LIMIT 1",
+        f" AND coalesce(l.country, 'World') != 'World' AND m.competition NOT IN ({cup_sql})"
+        " ORDER BY m.kickoff_utc DESC LIMIT 1",
         (team_id, before),
     ).fetchone()
     return row[0] if row else None

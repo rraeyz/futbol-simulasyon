@@ -8,10 +8,16 @@ import numpy as np
 import streamlit as st
 import ui
 
-from matchsim import explore, service
+from matchsim import coupons as coupon_mod
+from matchsim import explore, preview, service
 
-# risk -> secim basina olasilik araligi (adil oran = 1 / olasilik)
-RISK = {"Düşük": (0.75, 0.92), "Orta": (0.55, 0.75), "Yüksek": (0.40, 0.55), "Çok yüksek": (0.20, 0.40)}
+# risk duzeyi -> secim basina olasilik araligi (dusuk risk = yuksek olasilik)
+RISK = {
+    "Düşük risk": (0.75, 0.92),
+    "Orta risk": (0.55, 0.75),
+    "Yüksek risk": (0.40, 0.55),
+    "Çok yüksek risk": (0.20, 0.40),
+}
 
 COUPON_GROUPS = {
     "Maç sonucu": {
@@ -83,7 +89,15 @@ def coupon_suggestion(conn, fx) -> None:
             True,
             key="cs_excl_unc",
         )
-        risk = st.segmented_control("Olasılık bandı", list(RISK), default="Orta", key="cs_risk") or "Orta"
+        risk = (
+            st.segmented_control(
+                "Risk düzeyi (düşük risk = yüksek olasılık)",
+                list(RISK),
+                default="Orta risk",
+                key="cs_risk",
+            )
+            or "Orta risk"
+        )
         band = st.slider(
             "Seçim başına olasılık aralığı",
             0.10,
@@ -95,11 +109,15 @@ def coupon_suggestion(conn, fx) -> None:
         )
         st.caption(
             f"Seçim başına adil oran {ui.odds(band[1])} – {ui.odds(band[0])}. "
-            "Parametre belirsizliği her olasılığa dahildir."
+            "Parametre belirsizliği ve geçmiş pazar güvenilirliği sıralamaya dahildir."
         )
-        mode = st.segmented_control("Seçim", ["Rastgele", "En olası"], default="Rastgele") or "Rastgele"
+        mode = (
+            st.segmented_control("Seçim", ["En güvenilir", "Rastgele"], default="En güvenilir")
+            or "En güvenilir"
+        )
         label = "Yeni senaryo oluştur" if st.session_state.get("coupon_suggestion") else "Senaryo oluştur"
-        if st.button(label, type="primary", key="cs_run"):
+        b1, b2 = st.columns([2, 1])
+        if b1.button(label, type="primary", key="cs_run", width="stretch"):
             seed = None
             if mode == "Rastgele":
                 seed = st.session_state["coupon_seed"] = st.session_state.get("coupon_seed", 0) + 1
@@ -111,6 +129,9 @@ def coupon_suggestion(conn, fx) -> None:
             st.session_state["coupon_suggestion"] = service.pick_coupon(
                 cands, picks, seed, max_same_market=max_same
             )
+            st.session_state.pop("cs_ai_review", None)
+        if b2.button("🎫 Kuponlar sayfasına git", key="cs_goto_coupons", width="stretch"):
+            st.switch_page("views/kuponlar.py")
         res = st.session_state.get("coupon_suggestion")
         if not res:
             return
@@ -141,6 +162,30 @@ def coupon_suggestion(conn, fx) -> None:
             f"**Hepsinin birlikte gerçekleşme olasılığı: {ui.pct(res['p'])}** · "
             f"adil bileşik oran {ui.odds(res['p'])}"
         )
+        ac1, ac2 = st.columns(2)
+        if ac1.button("💾 Kuponu kaydet (Kuponlar'da takip et)", key="cs_save_btn", width="stretch"):
+            ai_txt = (st.session_state.get("cs_ai_review") or {}).get("text")
+            cid = coupon_mod.save_coupon(
+                conn,
+                res["picks"],
+                risk_level=risk,
+                source="auto",
+                ai_review=ai_txt,
+            )
+            st.success(f"Kupon #{cid} kaydedildi; maçlar bittikçe Kuponlar sayfasında otomatik sonuçlanır.")
+        if ac2.button("🤖 Yapay zeka kupon incelemesi", key="cs_ai_btn", width="stretch"):
+            with st.spinner("Kupon inceleniyor…"):
+                rel = coupon_mod.market_reliability(conn)
+                st.session_state["cs_ai_review"] = preview.review_coupon(
+                    conn, res["picks"], res["p"], reliability=rel.get("markets")
+                )
+        ai_rev = st.session_state.get("cs_ai_review")
+        if ai_rev:
+            with st.container(border=True):
+                st.markdown(ai_rev["text"])
+                st.caption(
+                    f"Kaynak: {ai_rev['source']}" + (f" · {ai_rev['note']}" if ai_rev.get("note") else "")
+                )
         if len(res["picks"]) >= 4:
             st.warning(
                 f"{len(res['picks'])} maçlık kombinede her maç yüksek olasılıklı görünse bile bileşik "

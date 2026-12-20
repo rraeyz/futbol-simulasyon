@@ -11,8 +11,11 @@ from matchsim.ingest.providers.base import MissingKeyError, ProviderError, Quota
 
 
 def _xi(conn, match_id: int, team_id: int) -> list[dict]:
+    p_cols = {c[1] for c in conn.execute("PRAGMA table_info(players)")}
+    photo_sel = ", p.photo_url" if "photo_url" in p_cols else ""
     rows = conn.execute(
-        "SELECT p.id AS player_id, p.api_id, p.name, l.number, l.position, l.grid, l.is_starter, l.formation"
+        f"SELECT p.id AS player_id, p.api_id, p.name{photo_sel}, l.number, l.position, l.grid,"
+        " l.is_starter, l.formation"
         " FROM lineups l JOIN players p ON p.id = l.player_id"
         " WHERE l.match_id = ? AND l.team_id = ? ORDER BY l.is_starter DESC, l.grid",
         (match_id, team_id),

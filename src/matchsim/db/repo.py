@@ -21,6 +21,9 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 60000")
     conn.execute("PRAGMA synchronous = NORMAL")
+    conn.execute("PRAGMA cache_size = -64000")
+    conn.execute("PRAGMA temp_store = MEMORY")
+    conn.execute("PRAGMA mmap_size = 268435456")
     conn.execute("PRAGMA foreign_keys = ON")
     if str(path) not in _READY:  # sema ve gocler yazma ister: surec basina bir kez
         wal_ok = False
@@ -37,7 +40,10 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
                 conn.executescript(SCHEMA.read_text(encoding="utf-8"))
                 migrate(conn)
                 conn.commit()
-            except sqlite3.OperationalError:
+            except sqlite3.OperationalError as exc:
+                msg = str(exc).lower()
+                if "locked" not in msg and "busy" not in msg:
+                    raise
                 # Arka plan toplayicisi yazarken acilis cokmesin; sonraki acilista tamamlanir
                 try:
                     conn.rollback()
@@ -71,7 +77,8 @@ def write_retry(conn: sqlite3.Connection, fn, retries: int = 6):
 # Eski veritabanlarina sonradan eklenen sutunlar (tablo cikarilmaz, sutun eklenir).
 COLUMNS = {
     "lineups": {"grid": "TEXT", "number": "INTEGER", "formation": "TEXT"},
-    "teams": {"national": "INTEGER NOT NULL DEFAULT 0"},
+    "teams": {"national": "INTEGER NOT NULL DEFAULT 0", "logo_url": "TEXT"},
+    "players": {"photo_url": "TEXT", "sportmonks_id": "INTEGER"},
     "player_match_stats": {
         "rating": "REAL",
         "rating_ws": "REAL",
@@ -101,7 +108,7 @@ COLUMNS = {
 }
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def migrate(conn: sqlite3.Connection) -> None:
@@ -118,12 +125,32 @@ def migrate(conn: sqlite3.Connection) -> None:
         for name, kind in cols.items():
             if name not in have:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pms_source ON player_match_stats (source)")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_simulations_retro ON simulations (match_id, retrospective, id DESC)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_odds_closing"
+        " ON odds (match_id, bookmaker, market, minutes_before_kickoff)"
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_players_team_pos ON players (team_id, position)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_players_sm_id ON players (sportmonks_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_lineups_team_match ON lineups (team_id, match_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_lineups_player ON lineups (player_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pms_team_match ON player_match_stats (team_id, match_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_team_aliases_team_src ON team_aliases (team_id, source)")
     from matchsim.db import aliases
 
+    conn.execute("UPDATE teams SET country = 'Czech Republic' WHERE country = 'Czech-Republic'")
+    conn.execute("UPDATE teams SET country = 'Saudi Arabia' WHERE country = 'Saudi-Arabia'")
+    conn.execute("UPDATE leagues SET country = 'Czech Republic' WHERE country = 'Czech-Republic'")
+    conn.execute("UPDATE leagues SET country = 'Saudi Arabia' WHERE country = 'Saudi-Arabia'")
     aliases.drop_loose_aliases(conn)
     aliases.repair_corrupted_merges(conn)
     aliases.merge_duplicates(conn)
+    aliases.repair_corrupted_opponent_lineups(conn)
     aliases.repair_duplicate_players(conn)
+    aliases.repair_transferred_players(conn)
     # eski surum canli maclarin anlik skorunu sonuc gibi kaydediyordu (API-Football 'goals' alani)
     conn.execute(
         "UPDATE matches SET home_goals = NULL, away_goals = NULL WHERE source = 'api_football'"
@@ -134,15 +161,6 @@ def migrate(conn: sqlite3.Connection) -> None:
         "UPDATE player_match_stats SET rating_ws = rating, rating = NULL"
         " WHERE source = 'whoscored' AND rating IS NOT NULL AND rating_ws IS NULL"
     )
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_pms_source ON player_match_stats (source)")
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_simulations_retro ON simulations (match_id, retrospective, id DESC)"
-    )
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_odds_closing"
-        " ON odds (match_id, bookmaker, market, minutes_before_kickoff)"
-    )
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_players_team_pos ON players (team_id, position)")
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
 

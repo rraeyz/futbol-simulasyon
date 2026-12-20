@@ -30,7 +30,7 @@ def open_sim(sim_id: int):
 
 def close_sim():
     st.session_state.pop("sim", None)
-    st.query_params.clear()
+    st.query_params.pop("sim", None)
 
 
 @st.cache_data(ttl=600)
@@ -92,6 +92,7 @@ def started_box(sel: dict):
     tmap_started = service.teams_info_bulk(
         conn, [t for g in visible_started for t in (g["home_team_id"], g["away_team_id"])]
     )
+    ui.prefetch_teams(tmap_started.values(), max_wait=1.0)
     cols = st.columns(3)
     for i, g in enumerate(visible_started):
         h = tmap_started.get(g["home_team_id"], {"id": g["home_team_id"], "name": ""})
@@ -244,6 +245,7 @@ def home_screen():
     tmap_up = service.teams_info_bulk(
         conn, [t for m in visible_up for t in (m["home_team_id"], m["away_team_id"])]
     )
+    ui.prefetch_teams(tmap_up.values(), max_wait=1.5)
     sim_by_match: dict[int, tuple[int, dict]] = {}
     if visible_up:
         mids = [int(m["id"]) for m in visible_up]
@@ -805,36 +807,32 @@ def dynamic_tab(res: dict):
         bar.empty()
     if res.get("mc"):
         mc, an = res["mc"]["markets"], res["markets"]
-        rows = [("1", "1x2", "1"), ("X", "1x2", "X"), ("2", "1x2", "2")]
+        items = [
+            ("MS 1", an["1x2"]["1"], mc["1x2"]["1"]),
+            ("MS X", an["1x2"]["X"], mc["1x2"]["X"]),
+            ("MS 2", an["1x2"]["2"], mc["1x2"]["2"]),
+            ("2.5 Üst", an["over_under"]["2.5"]["ust"], mc["over_under"]["2.5"]["ust"]),
+            ("KG Var", an["btts"]["var"], mc["btts"]["var"]),
+        ]
         df = pd.DataFrame(
             [
-                {"Pazar": f"MS {lab}", "Analitik": ui.pct(an[g][key]), "Dinamik": ui.pct(mc[g][key])}
-                for lab, g, key in rows
-            ]
-            + [
                 {
-                    "Pazar": "2.5 Üst",
-                    "Analitik": ui.pct(an["over_under"]["2.5"]["ust"]),
-                    "Dinamik": ui.pct(mc["over_under"]["2.5"]["ust"]),
-                },
-                {
-                    "Pazar": "KG Var",
-                    "Analitik": ui.pct(an["btts"]["var"]),
-                    "Dinamik": ui.pct(mc["btts"]["var"]),
-                },
+                    "Pazar": label,
+                    "Analitik": ui.pct(a_p),
+                    "Dinamik": ui.pct(m_p),
+                    "Fark": f"{(m_p - a_p) * 100:+.1f} puan".replace(".", ","),
+                }
+                for label, a_p, m_p in items
             ]
         )
         n_mc = res["mc"]["n"]
-        probs = [mc[g][key] for _, g, key in rows] + [mc["over_under"]["2.5"]["ust"], mc["btts"]["var"]]
-        df["Hata payı (%95)"] = [
-            f"±{1.96 * (p * (1 - p) / n_mc) ** 0.5 * 100:.1f} puan".replace(".", ",") for p in probs
-        ]
+        max_se = 1.96 * (0.25 / max(1, n_mc)) ** 0.5 * 100
         st.dataframe(df, hide_index=True, width="stretch")
         st.caption(
-            f"{n_mc:,} simülasyon. ".replace(",", ".")
-            + "Hata payı yalnızca simülasyon sayısından gelen gürültüdür; modelin kendi belirsizliği "
-            "Özet'teki aralıktadır. Analitik ile dinamik arasındaki fark skor durumu, kırmızı kart ve "
-            "belirsizlik etkilerinden gelir. " + ui.DISCLAIMER
+            f"{n_mc:,} simülasyon (simülasyon hassasiyeti en fazla ±{max_se:.2f} puan, %95 güven). "
+            .replace(",", ".")
+            + "Analitik ile dinamik arasındaki fark skor durumu (geride olan takımın baskısı), "
+            "kırmızı kart ve model belirsizliği etkilerinden gelir. " + ui.DISCLAIMER
         )
 
 
@@ -896,7 +894,11 @@ def match_screen(sim_id: int):
     if st.button("← Maçlara dön"):
         close_sim()
         st.rerun()
-    h, a = res["home"], res["away"]
+    h_info = service.team_info(conn, res["home"]["id"])
+    a_info = service.team_info(conn, res["away"]["id"])
+    h = {**res["home"], **{k: v for k, v in h_info.items() if v is not None}}
+    a = {**res["away"], **{k: v for k, v in a_info.items() if v is not None}}
+    ui.prefetch_teams([h, a], max_wait=1.5)
     c1, c2, c3 = st.columns([4, 2, 4], vertical_alignment="center")
     c1.html(
         f'<div class="ms-big">{ui.logo(h)}<div>{html.escape(h["name"])}</div>'
@@ -980,10 +982,12 @@ def preview_box(res: dict):
         )
 
 
-sim = st.session_state.get("sim") or (
-    int(st.query_params["sim"]) if st.query_params.get("sim", "").isdigit() else None
-)
-if sim:
+# Tarayici geri/ileri dugmesi URL'deki ?sim=... parametresini gunceller; tek dogruluk kaynagi URL'dir
+_q_sim = st.query_params.get("sim", "")
+sim = int(_q_sim) if str(_q_sim).isdigit() else None
+if sim is not None:
+    st.session_state["sim"] = sim
     match_screen(sim)
 else:
+    st.session_state.pop("sim", None)
     home_screen()

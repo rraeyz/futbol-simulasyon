@@ -73,6 +73,79 @@ def _path(kind: str, api_id: int) -> Path:
     return config.DATA_DIR / "media" / kind / f"{api_id}.png"
 
 
+def has_cached(kind: str, item_id: int | None) -> bool:
+    return item_id is not None and _path(kind, int(item_id)).exists()
+
+
+def url_data_uri(
+    kind: str,
+    item_id: int | None,
+    url: str | None,
+    allow_network: bool = False,
+    label: str | None = None,
+) -> str:
+    """Harici CDN URL'sini (or. Sportmonks image_path) yerel disk onbellegiyle (data_uri) dondurur."""
+    fallback = SILHOUETTE if kind.startswith("players") else (team_badge_uri(label) if label else CREST)
+    if item_id is None or not url:
+        return fallback
+    path = _path(kind, int(item_id))
+    try:
+        st = path.stat()
+        return _read_png_cached(str(path), st.st_mtime_ns)
+    except OSError:
+        pass
+    if not allow_network:
+        return fallback
+    missing = path.with_suffix(".yok")
+    recent_miss = missing.exists() and time.time() - missing.stat().st_mtime < 24 * 3600
+    if not recent_miss:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            r = requests.get(url, timeout=10)
+            if r.status_code == 200 and r.headers.get("content-type", "").startswith("image/"):
+                path.write_bytes(r.content)
+            else:
+                missing.touch()
+        except requests.RequestException:
+            missing.touch()
+            return fallback
+    try:
+        st = path.stat()
+        return _read_png_cached(str(path), st.st_mtime_ns)
+    except OSError:
+        return fallback
+
+
+def prefetch_urls(
+    kind: str,
+    items: list[tuple[int, str]],
+    background: bool = True,
+    max_wait: float | None = None,
+) -> None:
+    """Eksik harici CDN gorsellerini paralel olarak onbellege indirir."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    seen: dict[int, str] = {}
+    for item_id, url in items:
+        if item_id is not None and url and not _path(kind, int(item_id)).exists():
+            seen.setdefault(int(item_id), str(url))
+    if not seen:
+        return
+
+    def _run() -> None:
+        with ThreadPoolExecutor(8) as ex:
+            list(ex.map(lambda kv: url_data_uri(kind, kv[0], kv[1], allow_network=True), seen.items()))
+
+    if background and not max_wait:
+        threading.Thread(target=_run, name=f"media-prefetch-{kind}", daemon=True).start()
+    elif max_wait:
+        t = threading.Thread(target=_run, name=f"media-prefetch-{kind}", daemon=True)
+        t.start()
+        t.join(timeout=float(max_wait))
+    else:
+        _run()
+
+
 def data_uri(
     kind: str,
     api_id: int | None,

@@ -105,6 +105,7 @@ EQUIV = {
     "cape verde islands": "cape verde",
     "republic of ireland": "ireland",
     "chinese taipei": "taiwan",
+    "congo dr": "dr congo",
 }
 MANUAL_NAMES = Path(__file__).resolve().parents[3] / "config" / "team_aliases.yaml"
 
@@ -480,8 +481,9 @@ def merge(conn: sqlite3.Connection, keep: int, drop: int) -> None:
         for col in cols:
             conn.execute(f"UPDATE OR IGNORE {table} SET {col} = ? WHERE {col} = ?", (keep, drop))
     conn.execute(
-        "UPDATE teams SET country = coalesce(country, (SELECT country FROM teams WHERE id = ?)) WHERE id = ?",
-        (drop, keep),
+        "UPDATE teams SET country = coalesce(country, (SELECT country FROM teams WHERE id = ?)),"
+        " logo_url = coalesce(logo_url, (SELECT logo_url FROM teams WHERE id = ?)) WHERE id = ?",
+        (drop, drop, keep),
     )
     for table in ("team_aliases", "standings_base", "elo", "lineups", "player_match_stats", "unavailable"):
         conn.execute(f"DELETE FROM {table} WHERE team_id = ?", (drop,))
@@ -528,7 +530,8 @@ _COUNTRY_CANON = {
 def _norm_country(country: str | None) -> str | None:
     if not country:
         return None
-    return _COUNTRY_CANON.get(country.strip(), country.strip())
+    cleaned = country.strip().replace("-", " ")
+    return _COUNTRY_CANON.get(cleaned, cleaned)
 
 
 def _ensure_team(conn: sqlite3.Connection, name: str, country: str) -> int:
@@ -809,6 +812,8 @@ def _merge_player_group(
     keep_id = keep["id"]
     keep_api = keep["api_id"]
     keep_pos = keep["position"]
+    keep_photo = keep["photo_url"] if "photo_url" in keep.keys() else None
+    keep_sm = keep["sportmonks_id"] if "sportmonks_id" in keep.keys() else None
     best_name = _best_display_name(members_sorted)
     if best_name and best_name != keep["name"]:
         conn.execute("UPDATE players SET name = ? WHERE id = ?", (best_name, keep_id))
@@ -823,6 +828,14 @@ def _merge_player_group(
         if keep_pos is None and drop["position"] is not None:
             conn.execute("UPDATE players SET position = ? WHERE id = ?", (drop["position"], keep_id))
             keep_pos = drop["position"]
+        d_photo = drop["photo_url"] if "photo_url" in drop.keys() else None
+        if keep_photo is None and d_photo is not None:
+            conn.execute("UPDATE players SET photo_url = ? WHERE id = ?", (d_photo, keep_id))
+            keep_photo = d_photo
+        d_sm = drop["sportmonks_id"] if "sportmonks_id" in drop.keys() else None
+        if keep_sm is None and d_sm is not None:
+            conn.execute("UPDATE players SET sportmonks_id = ? WHERE id = ?", (d_sm, keep_id))
+            keep_sm = d_sm
 
         # Cakisan (match_id, keep_id) satirlarinda eksik istatistik sutunlarini drop'tan tamamla
         overlap = conn.execute(
@@ -856,8 +869,14 @@ def _merge_player_group(
 
 
 def _load_team_players(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    cols = {c[1] for c in conn.execute("PRAGMA table_info(players)")}
+    extra = ""
+    if "photo_url" in cols:
+        extra += ", p.photo_url"
+    if "sportmonks_id" in cols:
+        extra += ", p.sportmonks_id"
     return conn.execute(
-        "SELECT p.id, p.api_id, p.team_id, p.name, p.position,"
+        f"SELECT p.id, p.api_id, p.team_id, p.name, p.position{extra},"
         " coalesce(s.n, 0) AS stat_n, coalesce(l.n, 0) AS lineup_n"
         " FROM players p"
         " LEFT JOIN (SELECT player_id, count(*) AS n FROM player_match_stats GROUP BY player_id) s"
@@ -866,6 +885,195 @@ def _load_team_players(conn: sqlite3.Connection) -> list[sqlite3.Row]:
         "   ON l.player_id = p.id"
         " WHERE p.team_id IS NOT NULL"
     ).fetchall()
+
+
+def repair_corrupted_opponent_lineups(conn: sqlite3.Connection) -> dict[str, int]:
+    """Rakip ilk 11'inin position=NULL olarak diger takima kopyalandigi bozuk maclari temizler."""
+    rows = conn.execute(
+        "SELECT l1.match_id, l1.team_id AS t1, l2.team_id AS t2, count(*) AS overlap,"
+        " sum(CASE WHEN p1.position IS NULL THEN 1 ELSE 0 END) AS n1_null,"
+        " sum(CASE WHEN p2.position IS NULL THEN 1 ELSE 0 END) AS n2_null"
+        " FROM lineups l1"
+        " JOIN players p1 ON p1.id = l1.player_id"
+        " JOIN lineups l2 ON l2.match_id = l1.match_id AND l2.team_id > l1.team_id AND l2.is_starter = 1"
+        " JOIN players p2 ON p2.id = l2.player_id AND lower(p1.name) = lower(p2.name)"
+        " WHERE l1.is_starter = 1"
+        " GROUP BY l1.match_id, l1.team_id, l2.team_id"
+        " HAVING overlap >= 5"
+    ).fetchall()
+    cleaned_matches = 0
+    deleted_lineups = 0
+    for r in rows:
+        mid = r["match_id"]
+        bad_tid = r["t1"] if r["n1_null"] > r["n2_null"] else r["t2"] if r["n2_null"] > r["n1_null"] else None
+        if bad_tid is None:
+            continue
+        good_tid = r["t2"] if bad_tid == r["t1"] else r["t1"]
+        good_names = {
+            row[0]
+            for row in conn.execute(
+                "SELECT lower(p.name) FROM lineups l JOIN players p ON p.id = l.player_id"
+                " WHERE l.match_id = ? AND l.team_id = ? AND l.is_starter = 1",
+                (mid, good_tid),
+            )
+        }
+        bad_pids = [
+            row[0]
+            for row in conn.execute(
+                "SELECT l.player_id FROM lineups l JOIN players p ON p.id = l.player_id"
+                " WHERE l.match_id = ? AND l.team_id = ? AND lower(p.name) IN ("
+                + ",".join("?" * len(good_names))
+                + ")",
+                (mid, bad_tid, *sorted(good_names)),
+            )
+        ]
+        if bad_pids:
+            ph = ",".join("?" * len(bad_pids))
+            deleted_lineups += conn.execute(
+                f"DELETE FROM lineups WHERE match_id = ? AND team_id = ? AND player_id IN ({ph})",
+                (mid, bad_tid, *bad_pids),
+            ).rowcount
+            conn.execute(
+                f"DELETE FROM player_match_stats WHERE match_id = ? AND team_id = ? AND player_id IN ({ph})",
+                (mid, bad_tid, *bad_pids),
+            )
+            cleaned_matches += 1
+
+    # Hic maci/kadrosu kalmamis position=NULL yetim oyuncu kayitlarini temizle
+    orphans = conn.execute(
+        "DELETE FROM players WHERE position IS NULL AND api_id IS NULL"
+        " AND NOT EXISTS (SELECT 1 FROM lineups l WHERE l.player_id = players.id)"
+        " AND NOT EXISTS (SELECT 1 FROM player_match_stats s WHERE s.player_id = players.id)"
+        " AND NOT EXISTS (SELECT 1 FROM unavailable u WHERE u.player_id = players.id)"
+    ).rowcount
+    conn.commit()
+    return {
+        "cleaned_matches": cleaned_matches,
+        "deleted_lineups": deleted_lineups,
+        "deleted_orphans": orphans,
+    }
+
+
+def repair_transferred_players(conn: sqlite3.Connection) -> dict[str, int]:
+    """Transferli ayni oyuncunun farkli takim kayitlarini guvenle tek player_id'de birlestirir.
+
+    Tarihsel maclardaki player_match_stats.team_id ve lineups.team_id korunur; players.team_id en guncel
+    kulupte kalir. Iki guvenli kural:
+    1) Ayni sportmonks_id (kesin ayni kisi).
+    2) Farkli kuluplerde ayni tam ad veya (ilk_harf, >=5 harfli soyadi) + ayni mevki + cakismayan tarihler
+       (eski kulubun son maci < yeni kulubun ilk maci; ayni donemde oynayan kisiler birlesmez).
+    """
+    pms_cols = [
+        c[1]
+        for c in conn.execute("PRAGMA table_info(player_match_stats)")
+        if c[1] not in ("match_id", "player_id")
+    ]
+    p_cols = {c[1] for c in conn.execute("PRAGMA table_info(players)")}
+    merged = 0
+
+    def _date_spans() -> dict[int, tuple[str | None, str | None, int | None]]:
+        spans: dict[int, tuple[str | None, str | None, int | None]] = {}
+        for r in conn.execute(
+            "SELECT s.player_id, min(m.kickoff_utc) AS mn, max(m.kickoff_utc) AS mx"
+            " FROM player_match_stats s JOIN matches m ON m.id = s.match_id"
+            " GROUP BY s.player_id"
+        ):
+            spans[int(r[0])] = (r[1], r[2], None)
+        # En son macin team_id'sini bul
+        for r in conn.execute(
+            "SELECT s.player_id, s.team_id FROM player_match_stats s"
+            " JOIN matches m ON m.id = s.match_id"
+            " WHERE (s.player_id, m.kickoff_utc) IN ("
+            "   SELECT s2.player_id, max(m2.kickoff_utc) FROM player_match_stats s2"
+            "   JOIN matches m2 ON m2.id = s2.match_id GROUP BY s2.player_id"
+            " )"
+        ):
+            pid = int(r[0])
+            if pid in spans:
+                mn, mx, _ = spans[pid]
+                spans[pid] = (mn, mx, int(r[1]) if r[1] is not None else None)
+        return spans
+
+    def _non_overlapping(members: list[sqlite3.Row], spans: dict) -> bool:
+        dated = []
+        for m in members:
+            sp = spans.get(int(m["id"]))
+            if not sp or not sp[0] or not sp[1]:
+                return False
+            dated.append((sp[0], sp[1], m["team_id"]))
+        dated.sort(key=lambda x: x[0])
+        for i in range(len(dated) - 1):
+            # Ayni donemde iki farkli takimda oynadiysa ayni kisi degildir
+            if dated[i][1] >= dated[i + 1][0]:
+                return False
+        return True
+
+    def _merge_keeping_latest_team(members: list[sqlite3.Row], spans: dict) -> int:
+        # En son macina gore guncel team_id'yi belirle
+        latest_tid = None
+        latest_dt = ""
+        for m in members:
+            sp = spans.get(int(m["id"]))
+            if sp and sp[1] and sp[1] > latest_dt:
+                latest_dt = sp[1]
+                latest_tid = sp[2] or m["team_id"]
+        keep = sorted(
+            members,
+            key=lambda r: (
+                r["api_id"] is not None,
+                r["position"] is not None,
+                r["stat_n"],
+                r["lineup_n"],
+                -r["id"],
+            ),
+            reverse=True,
+        )[0]
+        cnt = _merge_player_group(conn, members, pms_cols)
+        if cnt and latest_tid is not None:
+            conn.execute("UPDATE players SET team_id = ? WHERE id = ?", (latest_tid, keep["id"]))
+        return cnt
+
+    # Asama 1: ayni sportmonks_id (kesin eslesme)
+    if "sportmonks_id" in p_cols:
+        spans = _date_spans()
+        by_sm: dict[int, list[sqlite3.Row]] = {}
+        for r in _load_team_players(conn):
+            sm_id = r["sportmonks_id"]
+            if sm_id is not None:
+                by_sm.setdefault(int(sm_id), []).append(r)
+        for members in by_sm.values():
+            if len(members) >= 2:
+                merged += _merge_keeping_latest_team(members, spans)
+
+    # Asama 2: farkli kuluplerde ayni (ilk_harf, >=5 harfli soyadi) + (kaleci/saha uyumu) + cakismayan tarih
+    spans = _date_spans()
+    by_ik: dict[tuple[str, str, bool], list[sqlite3.Row]] = {}
+    for r in _load_team_players(conn):
+        if r["stat_n"] <= 0 or not r["position"]:
+            continue
+        ik = player_initial_key(r["name"])
+        if not ik or len(ik[1]) < 5:
+            continue
+        by_ik.setdefault((ik[0], ik[1], r["position"] == "GK"), []).append(r)
+
+    for members in by_ik.values():
+        if len(members) < 2 or len({m["team_id"] for m in members}) < 2:
+            continue
+        full_names = {normalize(m["name"]) for m in members if not _is_initial_abbrev(m["name"])}
+        # Birden fazla farkli tam ad varsa (or. 'Marcus Rashford' vs 'Michael Rashford') dokunma
+        if len(full_names) > 1:
+            continue
+        # Yalnizca iki kisaltma (tam ad yok) ise dokunma
+        if len(full_names) == 0:
+            continue
+        # Cok yaygin soyad/cok fazla parca varsa dokunma (en fazla 4 kulup gecisi)
+        if len(members) > 4:
+            continue
+        if _non_overlapping(members, spans):
+            merged += _merge_keeping_latest_team(members, spans)
+
+    conn.commit()
+    return {"merged_transferred": merged}
 
 
 def repair_duplicate_players(conn: sqlite3.Connection) -> dict[str, int]:
@@ -976,6 +1184,23 @@ def merge_duplicates(conn: sqlite3.Connection) -> int:
                     merge(conn, keep, r["id"])
                     merged += 1
             _dedupe_matches(conn, keep)
+    # Milli takimlarda da ayni ulkenin iki kaydini (or. 'DR Congo' <-> 'Congo DR') birlestir
+    nat_groups: dict[str, list] = {}
+    for r in conn.execute(
+        "SELECT t.id, t.name, t.country, coalesce(c.n, 0) AS n FROM teams t LEFT JOIN (SELECT team_id,"
+        " count(*) AS n FROM (SELECT home_team_id AS team_id FROM matches UNION ALL SELECT away_team_id"
+        " FROM matches) GROUP BY team_id) c ON c.team_id = t.id WHERE t.national = 1"
+    ):
+        nat_groups.setdefault(root(_key(r["name"])), []).append(r)
+    for rows in nat_groups.values():
+        if len(rows) < 2:
+            continue
+        keep = max(rows, key=lambda r: (r["n"], -r["id"]))["id"]
+        for r in rows:
+            if r["id"] != keep:
+                merge(conn, keep, r["id"])
+                merged += 1
+        _dedupe_matches(conn, keep)
     conn.commit()
     return merged
 

@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS teams (
     name TEXT NOT NULL,
     country TEXT,
     league_id INTEGER REFERENCES leagues(id),
-    national INTEGER NOT NULL DEFAULT 0
+    national INTEGER NOT NULL DEFAULT 0,
+    logo_url TEXT
 );
 CREATE TABLE IF NOT EXISTS team_aliases (
     team_id INTEGER NOT NULL REFERENCES teams(id),
@@ -19,12 +20,15 @@ CREATE TABLE IF NOT EXISTS team_aliases (
     source_key TEXT NOT NULL,
     UNIQUE (source, source_key)
 );
+CREATE INDEX IF NOT EXISTS idx_team_aliases_team_src ON team_aliases (team_id, source);
 CREATE TABLE IF NOT EXISTS players (
     id INTEGER PRIMARY KEY,
     api_id INTEGER UNIQUE,
     team_id INTEGER REFERENCES teams(id),
     name TEXT NOT NULL,
-    position TEXT CHECK (position IN ('GK', 'DF', 'MF', 'FW'))
+    position TEXT CHECK (position IN ('GK', 'DF', 'MF', 'FW')),
+    photo_url TEXT,
+    sportmonks_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_players_team_pos ON players (team_id, position);
 CREATE TABLE IF NOT EXISTS matches (
@@ -75,6 +79,8 @@ CREATE TABLE IF NOT EXISTS lineups (
     UNIQUE (match_id, player_id, source)
 );
 CREATE INDEX IF NOT EXISTS idx_lineups_match_team ON lineups (match_id, team_id);
+CREATE INDEX IF NOT EXISTS idx_lineups_team_match ON lineups (team_id, match_id);
+CREATE INDEX IF NOT EXISTS idx_lineups_player ON lineups (player_id);
 CREATE INDEX IF NOT EXISTS idx_lineups_source ON lineups (source);
 CREATE TABLE IF NOT EXISTS player_match_stats (
     match_id INTEGER NOT NULL REFERENCES matches(id),
@@ -87,6 +93,7 @@ CREATE TABLE IF NOT EXISTS player_match_stats (
     UNIQUE (match_id, player_id)
 );
 CREATE INDEX IF NOT EXISTS idx_pms_match_team ON player_match_stats (match_id, team_id);
+CREATE INDEX IF NOT EXISTS idx_pms_team_match ON player_match_stats (team_id, match_id);
 CREATE INDEX IF NOT EXISTS idx_pms_player_match ON player_match_stats (player_id, match_id);
 CREATE TABLE IF NOT EXISTS soccerdata_scans (
     match_id INTEGER NOT NULL REFERENCES matches(id),
@@ -198,6 +205,40 @@ CREATE TABLE IF NOT EXISTS live_snapshots (
     p_btts REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_live_snapshots_match ON live_snapshots (match_id, captured_at_utc);
+
+-- Kayitli kuponlar ve ayak bazli sonuc takibi (oz-ogrenme icin)
+CREATE TABLE IF NOT EXISTS coupons (
+    id INTEGER PRIMARY KEY,
+    created_at_utc TEXT NOT NULL,
+    name TEXT,
+    risk_level TEXT,
+    source TEXT NOT NULL DEFAULT 'auto',  -- auto / manual
+    combined_prob REAL NOT NULL,
+    fair_odds REAL,
+    status TEXT NOT NULL DEFAULT 'pending',  -- pending / won / lost / partial
+    settled_at_utc TEXT,
+    ai_review TEXT
+);
+CREATE TABLE IF NOT EXISTS coupon_legs (
+    id INTEGER PRIMARY KEY,
+    coupon_id INTEGER NOT NULL REFERENCES coupons(id) ON DELETE CASCADE,
+    match_id INTEGER REFERENCES matches(id),
+    sim_id INTEGER,
+    kickoff_utc TEXT,
+    league TEXT,
+    home_name TEXT NOT NULL,
+    away_name TEXT NOT NULL,
+    pick TEXT NOT NULL,
+    market_group TEXT,
+    prob REAL NOT NULL,
+    data_tier TEXT,
+    market_applied INTEGER NOT NULL DEFAULT 0,
+    outcome TEXT NOT NULL DEFAULT 'pending',  -- pending / won / lost / void
+    actual_score TEXT,
+    settled_at_utc TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_coupon_legs_coupon ON coupon_legs (coupon_id);
+CREATE INDEX IF NOT EXISTS idx_coupon_legs_match ON coupon_legs (match_id);
 
 -- Elle girilen puan durumu (otomatik sonucu olmayan turnuvalar): bu andan onceki maclar tabloda sayilir.
 CREATE TABLE IF NOT EXISTS standings_base (

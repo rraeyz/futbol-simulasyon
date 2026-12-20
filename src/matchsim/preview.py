@@ -79,11 +79,36 @@ def template(res: dict) -> str:
     body = " ".join(parts)
     if res.get("dossier"):
         body += "\n\n" + _analysis(res)
+    rp_text = _risk_profiles_text(res)
+    if rp_text:
+        body += "\n\n" + rp_text
     return (
         body
         + "\n\nFutbolda en olası sonuç bile sık sık gerçekleşmez; olasılıklar buna göre okunmalı. "
         + DISCLAIMER
     )
+
+
+def _risk_profiles_text(res: dict) -> str:
+    """Sablon ciktisi icin 3 risk profilindeki one cikan pazar ozetini uretir."""
+    rp = _risk_profiles(res)
+    labels = (
+        ("temkinli", "Temkinli profil"),
+        ("dengeli", "Dengeli profil"),
+        ("riskli", "Yüksek getirili / Riskli profil"),
+    )
+    lines = []
+    for key, title in labels:
+        items = rp.get(key) or []
+        if not items:
+            continue
+        desc = ", ".join(
+            f"{it['pazar']} ({_pct(it['olasilik'])}, adil oran {_num(it['adil_oran'])})" for it in items
+        )
+        lines.append(f"- **{title}:** {desc}.")
+    if not lines:
+        return ""
+    return "**Öne Çıkan Pazarlar ve Risk Profilleri**\n\n" + "\n".join(lines)
 
 
 def _team_lines(t: dict, home: bool) -> list[str]:
@@ -324,7 +349,7 @@ def _allowed(res: dict) -> tuple[list[float], list[float], set[float]]:
     walk(_risk_profiles(res))
     if res.get("review"):
         walk(res["review"])
-    ints = set(range(12))  # skorlar 0-10 ve "ilk 11"
+    ints = set(range(13))  # skorlar 0-10, "ilk 11" ve "Cifte Sans 12"
     if res.get("dossier"):  # analiz dosyasinin sayilari (form, gol ortalamasi, oyuncu golleri, sira ...)
         mark = len(nums)
         walk(res["dossier"])
@@ -510,29 +535,132 @@ def _openrouter(model: str, key: str, res: dict) -> tuple[str | None, int, int]:
     return _chat("https://openrouter.ai/api/v1/chat/completions", model, key, res)
 
 
-def _gemini(model: str, key: str, res: dict) -> tuple[str | None, int, int]:
+def _http_reason(exc: Exception) -> tuple[int | None, str]:
+    """HTTP hatasindan anahtar sizdirmadan durum kodu ve kisa neden cikarir."""
+    resp = getattr(exc, "response", None)
+    status = getattr(resp, "status_code", None)
+    detail = ""
+    if resp is not None:
+        try:
+            body = resp.json()
+            err = body.get("error") if isinstance(body, dict) else None
+            if isinstance(err, dict):
+                detail = str(err.get("message") or err.get("status") or "").strip()
+            elif isinstance(err, str):
+                detail = err.strip()
+        except Exception:
+            pass
+    if status == 429:
+        short = "kota/hız sınırı aşıldı"
+    elif status == 404:
+        short = "model adı API'de bulunamadı"
+    elif status in (401, 403):
+        short = "anahtar yetki/bölge hatası"
+    elif status == 400:
+        short = "geçersiz istek/model parametresi"
+    elif status and status >= 500:
+        short = "sunucu geçici olarak yoğun"
+    else:
+        short = type(exc).__name__
+    if detail:
+        # Kisa ve guvenli ozet (anahtar veya URL parcasi olmadan)
+        clean = re.sub(r"https?://\S+", "", detail).strip()[:120]
+        if clean:
+            return status, f"HTTP {status} ({short}: {clean})" if status else f"{short}: {clean}"
+    return status, f"HTTP {status} ({short})" if status else short
+
+
+GEMINI_FREE_FALLBACKS = (
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+)
+OPENROUTER_FREE_FALLBACKS = (
+    "openrouter/free",
+    "meta-llama/llama-3.3-70b-instruct:free",
+    "google/gemma-3-27b-it:free",
+)
+
+
+def _fallback_models(provider: str, primary: str, key: str) -> list[str]:
+    """Birincil model 404/429/5xx verirse denenebilecek ucretsiz yedek model zinciri."""
+    chain: list[str] = [primary]
+    if provider == "gemini":
+        for m in GEMINI_FREE_FALLBACKS:
+            if m not in chain:
+                chain.append(m)
+        # Ayrica hesabin erisebildigi canli Flash modellerini dene (or. gemini-2.5-flash-preview)
+        try:
+            avail = [m for m, _ in models("gemini", key) if "flash" in m.lower() and "tts" not in m.lower()]
+            for m in reversed(avail):
+                if m not in chain and len(chain) < 6:
+                    chain.append(m)
+        except Exception:
+            pass
+    elif provider == "openrouter" and free(provider, primary):
+        for m in OPENROUTER_FREE_FALLBACKS:
+            if m not in chain:
+                chain.append(m)
+    return chain
+
+
+def _call_with_fallback(
+    provider: str,
+    model: str,
+    key: str,
+    payload_fn,
+) -> tuple[str | None, int, int, str, str | None]:
+    """(text, tin, tout, used_model, error_note). 404/429/5xx/400 durumunda ucretsiz yedek modelleri dener."""
+    fn = CALLERS[provider][0]
+    tried: list[str] = []
+    last_err: str | None = None
+    for cand in _fallback_models(provider, model, key):
+        tried.append(cand)
+        try:
+            text, tin, tout = payload_fn(fn, cand, key)
+            return text, tin, tout, cand, None
+        except Exception as e:
+            status, reason = _http_reason(e)
+            last_err = reason
+            log.warning("dil modeli %s/%s hatasi: %s", provider, cand, reason)
+            # Yetki hatasinda baska model denemek anlamsiz
+            if status in (401, 403):
+                break
+            if status not in (400, 404, 429, 500, 502, 503, 504):
+                break
+    tried_note = f" (denenen: {', '.join(tried[:4])})" if len(tried) > 1 else ""
+    return None, 0, 0, model, f"Dil modeli hata verdi: {last_err or 'bilinmeyen hata'}{tried_note}."
+
+
+def _gemini_raw(model: str, key: str, system: str, user_text: str) -> tuple[str | None, int, int]:
     import requests
 
     r = requests.post(
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         headers={"x-goog-api-key": key},
         json={
-            "system_instruction": {"parts": [{"text": SYSTEM}]},
-            "contents": [{"parts": [{"text": _payload(res)}]}],
+            "system_instruction": {"parts": [{"text": system}]},
+            "contents": [{"parts": [{"text": user_text}]}],
         },
         timeout=120,
     )
     r.raise_for_status()
     d = r.json()
     u = d.get("usageMetadata", {})
-    tout = u.get("candidatesTokenCount", 0) + u.get("thoughtsTokenCount", 0)  # dusunme tokenlari da cikti
+    tout = u.get("candidatesTokenCount", 0) + u.get("thoughtsTokenCount", 0)
     cand = (d.get("candidates") or [{}])[0]
-    if cand.get("finishReason") != "STOP":  # guvenlik filtresi, token siniri vb.: metin kullanilmaz
+    finish = cand.get("finishReason")
+    if finish != "STOP":
+        log.warning("Gemini finishReason=%s (model=%s)", finish, model)
         return None, u.get("promptTokenCount", 0), tout
     text = "".join(
         p.get("text", "") for p in cand.get("content", {}).get("parts", []) if not p.get("thought")
     )
     return text.strip(), u.get("promptTokenCount", 0), tout
+
+
+def _gemini(model: str, key: str, res: dict) -> tuple[str | None, int, int]:
+    return _gemini_raw(model, key, SYSTEM, _payload(res))
 
 
 CALLERS = {
@@ -615,26 +743,33 @@ def write(conn: sqlite3.Connection, res: dict) -> dict:
     if reason:
         return {"text": template(res), "source": "Şablon", "note": f"Dil modeli kullanılmadı: {reason}."}
     rejected: list[str] = []
+    active_model = model
     for _ in range(ATTEMPTS):
-        try:
-            text, tin, tout = fn(model, key, res | {"_rejected": rejected} if rejected else res)
-        except Exception as e:  # ag/anahtar/kota hatasi: sablona dus, anahtari loglama
-            log.warning("mac onu yazisi: %s hatasi (%s)", provider, type(e).__name__)
-            return {
-                "text": template(res),
-                "source": "Şablon",
-                "note": f"Dil modeli hata verdi ({type(e).__name__}).",
-            }
+        req_res = res | {"_rejected": rejected} if rejected else res
+        text, tin, tout, used_model, err_note = _call_with_fallback(
+            provider,
+            active_model,
+            key,
+            lambda caller, m, k, r=req_res: caller(m, k, r),
+        )
+        if err_note:
+            return {"text": template(res), "source": "Şablon", "note": err_note}
+        active_model = used_model
         usd = (tin * price[0] + tout * price[1]) / 1e6
         conn.execute(
             "INSERT INTO llm_usage (created_utc, provider, model, input_tokens, output_tokens, usd)"
             " VALUES (?, ?, ?, ?, ?, ?)",
-            (datetime.now(UTC).isoformat(timespec="seconds"), provider, model, tin, tout, usd),
+            (datetime.now(UTC).isoformat(timespec="seconds"), provider, used_model, tin, tout, usd),
         )
         conn.commit()
         rejected = check(text, res) if text else ["boş yanıt"]
         if not rejected:
-            return {"text": text, "source": f"Dil modeli ({model})", "note": None}
+            fb_note = (
+                f"Birincil model ({model}) yerine yedek model kullanıldı."
+                if used_model != model
+                else None
+            )
+            return {"text": text, "source": f"Dil modeli ({used_model})", "note": fb_note}
         if all(price) and _month_spend(conn) >= limit:
             break
     return {
@@ -644,3 +779,189 @@ def write(conn: sqlite3.Connection, res: dict) -> dict:
         + ", ".join(rejected[:6])
         + ").",
     }
+
+
+COUPON_SYSTEM = (
+    "Sen disiplinli bir futbol istatistik ve risk analistisin. Sana bir kombinasyon (kupon) içindeki "
+    "maçlar, seçimler, model olasılıkları, veri kademeleri, piyasa uyum bilgisi ve geçmiş pazar tutma "
+    "istatistikleri verilecek.\n"
+    "Kısa ve net 3 başlıkta Türkçe değerlendirme yaz:\n"
+    "### 🎯 Genel Risk Değerlendirmesi\n"
+    "Bileşik olasılığı, maç sayısını ve en zayıf halkayı özetle.\n"
+    "### ⚠️ Tuzak ve Zayıf Noktalar\n"
+    "Kademe C/M maçları, kupa/Avrupa belirsizliği, model–piyasa farkı veya geçmişte düşük tutan pazarlar "
+    "varsa açıkça işaretle.\n"
+    "### 💡 İyileştirme Önerisi\n"
+    "Hangi ayağın çıkarılmasının veya daha temkinli bir pazarla değiştirilmesinin tutarlılığı artıracağını "
+    "kısaca belirt.\n"
+    "Kurallar: Veride olmayan sayı uydurma; 'garanti', 'kesin', 'banko' sözcüklerini ASLA kullanma; "
+    f"140-260 kelime yaz; son cümle aynen '{DISCLAIMER}' olsun."
+)
+
+
+def review_coupon(
+    conn: sqlite3.Connection,
+    legs: list[dict],
+    combined_prob: float,
+    reliability: dict | None = None,
+) -> dict:
+    """Kupon icin yapay zeka (veya anahtar/hata durumunda kural tabanli sablon) risk incelemesi."""
+    if not legs:
+        return {"text": "Değerlendirilecek kupon ayağı yok. " + DISCLAIMER, "source": "Şablon", "note": None}
+
+    def _fallback_text() -> str:
+        weakest = min(legs, key=lambda x: float(x.get("prob") or x.get("p") or 0.0))
+        wp = float(weakest.get("prob") or weakest.get("p") or 0.0)
+        lines = [
+            "### 🎯 Genel Risk Değerlendirmesi",
+            f"{len(legs)} maçlık kombinasyonun bileşik olasılığı **{_pct(combined_prob)}** "
+            f"(adil oran **{_num(1.0 / max(combined_prob, 1e-6))}**). "
+            f"En zayıf halka: **{weakest.get('home_name') or weakest.get('home')} – "
+            f"{weakest.get('away_name') or weakest.get('away')}** "
+            f"({weakest['pick']}, {_pct(wp)}).",
+            "",
+            "### ⚠️ Tuzak ve Zayıf Noktalar",
+        ]
+        risks = []
+        for leg in legs:
+            h = leg.get("home_name") or leg.get("home") or ""
+            a = leg.get("away_name") or leg.get("away") or ""
+            tier = leg.get("data_tier") or leg.get("tier") or "C"
+            if tier in ("C", "M"):
+                risks.append(
+                    f"- **{h} – {a}**: Kademe {tier} (oyuncu/xG verisi sınırlı, sürpriz riski yüksek)."
+                )
+            if leg.get("high_uncertainty"):
+                risks.append(f"- **{h} – {a}**: Yüksek belirsizlik işareti var (farklı lig veya az maç).")
+            if leg.get("market_divergent"):
+                gap = leg.get("market_gap_pp")
+                risks.append(
+                    f"- **{h} – {a}**: Model ile piyasa arasında belirgin fark"
+                    + (f" ({gap:.0f} puan)" if gap is not None else "")
+                    + "."
+                )
+        if len(legs) >= 4:
+            risks.append(
+                f"- {len(legs)} maçı aynı kombinede toplamak her ek maçta tek sürprizle kuponun "
+                "yatma riskini katlayarak büyütür."
+            )
+        if not risks:
+            risks.append(
+                "- Belirgin veri kademesi veya piyasa uyumsuzluğu görünmüyor; "
+                "en kırılgan ayak en düşük olasılıklı maçtır."
+            )
+        lines += risks
+        lines += [
+            "",
+            "### 💡 İyileştirme Önerisi",
+            "Daha istikrarlı bir yapı için Kademe A/B lig maçlarına odaklanmak ve toplam ayak sayısını 2–3 "
+            "maçla sınırlamak bileşik tutma oranını anlamlı biçimde yükseltir.",
+            "",
+            DISCLAIMER,
+        ]
+        return "\n".join(lines)
+
+    cfg = config.settings().get("preview", {})
+    provider = cfg.get("provider", "none")
+    if provider not in CALLERS:
+        return {"text": _fallback_text(), "source": "Şablon", "note": None}
+    fn_entry = CALLERS[provider]
+    key, model = config.env(fn_entry[1]), cfg.get("model", {}).get(provider)
+    price = cfg.get("price_per_mtok", {}).get(provider, [0, 0])
+    limit = float(cfg.get("monthly_limit_usd", 0))
+    if not key or not model or (all(price) and _month_spend(conn) >= limit):
+        return {"text": _fallback_text(), "source": "Şablon", "note": None}
+
+    payload = json.dumps(
+        _round(
+            {
+                "bilesik_olasilik": combined_prob,
+                "adil_oran": round(1.0 / max(combined_prob, 1e-6), 2),
+                "mac_sayisi": len(legs),
+                "ayaklar": [
+                    {
+                        "mac": (
+                            f"{x.get('home_name') or x.get('home')} - "
+                            f"{x.get('away_name') or x.get('away')}"
+                        ),
+                        "lig": x.get("league"),
+                        "secim": x.get("pick"),
+                        "olasilik": x.get("prob") if "prob" in x else x.get("p"),
+                        "kademe": x.get("data_tier") or x.get("tier"),
+                        "piyasa_hibrit": bool(x.get("market_applied")),
+                        "yuksek_belirsizlik": bool(x.get("high_uncertainty")),
+                    }
+                    for x in legs
+                ],
+                "gecmis_pazar_guvenilirligi": reliability or {},
+            }
+        ),
+        ensure_ascii=False,
+    )
+
+    def _call_custom(caller, m: str, k: str) -> tuple[str | None, int, int]:
+        del caller
+        if provider == "gemini":
+            return _gemini_raw(m, k, COUPON_SYSTEM, payload)
+        if provider in ("openai", "openrouter"):
+            import requests
+
+            url = (
+                "https://api.openai.com/v1/chat/completions"
+                if provider == "openai"
+                else "https://openrouter.ai/api/v1/chat/completions"
+            )
+            r = requests.post(
+                url,
+                headers={"Authorization": f"Bearer {k}"},
+                json={
+                    "model": m,
+                    "messages": [
+                        {"role": "system", "content": COUPON_SYSTEM},
+                        {"role": "user", "content": payload},
+                    ],
+                },
+                timeout=90,
+            )
+            r.raise_for_status()
+            d = r.json()
+            u = d.get("usage") or {}
+            ch = (d.get("choices") or [{}])[0]
+            if ch.get("finish_reason") != "stop":
+                return None, u.get("prompt_tokens", 0), u.get("completion_tokens", 0)
+            return (
+                (ch.get("message", {}).get("content") or "").strip(),
+                u.get("prompt_tokens", 0),
+                u.get("completion_tokens", 0),
+            )
+        if provider == "anthropic":
+            import anthropic
+
+            client = anthropic.Anthropic(api_key=k)
+            msg = client.messages.create(
+                model=m,
+                max_tokens=1500,
+                system=COUPON_SYSTEM,
+                messages=[{"role": "user", "content": payload}],
+            )
+            u = msg.usage
+            return (
+                "".join(b.text for b in msg.content if b.type == "text").strip(),
+                u.input_tokens,
+                u.output_tokens,
+            )
+        return None, 0, 0
+
+    text, tin, tout, used_model, err_note = _call_with_fallback(provider, model, key, _call_custom)
+    if err_note or not text or BANNED.search(text):
+        return {"text": _fallback_text(), "source": "Şablon", "note": err_note}
+    if DISCLAIMER not in text:
+        text = text.rstrip() + "\n\n" + DISCLAIMER
+    usd = (tin * price[0] + tout * price[1]) / 1e6
+    conn.execute(
+        "INSERT INTO llm_usage (created_utc, provider, model, input_tokens, output_tokens, usd)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (datetime.now(UTC).isoformat(timespec="seconds"), provider, used_model, tin, tout, usd),
+    )
+    conn.commit()
+    return {"text": text, "source": f"Dil modeli ({used_model})", "note": None}

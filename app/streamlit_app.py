@@ -10,6 +10,7 @@ nav = st.navigation(
     [
         st.Page("views/maclar.py", title="Maçlar", icon="⚽", default=True),
         st.Page("views/canli.py", title="Canlı takip", icon="🔴"),
+        st.Page("views/kuponlar.py", title="Kuponlar", icon="🎫"),
         st.Page("views/kesfet.py", title="Keşfet", icon="🔎"),
         st.Page("views/takim.py", title="Takım", icon="🛡️"),
         st.Page("views/oyuncu.py", title="Oyuncu", icon="🏃"),

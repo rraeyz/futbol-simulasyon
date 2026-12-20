@@ -27,7 +27,7 @@ from matchsim.ingest.free_sources import _resolve_team
 log = logging.getLogger("matchsim.sportmonks")
 
 BASE = "https://api.sportmonks.com/v3/football"
-INCLUDE = "participants;scores;state;statistics;xGFixture;lineups.details;formations;round"
+INCLUDE = "participants;scores;state;statistics;xGFixture;lineups.details;lineups.player;formations;round"
 
 # Sportmonks league_id -> (uygulama competition_id, ulke, Turkce etiket)
 LEAGUES: dict[int, tuple[int, str, str]] = {
@@ -60,7 +60,7 @@ LEAGUES: dict[int, tuple[int, str, str]] = {
     271: (119, "Denmark", "Superliga"),
     444: (103, "Norway", "Eliteserien"),
     573: (113, "Sweden", "Allsvenskan"),
-    262: (345, "Czech-Republic", "Chance Liga"),
+    262: (345, "Czech Republic", "Chance Liga"),
     453: (106, "Poland", "Ekstraklasa"),
     474: (283, "Romania", "Liga I"),
     486: (235, "Russia", "Premier League (Rusya)"),
@@ -83,7 +83,7 @@ LEAGUES: dict[int, tuple[int, str, str]] = {
     779: (253, "USA", "Major League Soccer"),
     743: (262, "Mexico", "Liga MX"),
     968: (98, "Japan", "J1 League"),
-    944: (307, "Saudi-Arabia", "Pro League"),
+    944: (307, "Saudi Arabia", "Pro League"),
     # Buyuk kulup kupalari (15)
     606: (206, "Turkey", "Türkiye Kupası"),
     1403: (551, "Turkey", "Türkiye Süper Kupa"),
@@ -316,9 +316,14 @@ def parse_fixture(fx: dict) -> dict | None:
         red = int(det.get(83, 0) + det.get(85, 0))
         cards = (yellow + red) if (84 in det or 83 in det or 85 in det) else None
         gc_val = det.get(1535) if (pos == "GK" and 1535 in det) else det.get(88)
+        pl_obj = lu.get("player") if isinstance(lu.get("player"), dict) else {}
+        photo_url = pl_obj.get("image_path") if isinstance(pl_obj.get("image_path"), str) else None
+        sm_pid = lu.get("player_id") or pl_obj.get("id")
         players_by_side[side].append(
             {
                 "name": name,
+                "sportmonks_id": int(sm_pid) if sm_pid is not None else None,
+                "photo_url": photo_url,
                 "starter": ltype == 11,
                 "position": pos,
                 "number": lu.get("jersey_number"),
@@ -339,6 +344,20 @@ def parse_fixture(fx: dict) -> dict | None:
             }
         )
 
+    # Sportmonks bazi eleme/eski maclarda rakip 11'ini position=None olarak kopyalayabiliyor: engelle
+    h_st = [p for p in players_by_side["home"] if p.get("starter")]
+    a_st = [p for p in players_by_side["away"] if p.get("starter")]
+    if h_st and a_st:
+        h_names = {p["name"].lower() for p in h_st}
+        a_names = {p["name"].lower() for p in a_st}
+        if len(h_names & a_names) >= 5:
+            h_null = sum(1 for p in h_st if p.get("position") is None)
+            a_null = sum(1 for p in a_st if p.get("position") is None)
+            if h_null > a_null:
+                players_by_side["home"] = [p for p in players_by_side["home"] if not p.get("starter")]
+            elif a_null > h_null:
+                players_by_side["away"] = [p for p in players_by_side["away"] if not p.get("starter")]
+
     rnd = fx.get("round")
     round_name = f"Round {rnd['name']}" if isinstance(rnd, dict) and rnd.get("name") else None
 
@@ -355,6 +374,8 @@ def parse_fixture(fx: dict) -> dict | None:
         "status": status,
         "home_name": str(home_p.get("name") or "").strip(),
         "away_name": str(away_p.get("name") or "").strip(),
+        "home_logo": home_p.get("image_path") if isinstance(home_p.get("image_path"), str) else None,
+        "away_logo": away_p.get("image_path") if isinstance(away_p.get("image_path"), str) else None,
         "home_goals": hg if status in ("FT", "AET", "PEN") else None,
         "away_goals": ag if status in ("FT", "AET", "PEN") else None,
         "home_ht": hht,
@@ -457,6 +478,14 @@ def _store_fixture(
     is_nat = bool(parsed.get("is_national"))
     hid = _upsert_team(conn, parsed["home_name"], comp_id, parsed["country"], team_cache, is_national=is_nat)
     aid = _upsert_team(conn, parsed["away_name"], comp_id, parsed["country"], team_cache, is_national=is_nat)
+    if parsed.get("home_logo"):
+        conn.execute(
+            "UPDATE teams SET logo_url = coalesce(logo_url, ?) WHERE id = ?", (parsed["home_logo"], hid)
+        )
+    if parsed.get("away_logo"):
+        conn.execute(
+            "UPDATE teams SET logo_url = coalesce(logo_url, ?) WHERE id = ?", (parsed["away_logo"], aid)
+        )
 
     row = conn.execute(
         "SELECT id, home_goals, away_goals, home_ht, away_ht, home_sot, away_sot, home_red, away_red"

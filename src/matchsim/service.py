@@ -26,8 +26,10 @@ def teams_info_bulk(conn: sqlite3.Connection, team_ids) -> dict[int, dict]:
     if not ids:
         return {}
     placeholders = ",".join("?" * len(ids))
+    p_cols = {c[1] for c in conn.execute("PRAGMA table_info(teams)")}
+    logo_sel = ", logo_url" if "logo_url" in p_cols else ""
     rows = conn.execute(
-        f"SELECT id, name, country FROM teams WHERE id IN ({placeholders})", ids
+        f"SELECT id, name, country{logo_sel} FROM teams WHERE id IN ({placeholders})", ids
     ).fetchall()
     api_ids: dict[int, int] = {}
     crest_ids: dict[int, int] = {}
@@ -52,6 +54,7 @@ def teams_info_bulk(conn: sqlite3.Connection, team_ids) -> dict[int, dict]:
             "country": r["country"],
             "api_id": api_ids.get(r["id"]),
             "crest_id": crest_ids.get(r["id"]),
+            "logo_url": r["logo_url"] if "logo_url" in r.keys() else None,
         }
         for r in rows
     }
@@ -61,7 +64,14 @@ def team_info(conn: sqlite3.Connection, team_id: int) -> dict:
     info = teams_info_bulk(conn, [team_id]).get(int(team_id))
     if info is not None:
         return info
-    return {"id": int(team_id), "name": "", "country": None, "api_id": None, "crest_id": None}
+    return {
+        "id": int(team_id),
+        "name": "",
+        "country": None,
+        "api_id": None,
+        "crest_id": None,
+        "logo_url": None,
+    }
 
 
 def predict_full(
@@ -677,6 +687,16 @@ def coupon_candidates(
     exclude_uncertain=True iken Kademe M, Elo koprusu (farkli lig / kupa / yeni yukselen) ya da az macli
     yuksek belirsizlikli maclar otomatik senaryodan elenir.
     """
+    from matchsim import coupons as coupon_mod
+    from matchsim.model.lambdas import DOMESTIC_CUP_IDS
+
+    rel = coupon_mod.market_reliability(conn)
+    mkt_weights = {k: float(v["weight"]) for k, v in (rel.get("markets") or {}).items()}
+    tier_weights = {"A": 1.06, "B": 1.02, "C": 0.94, "M": 0.80}
+    for t_k, t_v in (rel.get("tiers") or {}).items():
+        if t_v.get("n", 0) >= 15:
+            tier_weights[t_k] = float(t_v["weight"])
+
     rows = [
         m
         for m in upcoming(conn, days=days, limit=500)
@@ -690,7 +710,7 @@ def coupon_candidates(
         mb = lu.get("market_blend") or {}
         tiers = p.tiers or {}
         tier = max((tiers.get("home") or ("C",))[0], (tiers.get("away") or ("C",))[0])
-        high_unc = (
+        raw_unc = (
             tier == "M"
             or "Elo köprüsü" in (p.method or "")
             or any(
@@ -699,6 +719,14 @@ def coupon_candidates(
                 for k in ("az maç", "hiç maç", "son maç sonucu", "Farklı lig")
             )
         )
+        # Piyasa hibriti uygulanmis ve model-piyasa farki kucuk (<10 puan) maclarda
+        # (Kademe M haric) Elo koprusu tek basina "yuksek belirsizlik" damgasi basmaz
+        mb_close = (
+            bool(mb.get("applied"))
+            and tier != "M"
+            and (mb.get("max_gap_pp") is None or float(mb["max_gap_pp"]) < 10.0)
+        )
+        high_unc = False if mb_close else raw_unc
         # Piyasa hibrit kalibrasyonu uygulanmamis yuksek belirsizlikli maclari disla;
         # piyasa uygulanmissa bile saf modelle piyasa arasinda >=15 puan ucurum varsa uyar/disla
         if exclude_uncertain and (
@@ -711,11 +739,22 @@ def coupon_candidates(
             analytic.score_matrix_uncertain(p.lambda_home, p.lambda_away, p.rho, sd_h, sd_a)
         )
         k = analytic.markets(mat)
-        options = [(name, float(f(k))) for name, f in COUPON_MARKETS if min_prob <= f(k) <= max_prob]
+        is_cup = m["competition"] in DOMESTIC_CUP_IDS
+        cup_mult = 0.90 if is_cup else 1.0
+        t_mult = tier_weights.get(tier, 0.95)
+        hb_mult = 1.04 if mb.get("applied") else 0.96
+        options = []
+        for name, f in COUPON_MARKETS:
+            prob = float(f(k))
+            if min_prob <= prob <= max_prob:
+                mg = coupon_mod.market_group(name)
+                score = prob * mkt_weights.get(mg, 1.0) * t_mult * cup_mult * hb_mult
+                options.append((name, prob, score))
         if options:
             cands.append(
                 {
                     "match_id": m["id"],
+                    "competition": m["competition"],
                     "kickoff_utc": m["kickoff_utc"],
                     "league": m["league"],
                     "home": tmap[m["home_team_id"]]["name"],
@@ -723,6 +762,7 @@ def coupon_candidates(
                     "tier": tier,
                     "method": p.method,
                     "high_uncertainty": high_unc,
+                    "is_cup": is_cup,
                     "market_applied": bool(mb.get("applied")),
                     "market_gap_pp": mb.get("max_gap_pp"),
                     "market_divergent": bool(mb.get("divergent")),
@@ -740,18 +780,22 @@ def pick_coupon(
 ) -> dict:
     """Her mactan en fazla bir secenek; ayni pazar en fazla max_same_market kez secilir (cesitlilik).
 
-    seed None: en olasi secenekler (cesitlilik siniriyla). seed verilirse aralik icinden rastgele maclar
-    ve secenekler. Olasilik siralamasidir, piyasa kiyasi (deger) degildir.
+    seed None: oz-ogrenme guvenilirlik puani en yuksek secenekler. seed verilirse aralik icinden
+    guvenilirlik agirlikli rastgele secim yapar.
     """
     cap = max(1, int(max_same_market)) if max_same_market else picks
     counts: dict[str, int] = {}
     chosen = []
+
+    def _opt_score(o: tuple) -> float:
+        return float(o[2]) if len(o) >= 3 else float(o[1])
+
     if seed is None:
-        ordered = sorted(cands, key=lambda c: -max(o[1] for o in c["options"]))
+        ordered = sorted(cands, key=lambda c: -max(_opt_score(o) for o in c["options"]))
         for c in ordered:
             if len(chosen) >= picks:
                 break
-            opts = sorted(c["options"], key=lambda o: -o[1])
+            opts = sorted(c["options"], key=lambda o: -_opt_score(o))
             pick = next((o for o in opts if counts.get(o[0], 0) < cap), None)
             if pick is None:
                 continue
@@ -759,18 +803,29 @@ def pick_coupon(
             chosen.append({**c, "pick": pick})
     else:
         rng = np.random.default_rng(seed)
-        for i in rng.permutation(len(cands)):
+        weights = np.array(
+            [max(0.05, max(_opt_score(o) for o in c["options"])) for c in cands], dtype=float
+        )
+        probs = weights / weights.sum() if len(cands) and weights.sum() > 0 else None
+        order = (
+            rng.choice(len(cands), size=len(cands), replace=False, p=probs)
+            if probs is not None
+            else []
+        )
+        for i in order:
             if len(chosen) >= picks:
                 break
-            c = cands[i]
+            c = cands[int(i)]
             avail = [o for o in c["options"] if counts.get(o[0], 0) < cap]
             if not avail:
                 continue
-            pick = avail[int(rng.integers(len(avail)))]
+            ow = np.array([max(0.05, _opt_score(o)) for o in avail], dtype=float)
+            pick = avail[int(rng.choice(len(avail), p=ow / ow.sum()))]
             counts[pick[0]] = counts.get(pick[0], 0) + 1
             chosen.append({**c, "pick": pick})
     out = [
-        {k: v for k, v in c.items() if k != "options"} | {"pick": c["pick"][0], "p": c["pick"][1]}
+        {k: v for k, v in c.items() if k != "options"}
+        | {"pick": c["pick"][0], "p": round(float(c["pick"][1]), 6)}
         for c in chosen
     ]
     total = float(np.prod([c["p"] for c in out])) if out else 0.0
