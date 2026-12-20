@@ -30,6 +30,16 @@ for arg in "$@"; do
     esac
 done
 version_of() { sed -n 's/^version = "\(.*\)"/\1/p' "$1/pyproject.toml" 2>/dev/null | head -1; }
+start_app() {
+    if [ "$START" = 1 ]; then
+        echo "==> Program başlatılıyor"
+        if [ ! -x "$APP_DIR/.venv/bin/futbolsim" ]; then
+            echo "Başlatıcı bulunamadı. --force ile yeniden kurun." >&2
+            exit 1
+        fi
+        nohup "$APP_DIR/.venv/bin/futbolsim" </dev/null >"$APP_DIR/../baslatma.log" 2>&1 &
+    fi
+}
 CURRENT=$(version_of "$APP_DIR")
 LATEST=""
 case "$TARBALL_URL" in
@@ -43,6 +53,7 @@ if [ -n "$LATEST" ]; then echo "    En yeni sürüm: v$LATEST"; fi
 if [ -n "$CURRENT" ] && [ "$CURRENT" = "$LATEST" ] && [ "$FORCE" = 0 ]; then
     echo "==> Zaten en güncel sürüm kurulu (v$CURRENT); bir şey indirilmedi."
     echo "    Yine de yeniden kurmak için komutun sonuna:  sh -s -- --force"
+    start_app
     exit 0
 fi
 if [ -n "$CURRENT" ]; then
@@ -101,7 +112,4 @@ echo ""
 echo "Kurulum tamam: v$(version_of "$APP_DIR"). Uygulama menüsünden ya da masaüstünden 'Futbol Maç Simülasyonu'nu"
 echo "açın (terminalden: futbolsim). Program açılınca tarayıcıda kendiliğinden bir sekme açılır."
 echo "Kapatmak için programın sol menüsündeki 'Programı kapat' düğmesi."
-if [ "$START" = 1 ]; then
-    echo "==> Program başlatılıyor"
-    nohup "$APP_DIR/.venv/bin/futbolsim" >/dev/null 2>&1 &
-fi
+start_app
