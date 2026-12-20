@@ -74,7 +74,7 @@ def _league_rows(conn: sqlite3.Connection, comp_id: int) -> list:
                   home_xg, away_xg, home_sot, away_sot, xg_source, coalesce(neutral, 0) AS neutral
            FROM matches
            WHERE home_team_id<>away_team_id AND competition = ? AND home_goals IS NOT NULL
-           AND away_goals IS NOT NULL
+           AND away_goals IS NOT NULL AND status='FT'
            ORDER BY kickoff_utc, id""",
         (comp_id,),
     ).fetchall()
@@ -88,51 +88,86 @@ def _eval_league_combo(
     start_idx: int,
     end_idx: int,
     step: int = 10,
-) -> list[float]:
+    cache=None,
+) -> dict:
     """Kayan pencerede (sizintisiz) belirli [start_idx, end_idx) araliginin RPS listesi."""
     if end_idx <= start_idx:
-        return []
+        return {}
     dates = [datetime.fromisoformat(r["kickoff_utc"]) for r in rows]
-    rps_vals: list[float] = []
+    rps_vals = {}
+    cache = {} if cache is None else cache
     dc = None
     last_fit = -(10**9)
     for i in range(start_idx, end_idx):
         if dc is None or (i - last_fit) >= step:
-            tr = rows[max(0, i - 600) : i]
+            stop = i
+            while stop and (dates[i] - dates[stop - 1]).total_seconds() < 86400:
+                stop -= 1
+            tr = rows[max(0, stop - 600) : stop]
             if len(tr) < 40:
                 continue
-            d_i = dates[i]
-            days = [(d_i - dates[max(0, i - 600) + k]).total_seconds() / 86400.0 for k in range(len(tr))]
-            hg = [r["home_goals"] for r in tr]
-            ag = [r["away_goals"] for r in tr]
-            th, ta = dixon_coles.targets(
-                hg,
-                ag,
-                [r["home_xg"] for r in tr],
-                [r["away_xg"] for r in tr],
-                [r["home_sot"] for r in tr],
-                [r["away_sot"] for r in tr],
-                goal_w=goal_w,
-                xg_src=[r["xg_source"] for r in tr],
-            )
-            dc = dixon_coles.fit(
-                [r["home_team_id"] for r in tr],
-                [r["away_team_id"] for r in tr],
-                th,
-                ta,
-                days,
-                goals=(hg, ag),
-            )
+            key = (rows[i]["id"], goal_w)
+            if key not in cache:
+                d_i = dates[i]
+                days = [
+                    (d_i - dates[max(0, stop - 600) + k]).total_seconds() / 86400.0 for k in range(len(tr))
+                ]
+                hg = [r["home_goals"] for r in tr]
+                ag = [r["away_goals"] for r in tr]
+                th, ta = dixon_coles.targets(
+                    hg,
+                    ag,
+                    [r["home_xg"] for r in tr],
+                    [r["away_xg"] for r in tr],
+                    [r["home_sot"] for r in tr],
+                    [r["away_sot"] for r in tr],
+                    goal_w=goal_w,
+                    xg_src=[r["xg_source"] for r in tr],
+                )
+                cache[key] = dixon_coles.fit(
+                    [r["home_team_id"] for r in tr],
+                    [r["away_team_id"] for r in tr],
+                    th,
+                    ta,
+                    days,
+                    goals=(hg, ag),
+                    neutral=[bool(r["neutral"]) for r in tr],
+                )
+            dc = cache[key]
             last_fit = i
         r = rows[i]
         if dc.index(r["home_team_id"]) is None or dc.index(r["away_team_id"]) is None:
             continue
-        lh, la = dc.lambdas(r["home_team_id"], r["away_team_id"])
+        lh, la = dc.lambdas(r["home_team_id"], r["away_team_id"], bool(r["neutral"]))
         bh, ba = dixon_coles.blend_with_elo(lh, la, elo_map.get(r["id"], 0.0), sup_scale=sup_scale)
         k = analytic.markets(analytic.score_matrix(bh, ba, dc.rho))["1x2"]
         o = 0 if r["home_goals"] > r["away_goals"] else 1 if r["home_goals"] == r["away_goals"] else 2
-        rps_vals.append(metrics.rps([k["1"], k["X"], k["2"]], o))
+        rps_vals[(r["kickoff_utc"][:10], r["id"])] = metrics.rps([k["1"], k["X"], k["2"]], o)
     return rps_vals
+
+
+def paired_check(reference, trial):
+    """Aynı günün maçlarını birlikte örnekleyerek adayın RPS farkını ölç."""
+    if not reference or reference.keys() != trial.keys():
+        return {"accepted": False, "reason": "Eşleşen test örneği yok."}
+    daily = {}
+    for key, loss in reference.items():
+        daily.setdefault(key[0], []).append(trial[key] - loss)
+    n = len(reference)
+    report = {"accepted": False, "days": len(daily), "n": n}
+    if n < 120 or len(daily) < 15:
+        return report | {"reason": "En az 120 test maçı ve 15 farklı maç günü gerekiyor."}
+    sums = np.array([sum(v) for v in daily.values()])
+    counts = np.array([len(v) for v in daily.values()])
+    ids = np.random.default_rng(42).integers(len(daily), size=(2000, len(daily)))
+    diffs = sums[ids].sum(axis=1) / counts[ids].sum(axis=1)
+    lo, hi = map(float, np.quantile(diffs, [0.025, 0.975]))
+    ok = hi < 0 and sums.sum() / n < -0.0001
+    return report | {
+        "accepted": bool(ok),
+        "interval": [lo, hi],
+        "reason": "RPS düşüşü desteklendi." if ok else "RPS düşüşü için yeterli kanıt yok.",
+    }
 
 
 def fit_model_params(
@@ -140,48 +175,39 @@ def fit_model_params(
     min_matches: int = 120,
     max_leagues: int = 4,
     eval_window: int = 180,
+    *,
+    save=True,
 ) -> dict:
-    """Kayan pencerede goal_w ve sup_scale degerlerini sizintisiz optimize eder.
-
-    Her ligin son `eval_window` maci kronolojik olarak 2/3 ayar (validation) + 1/3 gorulmemis test
-    olarak bolunur. Yalnizca gorulmemis testte varsayilan (GOAL_W, SUP_SCALE) ciftinden en az
-    0.0001 RPS daha iyi sonuc veren kombinasyon kaydedilip etkinlestirilir.
-    """
-    comp_rows = conn.execute(
-        """SELECT competition, count(*) AS n
-           FROM matches
-           WHERE competition IS NOT NULL
-             AND home_goals IS NOT NULL AND away_goals IS NOT NULL
-             AND (home_xg IS NOT NULL OR home_sot IS NOT NULL)
-           GROUP BY competition
-           HAVING n >= ?
-           ORDER BY n DESC
-           LIMIT ?""",
+    """Ortak takvimde önce aday seç, sonra aynı maçlarda etkin ve varsayılan modelle karşılaştır."""
+    current = (active_goal_w(), active_sup_scale())
+    default = (float(dixon_coles.GOAL_W), float(dixon_coles.SUP_SCALE))
+    prior = {
+        "enabled": current != default,
+        "goal_w": current[0],
+        "sup_scale": current[1],
+        "date_utc": datetime.now(UTC).isoformat(timespec="seconds"),
+        "promoted": False,
+        "n_test": 0,
+    }
+    comps = conn.execute(
+        """SELECT competition FROM matches WHERE competition IS NOT NULL
+        AND status='FT' AND home_team_id<>away_team_id AND home_goals IS NOT NULL AND away_goals IS NOT NULL
+        AND (home_xg IS NOT NULL OR home_sot IS NOT NULL) GROUP BY competition
+        HAVING count(*)>=? ORDER BY count(*) DESC, competition LIMIT ?""",
         (min_matches, max_leagues),
-    ).fetchall()
-    if not comp_rows:
-        out = {
-            "enabled": False,
-            "goal_w": float(dixon_coles.GOAL_W),
-            "sup_scale": float(dixon_coles.SUP_SCALE),
-            "n_test": 0,
-            "reason": f"xG/şut verili en az {min_matches} maçlı lig yok",
-            "date_utc": datetime.now(UTC).isoformat(timespec="seconds"),
-        }
-        _save_learned(out)
-        return out
-
-    league_slices: list[tuple[int, list, dict[int, float], int, int, int]] = []
-    for cr in comp_rows:
-        cid = int(cr["competition"])
-        rows = _league_rows(conn, cid)
-        if len(rows) < min_matches:
-            continue
-        n = len(rows)
-        win = min(eval_window, max(60, n - 80))
-        start = max(60, n - win)
-        cut = start + (n - start) * 2 // 3
-        if cut <= start + 15 or n <= cut + 10:
+    )
+    leagues = {cid: _league_rows(conn, cid) for (cid,) in comps}
+    dates = sorted(
+        r["kickoff_utc"][:10] for rows in leagues.values() for r in rows[max(80, len(rows) - eval_window) :]
+    )
+    if not dates:
+        return prior | {"reason": "Yeterli xG veya şut verisi yok."}
+    boundary = dates[len(dates) * 2 // 3]
+    slices = []
+    for cid, rows in leagues.items():
+        start = max(80, len(rows) - eval_window)
+        cut = next((i for i, r in enumerate(rows) if r["kickoff_utc"][:10] >= boundary), len(rows))
+        if cut - start < 16 or len(rows) - cut < 10:
             continue
         _, diffs = elo.run(
             [
@@ -189,66 +215,77 @@ def fit_model_params(
                 for r in rows
             ]
         )
-        per_100 = elo.fit_per_100(diffs[:cut], [r["home_goals"] - r["away_goals"] for r in rows[:cut]])
-        elo_map = {rows[i]["id"]: elo.to_goal_supremacy(diffs[i], per_100) for i in range(n)}
-        league_slices.append((cid, rows, elo_map, start, cut, n))
+        scale = elo.fit_per_100(diffs[:start], [r["home_goals"] - r["away_goals"] for r in rows[:start]])
+        elo_map = {r["id"]: elo.to_goal_supremacy(diffs[i], scale) for i, r in enumerate(rows)}
+        slices.append((cid, rows, elo_map, start, cut))
+    if not slices:
+        return prior | {"reason": "Ortak test döneminde yeterli maç yok."}
+    cache = {}
 
-    if not league_slices:
-        out = {
-            "enabled": False,
-            "goal_w": float(dixon_coles.GOAL_W),
-            "sup_scale": float(dixon_coles.SUP_SCALE),
-            "n_test": 0,
-            "reason": "yeterli kayan pencere kesiti oluşmadı",
-            "date_utc": datetime.now(UTC).isoformat(timespec="seconds"),
-        }
-        _save_learned(out)
-        return out
+    def losses(pair, test):
+        result = {}
+        for _, rows, elo_map, start, cut in slices:
+            left, right = (cut, len(rows)) if test else (start, cut)
+            result.update(_eval_league_combo(rows, elo_map, *pair, left, right, step=15, cache=cache))
+        return result
 
-    grid = [(gw, sc) for gw in (0.35, 0.50, 0.65) for sc in (1.0, 1.1, 1.2)]
+    def avg(values):
+        return float(np.mean(list(values.values()))) if values else 9.9
 
-    def _score_split(gw: float, sc: float, split: str) -> tuple[float, int]:
-        vals: list[float] = []
-        for _, rows, elo_map, start, cut, end in league_slices:
-            s0, s1 = (start, cut) if split == "val" else (cut, end)
-            vals.extend(_eval_league_combo(rows, elo_map, gw, sc, s0, s1, step=15))
-        return (float(np.mean(vals)) if vals else 9.9, len(vals))
-
-    val_scores = {pair: _score_split(pair[0], pair[1], "val") for pair in grid}
-    best_pair = min(grid, key=lambda p: val_scores[p][0])
-    base_pair = (float(dixon_coles.GOAL_W), float(dixon_coles.SUP_SCALE))
-
-    base_test_rps, n_test = _score_split(base_pair[0], base_pair[1], "test")
-    best_test_rps, _ = (
-        (base_test_rps, n_test)
-        if best_pair == base_pair
-        else _score_split(best_pair[0], best_pair[1], "test")
+    grid = list(
+        dict.fromkeys([current, default] + [(w, s) for w in (0.35, 0.5, 0.65) for s in (1.0, 1.1, 1.2)])
     )
-    improved = best_pair != base_pair and (base_test_rps - best_test_rps) > 1e-4
-
-    out = {
-        "enabled": bool(improved),
-        "goal_w": float(best_pair[0] if improved else base_pair[0]),
-        "sup_scale": float(best_pair[1] if improved else base_pair[1]),
-        "candidate_goal_w": float(best_pair[0]),
-        "candidate_sup_scale": float(best_pair[1]),
-        "rps_test_default": round(base_test_rps, 5),
-        "rps_test_learned": round(best_test_rps, 5),
-        "n_test": int(n_test),
-        "leagues": [cid for cid, *_ in league_slices],
-        "reason": (
-            "" if improved else "varsayılan parametreler görülmemiş testte zaten en iyi ya da fark önemsiz"
-        ),
-        "date_utc": datetime.now(UTC).isoformat(timespec="seconds"),
+    validation = {pair: losses(pair, False) for pair in grid}
+    if not validation[current] or any(
+        scores.keys() != validation[current].keys() for scores in validation.values()
+    ):
+        return prior | {"reason": "Karşılaştırılabilir doğrulama örneği yok."}
+    best = min(grid, key=lambda pair: avg(validation[pair]))
+    test = {pair: losses(pair, True) for pair in dict.fromkeys([current, default, best])}
+    if not test[current] or any(scores.keys() != test[current].keys() for scores in test.values()):
+        return prior | {"reason": "Karşılaştırılabilir test örneği yok."}
+    check = paired_check(test[current], test[best])
+    control = paired_check(test[default], test[best])
+    promote = best != current and check["accepted"] and (best == default or control["accepted"])
+    active = best if promote else current
+    reason = check["reason"]
+    if best == current:
+        reason = "Doğrulamada etkin model önde veya eşit."
+    elif check["accepted"] and not promote:
+        reason = "Varsayılan modele karşı yeterli üstünlük yok."
+    out = prior | {
+        "enabled": active != default,
+        "promoted": promote,
+        "goal_w": active[0],
+        "sup_scale": active[1],
+        "candidate_goal_w": best[0],
+        "candidate_sup_scale": best[1],
+        "previous": list(current),
+        "rps_test_current": avg(test[current]),
+        "rps_test_default": avg(test[default]),
+        "rps_test_learned": avg(test[best]),
+        "n_test": len(test[current]),
+        "n_validation": len(validation[current]),
+        "start": boundary,
+        "end": max(test[current])[0],
+        "check": check,
+        "control": control,
+        "reason": reason,
+        "leagues": [x[0] for x in slices],
     }
-    _save_learned(out)
+    if save and promote:
+        _save_learned(out)
     return out
 
 
 def _save_learned(data: dict) -> None:
     p = learned_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    from tempfile import NamedTemporaryFile
+
+    with NamedTemporaryFile("w", dir=p.parent, encoding="utf-8", delete=False) as f:
+        yaml.safe_dump(data, f, sort_keys=False, allow_unicode=True)
+    Path(f.name).replace(p)
     _PARAM_CACHE.update(path=str(p), mtime=p.stat().st_mtime, data=dict(data))
 
 
@@ -261,7 +298,8 @@ def error_analysis(conn: sqlite3.Connection) -> dict:
            JOIN matches m ON m.id = p.match_id
            JOIN teams h ON h.id = m.home_team_id
            JOIN teams a ON a.id = m.away_team_id
-           WHERE p.locked = 1 AND m.home_goals IS NOT NULL AND m.away_goals IS NOT NULL
+           WHERE p.locked = 1 AND p.created_at_utc<m.kickoff_utc AND m.status='FT'
+           AND m.home_team_id<>m.away_team_id AND m.home_goals IS NOT NULL AND m.away_goals IS NOT NULL
            ORDER BY m.kickoff_utc DESC"""
     ).fetchall()
     if not rows:
@@ -388,3 +426,33 @@ def last_report() -> dict | None:
         return json.loads(rp.read_text(encoding="utf-8"))
     except Exception:
         return None
+
+
+def lineup_pairs(conn, done):
+    """Aynı maç, model, piyasa modu ve başlama zamanı için son iki aşamayı eşleştir."""
+    targets = {d["match_id"]: d for d in done if d["status"] == "FT"}
+    if not targets:
+        return []
+    pending = {}
+    pairs = {}
+    for row in conn.execute("""SELECT * FROM forecast_history
+        WHERE at_utc<kickoff_utc ORDER BY match_id,at_utc,id"""):
+        mid = row["match_id"]
+        d = targets.get(mid)
+        if not d or (d["model_version"], d["kickoff_utc"], d["hybrid"]) != (
+            row["model_version"],
+            row["kickoff_utc"],
+            row["blended"],
+        ):
+            continue
+        home, away = d["home_goals"], d["away_goals"]
+        loss = metrics.rps(
+            [row["p_home"], row["p_draw"], row["p_away"]], 0 if home > away else 2 if home < away else 1
+        )
+        n = sum(row[k] == "Resmi 11" for k in ("source_home", "source_away"))
+        if n == 0:
+            pending[mid] = (row["at_utc"], loss)
+            pairs.pop(mid, None)
+        elif n == 2 and mid in pending and pending[mid][0] < row["at_utc"]:
+            pairs[mid] = {"Maç": f"{d['home']} – {d['away']}", "Önce": pending[mid][1], "Sonra": loss}
+    return list(pairs.values())

@@ -3,6 +3,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 import ui
+from components import learning
 
 from matchsim import export, service
 from matchsim.eval import (
@@ -54,15 +55,15 @@ with st.container(border=True):
         "gerçek skorla kıyaslar ve günde bir kez (bilgisayar gece kapalı olsa bile bir sonraki açılışta) "
         "kendi öğrenme/kalibrasyon katmanlarını otomatik günceller. "
         "Buradaki düğmeler yalnızca geceyi beklemeden anında yeniden ölçüm yapmak isterseniz vardır.  \n"
-        "**RPS nedir?** Olasılık hata puanıdır (küçük olan daha iyi; 0,222 rastgele/eşit tahmin, "
-        "0,18–0,20 profesyonel bahis piyasası düzeyidir). " + ui.DISCLAIMER
+        "**RPS nedir?** Olasılık hatasıdır (düşük daha iyi). Eşit tahminin hatası sonuçların "
+        "dağılımına bağlıdır. " + ui.DISCLAIMER
     )
 
 log = service.prediction_log(conn)
 done = [
     r
     for r in log
-    if "rps" in r and r.get("status") not in ("PEN", "AET") and r["created_at_utc"] < r["kickoff_utc"]
+    if "rps" in r and r.get("status") in ("FT", None) and r["created_at_utc"] < r["kickoff_utc"]
 ]
 if done:
     with st.expander("Özeti filtrele · Model, veri kaynağı ve kadro"):
@@ -366,11 +367,8 @@ with tab_summary:
 
 # --- Sekme 2: Otomatik Ogrenme ve Katmanlar ----------------------------------------------------
 with tab_learn:
-    st.caption(
-        "Aşağıdaki 4 katmanın tamamı her gece otomatik olarak sızıntısız görülmemiş-test kapısıyla "
-        "denetlenir. Bir katman yalnızca görülmemiş maçlarda hatayı (RPS) gerçekten azaltıyorsa açılır; "
-        "ham maç skorları veya xG verileri asla değiştirilmez."
-    )
+    learning.panel(conn, sl_rep, done)
+    st.subheader("Etkin katmanlar")
     olcum_lu = lc.get("olcum") or {}
     rps_lu_t = olcum_lu.get("rps_temel_rating") or olcum_lu.get("rps_temel")
     rps_lu_k = olcum_lu.get("rps_kadro_rating") or olcum_lu.get("rps_kadro")
@@ -418,7 +416,7 @@ with tab_learn:
                 f"✅ Öğrenildi (goal_w={ui.fmt_num(self_learn.active_goal_w(), 2)}, "
                 f"sup={ui.fmt_num(self_learn.active_sup_scale(), 2)})"
                 if learned.get("enabled")
-                else f"✅ Varsayılan en iyi (goal_w={ui.fmt_num(self_learn.active_goal_w(), 2)}, "
+                else f"Varsayılan (goal_w={ui.fmt_num(self_learn.active_goal_w(), 2)}, "
                 f"sup={ui.fmt_num(self_learn.active_sup_scale(), 2)})"
             ),
             "Ne yapar?": "Gol/xG ağırlığını ve üstünlük ölçeğini geçmiş hatalara göre optimize eder.",
@@ -434,13 +432,14 @@ with tab_learn:
         with st.spinner("Sızıntısız öz-öğrenme (kalibrasyon + kadro + bağlam + parametreler) çalışıyor…"):
             rep_sl = self_learn.run_all(conn)
         mp = rep_sl.get("model_params") or {}
-        if mp.get("enabled"):
+        st.session_state.pop("param_trial", None)
+        if mp.get("promoted"):
             st.success(
                 f"Yeni parametreler öğrenildi: goal_w={mp['goal_w']}, sup_scale={mp['sup_scale']} "
                 f"(görülmemiş test RPS {mp['rps_test_default']:.4f} → {mp['rps_test_learned']:.4f})."
             )
         else:
-            st.info("Tüm katmanlar güncellendi; mevcut varsayılan parametreler görülmemiş testte korundu.")
+            st.info("Gol ağırlığı ve üstünlük ölçeği korundu.")
         st.rerun()
 
     st.markdown("**Hata analizinden çıkarılan güncel dersler**")
