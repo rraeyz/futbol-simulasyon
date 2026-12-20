@@ -222,8 +222,16 @@ def test_api_football_replaces_espn_rows(db):
             }
         ],
     )
-    assert conn.execute("SELECT count(*) FROM lineups WHERE source = 'espn'").fetchone()[0] == 0
-    assert conn.execute("SELECT count(*) FROM player_match_stats WHERE source = 'espn'").fetchone()[0] == 0
+    # Kısmi yanıt iki takımın da mevcut tam kadrosunu silmemeli.
+    sql = "SELECT count(*) FROM lineups WHERE source='espn' AND team_id=? AND is_starter=1"
+    for team in ids.values():
+        assert conn.execute(sql, (team,)).fetchone()[0] == 11
+    assert conn.execute("SELECT count(*) FROM player_match_stats WHERE source='espn'").fetchone()[0] >= 21
+    full = [{"player": {"id": 77 + i, "name": f"Tam {i}", "pos": "D"}} for i in range(11)]
+    store.store_lineups(conn, mid, [{"team": {"id": 549}, "startXI": full}])
+    assert conn.execute(sql, (ids["Beşiktaş"],)).fetchone()[0] == 0
+    assert conn.execute(sql, (ids["Samsunspor"],)).fetchone()[0] == 11
+    assert conn.execute("SELECT count(*) FROM lineups WHERE source='api_football'").fetchone()[0] == 11
 
 
 def test_disabled_does_nothing(conn, monkeypatch):
@@ -263,9 +271,7 @@ def test_espn_date_windows_and_request_headers(monkeypatch, conn):
         date(2026, 7, 1),
         date(2027, 6, 30),
     )
-    assert espn._date_range(
-        DAY, 203, {"window": "Özel gün aralığı", "past_days": 10, "future_days": 5}
-    ) == (
+    assert espn._date_range(DAY, 203, {"window": "Özel gün aralığı", "past_days": 10, "future_days": 5}) == (
         date(2026, 11, 27),
         date(2026, 12, 12),
     )
@@ -278,8 +284,9 @@ def test_espn_date_windows_and_request_headers(monkeypatch, conn):
     monkeypatch.setattr(
         espn,
         "_download",
-        lambda url, name, age, connection, source, headers=None:
-            download(url, name, age, connection, source, headers),
+        lambda url, name, age, connection, source, headers=None: download(
+            url, name, age, connection, source, headers
+        ),
     )
     espn._request("https://site.api.espn.com/test", "test.json", 1, conn)
     assert seen["Accept"] == "application/json"

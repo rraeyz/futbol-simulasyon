@@ -171,11 +171,27 @@ def store_player_stats(conn: sqlite3.Connection, match_id: int, teams: list) -> 
         " AND (rating_ws IS NOT NULL OR xg IS NOT NULL)",
         (match_id,),
     ).fetchall()
-    conn.execute(f"DELETE FROM player_match_stats WHERE match_id = ? AND source IN {backup.SQL}", (match_id,))
     n, touched = 0, []
     for side in teams:
         team_id = aliases.lookup(conn, "api_football", side["team"]["id"])
-        for item in side["players"]:
+        usable = [
+            item
+            for item in side["players"]
+            if item.get("statistics") and item["player"].get("id") is not None
+        ]
+        if not usable or team_id is None:
+            continue
+        existing = conn.execute(
+            f"SELECT count(*) FROM player_match_stats WHERE match_id=? AND team_id=? "
+            f"AND source IN {backup.SQL}",
+            (match_id, team_id),
+        ).fetchone()[0]
+        if len({item["player"]["id"] for item in usable}) >= min(11, existing):
+            conn.execute(
+                f"DELETE FROM player_match_stats WHERE match_id=? AND team_id=? AND source IN {backup.SQL}",
+                (match_id, team_id),
+            )
+        for item in usable:
             s = item["statistics"][0]
             if item["player"].get("id") is None:
                 continue
