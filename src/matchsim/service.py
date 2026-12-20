@@ -655,22 +655,48 @@ def upcoming(conn, days: int = 7, limit: int = 30) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-# Kupon onerisinde kullanilan pazarlar (cok bariz olanlar, ornegin 0.5 Ust, haric).
+# Kupon onerisinde kullanilan pazarlar (cok bariz olanlar, ornegin 0.5 Ust / 4.5 Alt, haric).
 COUPON_MARKETS = [
     ("MS 1", lambda k: k["1x2"]["1"]),
     ("MS X", lambda k: k["1x2"]["X"]),
     ("MS 2", lambda k: k["1x2"]["2"]),
+    ("2.5 Üst", lambda k: k["over_under"]["2.5"]["ust"]),
+    ("2.5 Alt", lambda k: k["over_under"]["2.5"]["alt"]),
+    ("KG Var", lambda k: k["btts"]["var"]),
+    ("KG Yok", lambda k: k["btts"]["yok"]),
+    ("3.5 Üst", lambda k: k["over_under"]["3.5"]["ust"]),
     ("Çifte şans 1X", lambda k: k["double_chance"]["1X"]),
     ("Çifte şans X2", lambda k: k["double_chance"]["X2"]),
     ("Çifte şans 12", lambda k: k["double_chance"]["12"]),
     ("1.5 Üst", lambda k: k["over_under"]["1.5"]["ust"]),
-    ("2.5 Üst", lambda k: k["over_under"]["2.5"]["ust"]),
-    ("2.5 Alt", lambda k: k["over_under"]["2.5"]["alt"]),
     ("3.5 Alt", lambda k: k["over_under"]["3.5"]["alt"]),
-    ("3.5 Üst", lambda k: k["over_under"]["3.5"]["ust"]),
-    ("KG Var", lambda k: k["btts"]["var"]),
-    ("KG Yok", lambda k: k["btts"]["yok"]),
 ]
+
+COUPON_MARKET_CATEGORIES: dict[str, tuple[str, ...]] = {
+    "MS (1 / X / 2)": ("MS 1", "MS X", "MS 2"),
+    "2.5 Alt / Üst": ("2.5 Üst", "2.5 Alt"),
+    "KG Var / Yok": ("KG Var", "KG Yok"),
+    "3.5 Üst": ("3.5 Üst",),
+    "Çifte şans": ("Çifte şans 1X", "Çifte şans X2", "Çifte şans 12"),
+    "1.5 Üst / 3.5 Alt": ("1.5 Üst", "3.5 Alt"),
+}
+DEFAULT_COUPON_CATEGORIES: tuple[str, ...] = ("MS (1 / X / 2)", "2.5 Alt / Üst", "KG Var / Yok")
+# Ana analitik pazarlari dolgu seceneklere (Cifte sans 12, 1.5 Ust, 3.5 Alt) gore one cikar
+_MARKET_PREF: dict[str, float] = {
+    "MS 1": 1.08,
+    "MS 2": 1.08,
+    "MS X": 1.00,
+    "2.5 Üst": 1.05,
+    "2.5 Alt": 1.04,
+    "KG Var": 1.02,
+    "KG Yok": 1.02,
+    "3.5 Üst": 1.00,
+    "Çifte şans 1X": 0.88,
+    "Çifte şans X2": 0.88,
+    "1.5 Üst": 0.86,
+    "3.5 Alt": 0.84,
+    "Çifte şans 12": 0.82,
+}
 
 
 def coupon_candidates(
@@ -681,6 +707,7 @@ def coupon_candidates(
     leagues: list[int] | None = None,
     match_ids: set[int] | None = None,
     exclude_uncertain: bool = False,
+    allowed_categories: tuple[str, ...] | list[str] | None = None,
 ) -> list[dict]:
     """Yaklasan maclar ve her macin olasilik araligina giren secenekleri (belirsizlik + kalibrasyon dahil).
 
@@ -743,12 +770,20 @@ def coupon_candidates(
         cup_mult = 0.90 if is_cup else 1.0
         t_mult = tier_weights.get(tier, 0.95)
         hb_mult = 1.04 if mb.get("applied") else 0.96
+        allowed_names: set[str] | None = None
+        if allowed_categories:
+            allowed_names = {
+                n for cat in allowed_categories for n in COUPON_MARKET_CATEGORIES.get(cat, ())
+            }
         options = []
         for name, f in COUPON_MARKETS:
+            if allowed_names is not None and name not in allowed_names:
+                continue
             prob = float(f(k))
             if min_prob <= prob <= max_prob:
                 mg = coupon_mod.market_group(name)
-                score = prob * mkt_weights.get(mg, 1.0) * t_mult * cup_mult * hb_mult
+                pref = _MARKET_PREF.get(name, 1.0)
+                score = prob * mkt_weights.get(mg, 1.0) * t_mult * cup_mult * hb_mult * pref
                 options.append((name, prob, score))
         if options:
             cands.append(

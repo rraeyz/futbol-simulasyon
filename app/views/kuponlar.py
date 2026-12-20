@@ -45,9 +45,16 @@ with tab_gen:
         "Aynı pazardan en fazla",
         1,
         3,
-        2,
+        1,
         key="kp_max_same",
-        help="Aynı pazar türünün (ör. Çifte Şans 12) tüm kupona yığılmasını engeller.",
+        help="Aynı pazar türünün bir kuponda art arda yığılmasını engeller (varsayılan 1).",
+    )
+    kp_cats = st.pills(
+        "Dahil edilecek pazarlar (Çifte şans ve 1.5 Üst / 3.5 Alt varsayılan olarak kapalıdır)",
+        list(service.COUPON_MARKET_CATEGORIES),
+        selection_mode="multi",
+        default=list(service.DEFAULT_COUPON_CATEGORIES),
+        key="kp_cats",
     )
 
     f1, f2 = st.columns(2)
@@ -110,7 +117,14 @@ with tab_gen:
         if exclude_cups:
             fixtures = [m for m in fixtures if m.get("competition") not in DOMESTIC_CUP_IDS]
         ids = tuple(sorted(m["id"] for m in fixtures))
-        cands = coupon_ui._candidates(conn, days, band, ids, exclude_unc)
+        cands = coupon_ui._candidates(
+            conn,
+            days,
+            band,
+            ids,
+            exclude_unc,
+            tuple(kp_cats) if kp_cats else service.DEFAULT_COUPON_CATEGORIES,
+        )
         st.session_state["kp_generated"] = service.pick_coupon(
             cands, picks, seed, max_same_market=max_same
         )

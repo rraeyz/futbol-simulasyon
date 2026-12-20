@@ -11,12 +11,12 @@ import ui
 from matchsim import coupons as coupon_mod
 from matchsim import explore, preview, service
 
-# risk duzeyi -> secim basina olasilik araligi (dusuk risk = yuksek olasilik)
+# risk duzeyi -> secim basina olasilik araligi (ana pazarlar MS / 2.5 / KG icin gercekci araliklar)
 RISK = {
-    "Düşük risk": (0.75, 0.92),
-    "Orta risk": (0.55, 0.75),
-    "Yüksek risk": (0.40, 0.55),
-    "Çok yüksek risk": (0.20, 0.40),
+    "Düşük risk": (0.62, 0.88),
+    "Orta risk": (0.50, 0.68),
+    "Yüksek risk": (0.35, 0.52),
+    "Çok yüksek risk": (0.18, 0.36),
 }
 
 COUPON_GROUPS = {
@@ -49,9 +49,16 @@ def _candidates(
     band: tuple[float, float],
     ids: tuple[int, ...],
     exclude_uncertain: bool,
+    allowed_categories: tuple[str, ...] | None = None,
 ) -> list[dict]:
     return service.coupon_candidates(
-        _conn, days, band[0], band[1], match_ids=set(ids), exclude_uncertain=exclude_uncertain
+        _conn,
+        days,
+        band[0],
+        band[1],
+        match_ids=set(ids),
+        exclude_uncertain=exclude_uncertain,
+        allowed_categories=allowed_categories,
     )
 
 
@@ -80,9 +87,16 @@ def coupon_suggestion(conn, fx) -> None:
             "Aynı pazardan en fazla",
             1,
             3,
-            2,
+            1,
             key="cs_max_same",
-            help="Örneğin 2 seçildiğinde Çifte Şans 12 gibi aynı tür pazar en fazla 2 maçta yer alır.",
+            help="Örneğin 1 seçildiğinde aynı pazar türü bir kuponda en fazla 1 maçta yer alır.",
+        )
+        cats = st.pills(
+            "Dahil edilecek pazarlar (Çifte şans ve 1.5 Üst / 3.5 Alt varsayılan olarak kapalıdır)",
+            list(service.COUPON_MARKET_CATEGORIES),
+            selection_mode="multi",
+            default=list(service.DEFAULT_COUPON_CATEGORIES),
+            key="cs_cats",
         )
         exclude_unc = st.toggle(
             "Yüksek belirsizlikli maçları hariç tut (Kademe M, farklı lig/kupa veya az maçlı takımlar)",
@@ -125,7 +139,14 @@ def coupon_suggestion(conn, fx) -> None:
             ids = tuple(
                 sorted(m["id"] for m in explore.fixtures(conn, replace(fx, until=until), "upcoming", 500))
             )
-            cands = _candidates(conn, days, band, ids, exclude_unc)
+            cands = _candidates(
+                conn,
+                days,
+                band,
+                ids,
+                exclude_unc,
+                tuple(cats) if cats else service.DEFAULT_COUPON_CATEGORIES,
+            )
             st.session_state["coupon_suggestion"] = service.pick_coupon(
                 cands, picks, seed, max_same_market=max_same
             )

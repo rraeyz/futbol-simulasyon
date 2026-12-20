@@ -1,8 +1,14 @@
-## Futbol Maç Simülasyonu v0.19.2
+## Futbol Maç Simülasyonu v0.19.3
 
 > **Bu bir bahis tavsiyesi değildir.** Program olasılık ve senaryo hesaplar; hiçbir spor sonucu önceden bilinemez.
 
-### Arayüz Donma Giderme (`v0.19.2`)
+### Kupon Pazar Seçicisi ve Dolgu Pazar Temizliği (`v0.19.3`)
+
+- **Çifte şans ve `1.5 Üst / 3.5 Alt` yığılması kaldırıldı (`service.py`, `kuponlar.py`, `coupon.py`):**
+  - Kupon üreticisine **Dahil edilecek pazarlar** seçicisi eklendi: varsayılan olarak yalnızca ana analitik pazarlar (**`MS (1 / X / 2)`**, **`2.5 Alt / Üst`**, **`KG Var / Yok`**) aktiftir; **`Çifte şans`** ve **`1.5 Üst / 3.5 Alt`** varsayılan olarak kapalıdır (isteyen tek tıkla açabilir).
+  - Risk düzeyi aralıkları ana pazarlara göre gerçekçi hale getirildi (`Düşük risk: %62–88`, `Orta risk: %50–68`, `Yüksek risk: %35–52`), aynı pazardan en fazla varsayılanı `1` yapıldı ve ana pazarlara sıralama önceliği verildi.
+
+### v0.19.2 Arayüz Donma Giderme (Bu Sürüme Dahildir)
 
 - **`Oyuncu profili` ve sayfa arası 10–15 sn donma giderildi (`player_value.py`, `oyuncu.py`):**
   - `ws_to_api()` her sayfa açılışında ve aramada 1,08M satırlık `player_match_stats` tablosunu 3 kez baştan tarayıp ~800 bin satırı Python belleğine çekiyordu; önbellekleme, hızlı kısa devre ve SQL toplu özet (`avg`) ile **milisaniye** seviyesine indi.
