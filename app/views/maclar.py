@@ -200,12 +200,13 @@ def home_screen():
         counter.caption(f"{len(up)} maç · {ui.TZ}")
         mode = layout.segmented_control(
             "Görünüm",
-            ["Liste", "Kartlar"],
+            ["Liste", "Kartlar", "Karşılaştır"],
             default="Liste",
             key="fixture_layout",
             label_visibility="collapsed",
         )
-    visible_up = up[:shown]
+    comparing = bool(up) and mode == "Karşılaştır"
+    visible_up = centre.choose_fixtures(up) if comparing else up[:shown]
     tmap_up = service.teams_info_bulk(
         conn, [t for m in visible_up for t in (m["home_team_id"], m["away_team_id"])]
     )
@@ -225,6 +226,8 @@ def home_screen():
                 except ValueError:
                     pass
     forecasts = centre.forecast_cards(conn, visible_up)
+    if comparing and visible_up:
+        centre.fixture_comparison(visible_up, forecasts, tmap_up)
     cols = None
     for i, m in enumerate(visible_up):
         h = tmap_up.get(m["home_team_id"], {"id": m["home_team_id"], "name": m["home"]})
@@ -266,7 +269,7 @@ def home_screen():
                     st.rerun()
                 except sqlite3.OperationalError:
                     st.warning("Veritabanı meşgul. Birkaç saniye sonra yeniden dene.")
-    if len(up) > shown and st.button(f"Daha fazla göster ({len(up) - shown} maç daha)"):
+    if not comparing and len(up) > shown and st.button(f"Daha fazla göster ({len(up) - shown} maç daha)"):
         st.session_state["up_n"] = shown + 9
         st.rerun()
 

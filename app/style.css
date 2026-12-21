@@ -140,4 +140,35 @@
  .fs-kpis b{font-size:1.2rem}
  .fs-kpis{gap:7px}
 }
+.fs-slip{font-variant-numeric:tabular-nums;overflow-wrap:anywhere;container-type:inline-size}
+.fs-slip-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.fs-slip-head strong{display:block;font-size:1.18rem;letter-spacing:-.02em}
+.fs-slip-head>b{font-size:.86rem;background:#8195b01a;border-radius:30px;padding:6px 12px;white-space:nowrap}
+.fs-slip small,.fs-versus small{display:block;font-size:.79rem;opacity:.79;line-height:1.55}
+.fs-slip-meter{display:flex;gap:5px;margin:14px 0 5px}
+.fs-slip-meter i{height:6px;flex:1;border-radius:6px;background:var(--leg)}
+.leg-pending{--leg:#e8a52b}.leg-won{--leg:#12b488}.leg-lost{--leg:#ec626f}.leg-void{--leg:#8295ab}
+.fs-legline{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(110px,1fr);
+    gap:12px;font-size:.93rem;align-items:center;border-top:1px solid #8195b030;padding:13px 0}
+.fs-legline:last-of-type{border-bottom:1px dashed #8195b05c;margin-bottom:12px}
+.fs-slip-meter+small{margin-bottom:12px}
+.fs-legline div:last-child{text-align:right}
+.fs-legline div:last-child small:before{content:"";display:inline-block;width:8px;height:8px;
+    background:var(--leg);margin-right:5px;border-radius:50%}
+@container(max-width:540px){
+ .fs-legline{grid-template-columns:minmax(0,1fr) minmax(80px,40%);gap:6px}
+ .fs-legline>div:first-child{grid-column:1/-1}
+}
+.fs-versus{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:12px}
+.fs-versus section{border-radius:16px;border:1px solid #8596ad45;padding:16px;overflow-wrap:anywhere;
+    background:linear-gradient(160deg,#0cb49912,transparent 44%)}
+.fs-versus .ms-team{font-size:.94rem;min-height:40px}
+.fs-breakdown{border-top:1px solid #8596ad40}
+.fs-breakdown div{font-size:.86rem;margin-top:14px}
+.fs-breakdown b{float:right}
+.fs-breakdown span{display:block;background:#8195b020;height:7px;border-radius:7px;margin-top:5px}
+.fs-breakdown i{display:block;height:100%;background:#13b98c;border-radius:7px}
+.fs-breakdown div:nth-child(2) i{background:#899dbb}
+.fs-breakdown div:nth-child(3) i{background:#508af4}
+.fs-breakdown div:nth-child(n+4) i{background:#a78bfa}
 </style>

@@ -121,6 +121,18 @@ def save_coupon(
     )
     cid = int(cur.lastrowid)
     for leg, prob in zip(legs, probs, strict=True):
+        if source == "manual" and leg.get("match_id") and not (leg.get("kickoff_utc") and leg.get("league")):
+            fixture = conn.execute(
+                "SELECT m.kickoff_utc,l.name FROM matches m LEFT JOIN leagues l ON l.id=m.competition"
+                " WHERE m.id=?",
+                (leg["match_id"],),
+            ).fetchone()
+            if fixture:
+                leg = {
+                    **leg,
+                    "kickoff_utc": leg.get("kickoff_utc") or fixture[0],
+                    "league": leg.get("league") or fixture[1],
+                }
         pick = str(leg["pick"])
         conn.execute(
             "INSERT INTO coupon_legs (coupon_id, match_id, sim_id, kickoff_utc, league, home_name,"
@@ -215,17 +227,56 @@ def settle_coupons(conn: sqlite3.Connection) -> dict[str, int]:
     return {"settled_legs": settled_legs, "settled_coupons": settled_coupons}
 
 
+def open_matches(conn):
+    """Maç başına henüz sonuçlanmamış ve açık kuponların sayısı."""
+    return dict(
+        conn.execute(
+            "SELECT l.match_id,count(DISTINCT l.coupon_id) FROM coupon_legs l"
+            " JOIN coupons c ON c.id=l.coupon_id WHERE c.status='pending'"
+            " AND l.outcome='pending' AND l.match_id IS NOT NULL GROUP BY l.match_id"
+        )
+    )
+
+
+def _fold_sql(field):
+    # SQLite lower() yalnızca ASCII harfleri dönüştürür.
+    for letter, replacement in zip("İıŞşĞğÇçÖöÜü", "iissggccoouu", strict=True):
+        field = f"replace({field},'{letter}','{replacement}')"
+    return f"lower({field})"
+
+
 def list_coupons(
     conn: sqlite3.Connection,
     status: str | None = None,
     limit: int = 50,
+    *,
+    query: str = "",
+    source: str | None = None,
 ) -> list[dict]:
     """Kayitli kuponlari ayaklariyla birlikte en yeniden eskiye dondurur."""
-    sql = "SELECT * FROM coupons"
+    sql = "SELECT * FROM coupons c WHERE 1"
     args: list = []
     if status and status != "all":
-        sql += " WHERE status = ?"
+        sql += " AND c.status = ?"
         args.append(status)
+    if source and source != "all":
+        sql += " AND c.source = ?"
+        args.append(source)
+    query = query.strip()
+    if query.startswith("#") and query[1:].isdecimal():
+        sql += " AND c.id=?"
+        args.append(query[1:])
+    elif query:
+        fields = "l.home_name || ' ' || l.away_name || ' ' || coalesce(l.league,'') || ' ' || l.pick"
+        sql += (
+            " AND (instr(" + _fold_sql("coalesce(c.name,'')") + ", " + _fold_sql("?") + ")>0"
+            " OR EXISTS (SELECT 1 FROM coupon_legs l WHERE l.coupon_id=c.id AND instr("
+            + _fold_sql(fields)
+            + ", "
+            + _fold_sql("?")
+            + ")>0))"
+        )
+        args.extend([query, query])
     sql += " ORDER BY id DESC LIMIT ?"
     args.append(int(limit))
     coupons = [dict(r) for r in conn.execute(sql, args).fetchall()]

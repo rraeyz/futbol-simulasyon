@@ -349,3 +349,80 @@ def draft(gen):
     <div><small>DOĞRU SEÇİM SAYISI</small><div class="fs-bars">{bars}</div></div></div>""")
     st.caption("Her sütun tam o sayıda seçimin gerçekleşme olasılığıdır. Maçlar bağımsız varsayılır.")
     return {**gen, "picks": legs, "p": prob[-1]}
+
+
+def saved_ticket(cp):
+    """Kayıt anındaki tahmin ile sonuçların ilerleyişini ayrı göster."""
+    labels = {"pending": "Bekliyor", "won": "Tuttu", "lost": "Tutmadı", "void": "İptal"}
+    details = {
+        "PST": "Ertelendi",
+        "ABD": "Yarıda kaldı",
+        "SUSP": "Durduruldu",
+        "AET": "90 dk skoru bekleniyor",
+        "PEN": "90 dk skoru bekleniyor",
+        "CANC": "İptal edildi",
+    }
+    legs = cp["legs"]
+    statuses = [leg["outcome"] for leg in legs]
+    meter = "".join(f'<i class="leg-{outcome}"></i>' for outcome in statuses if outcome in labels)
+    summary = " · ".join(
+        f"{statuses.count(k)} {label}"
+        for k, label in (("won", "doğru"), ("lost", "yanlış"), ("pending", "bekliyor"), ("void", "iptal"))
+        if k in statuses
+    )
+    rows = []
+    for leg in legs:
+        state = leg["outcome"] if leg["outcome"] in labels else "pending"
+        score = leg["actual_score"] or details.get(leg["fixture_status"]) or "—"
+        stamp = ui.local_time(leg["kickoff_utc"]) if leg["kickoff_utc"] else ""
+        teams = html.escape(f"{leg['home_name']} – {leg['away_name']}")
+        league = html.escape(leg["league"] or "—")
+        tier = html.escape(leg["data_tier"] or "—")
+        pick = html.escape(leg["pick"])
+        rows.append(f"""<div class="fs-legline">
+            <div><b>{teams}</b><small>{league} · {stamp}</small></div>
+            <div>{pick}<small>{ui.pct(leg["prob"])} · Kademe {tier}</small></div>
+            <div><b>{html.escape(score)}</b><small class="leg-{state}">{labels[state]}</small></div>
+            </div>""")
+    title = html.escape(cp["name"] or "Kupon")
+    source = "Manuel" if cp["source"] == "manual" else "Otomatik"
+    risk = html.escape(cp["risk_level"] or "")
+    created = ui.local_time(cp["created_at_utc"])
+    price = ui.odds(cp["combined_prob"])
+    st.html(f"""<div class="fs-slip">
+    <div class="fs-slip-head"><div><small>#{cp["id"]} · {source} · {created}</small>
+    <strong>{title}</strong></div><b>{labels.get(cp["status"], "—")}</b></div>
+    <div class="fs-slip-meter" aria-hidden="true">{meter}</div><small>{summary}</small>
+    {"".join(rows)}
+    <small>Kayıt anında {ui.pct(cp["combined_prob"])} · Adil oran {price} {risk}</small>
+    </div>""")
+
+
+def overlap(legs, counts):
+    shared = [leg for leg in legs if counts.get(leg.get("match_id"))]
+    if shared:
+        with st.expander(f"{len(shared)} maç açık kuponlarda da var", icon=":material/layers:"):
+            st.caption("Seçimler farklı olsa bile aynı maç birden fazla kuponun sonucunu etkileyebilir.")
+            for leg in shared:
+                st.text(f"{leg['home']} – {leg['away']} · {counts[leg['match_id']]} açık kupon")
+
+
+def compare_drafts(gen, other):
+    excluded = st.session_state.get("kp_excluded", set())
+    current = [c for c in gen["picks"] if c["match_id"] not in excluded]
+    alternative = [leg for leg in other["picks"] if leg["match_id"] not in other.get("omitted", set())]
+    with st.container(border=True):
+        for side, title, legs in zip(
+            st.columns(2), ["Taslak", "Alternatif"], [current, alternative], strict=True
+        ):
+            side.markdown(f"**{title} · {len(legs)} maç · {ui.pct(coupon_mod.hit_distribution(legs)[-1])}**")
+            for leg in legs:
+                side.text(f"{leg['home']} – {leg['away']} · {leg['pick']}")
+        st.caption("Maçlar bağımsız varsayılır. Karşılaştırırken seçim sayılarını da dikkate al.")
+        if st.button("Alternatifi kullan", key="kp_swap"):
+            st.session_state["kp_generated"] = other
+            st.session_state["kp_other"] = {**gen, "omitted": set(excluded)}
+            st.session_state["kp_excluded"] = set(other.get("omitted", set()))
+            st.session_state.pop("kp_ai_review", None)
+            st.session_state.pop("kp_pool", None)
+            st.rerun()

@@ -75,7 +75,7 @@ def forecast_cards(conn, matches):
     return {
         r["match_id"]: dict(r)
         for r in conn.execute(
-            "SELECT match_id,p_home,p_draw,p_away,created_at_utc FROM predictions"
+            "SELECT match_id,p_home,p_draw,p_away,p_over25,p_btts,created_at_utc FROM predictions"
             f" WHERE locked=0 AND match_id IN ({','.join('?' for _ in ids)}) ORDER BY id",
             ids,
         )
@@ -290,3 +290,50 @@ def fixture_html(match, home, away, probs, source, favorite, confirmed):
     <div class="fs-clubs"><div class="ms-muted">{star}{league} {tag}</div>
     {ui.team_html(home)}{ui.team_html(away)}</div>
     <div class="fs-prices">{panel}<small>{html.escape(source)}</small></div></div>"""
+
+
+def choose_fixtures(matches):
+    by_id = {m["id"]: m for m in matches}
+
+    def label(mid):
+        m = by_id[mid]
+        return f"{m['home']} – {m['away']} · {ui.local_time(m['kickoff_utc'])}"
+
+    ready = [m["id"] for m in matches if m.get("p_home") is not None]
+    selected = st.multiselect(
+        "En fazla dört maç seç",
+        list(by_id),
+        default=(ready or list(by_id))[:2],
+        format_func=label,
+        max_selections=4,
+        key="compare_matches",
+    )
+    return [by_id[mid] for mid in selected if mid in by_id]
+
+
+def fixture_comparison(matches, forecasts, teams):
+    panels = []
+    for match in matches:
+        row = forecasts.get(match["id"], {})
+        fields = [
+            ("Ev sahibi", "p_home"),
+            ("Beraberlik", "p_draw"),
+            ("Deplasman", "p_away"),
+            ("2,5 Üst", "p_over25"),
+            ("KG Var", "p_btts"),
+        ]
+        bars = []
+        for title, key in fields:
+            p = row.get(key)
+            size = f"{100 * p:.2f}%" if p is not None else "0%"
+            bars.append(f'<div>{title}<b>{ui.pct(p)}</b><span><i style="width:{size}"></i></span></div>')
+        home = teams.get(match["home_team_id"], {"name": match["home"]})
+        away = teams.get(match["away_team_id"], {"name": match["away"]})
+        stamp = ui.local_time(match["kickoff_utc"])
+        panels.append(f"""<section><small>{stamp}</small>{ui.team_html(home)}{ui.team_html(away)}
+            <div class="fs-breakdown">{"".join(bars)}</div></section>""")
+    st.html(f'<div class="fs-versus">{"".join(panels)}</div>')
+    st.caption(
+        "Otomatik tahminler karşılaştırılır. Çizgi, kayıt bulunmadığını gösterir. "
+        "Aşağıdan simülasyon açmak bu değerleri değiştirmez."
+    )

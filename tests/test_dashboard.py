@@ -69,3 +69,49 @@ st.session_state["current"]=draft({"picks":legs})
     app.session_state["kp_saved_id"] = 10
     app.run()
     assert not app.exception and not app.button
+
+
+def test_coupon_search_and_pending_counts(conn):
+    from matchsim.ingest.fixtures import upsert_fixture
+
+    mid = upsert_fixture(conn, make_fixture())
+    leg = dict(match_id=mid, pick="2.5 Üst", p=0.55, home="İstanbul", away="Başakşehir", league="Süper Lig")
+    first = coupons.save_coupon(conn, [leg], name="Çarşamba", source="manual")
+    assert coupons.list_coupons(conn)[0]["legs"][0]["kickoff_utc"]
+    other = coupons.save_coupon(conn, [dict(leg, home="A", away="B", league="Liga")], name="50%")
+    assert coupons.open_matches(conn) == {mid: 2}
+    for query in ("istanbul", "BASAKSEHIR", "super lig", "carsamba", f"#{first}"):
+        assert [r["id"] for r in coupons.list_coupons(conn, query=query, limit=1)] == [first]
+    assert [r["id"] for r in coupons.list_coupons(conn, query="%")] == [other]
+    assert not coupons.list_coupons(conn, query="istanbul", source="auto")
+    assert not coupons.list_coupons(conn, query="%' OR 1=1 --")
+    conn.execute("UPDATE coupons SET status='lost' WHERE id=?", (other,))
+    assert coupons.open_matches(conn) == {mid: 1}
+    conn.execute("UPDATE coupon_legs SET outcome='won' WHERE coupon_id=?", (first,))
+    assert not coupons.open_matches(conn)
+
+
+def test_alternative_switch_keeps_edited_selection(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    from matchsim import config
+
+    monkeypatch.syspath_prepend(str(config.ROOT / "app"))
+    app = AppTest.from_string("""
+import streamlit as st
+from components.coupon import compare_drafts, draft
+legs=[dict(match_id=i,home="A",away="B",pick="MS 1",competition=1,p=.5) for i in [1,2,3]]
+st.session_state.setdefault("kp_generated",dict(picks=legs[:2],p=.25))
+st.session_state.setdefault("kp_other",dict(picks=legs[2:],p=.5))
+compare_drafts(st.session_state["kp_generated"],st.session_state["kp_other"])
+st.session_state["visible"]=draft(st.session_state["kp_generated"])
+""").run()
+    app.session_state["kp_excluded"] = {2}
+    app.button(key="kp_swap").click().run()
+    assert not app.exception
+    assert app.session_state["kp_generated"]["picks"][0]["match_id"] == 3
+    app.button(key="kp_swap").click().run()
+    assert [r["match_id"] for r in app.session_state["visible"]["picks"]] == [1]
+    assert app.session_state["visible"]["p"] == 0.5
+    app.button(key="edit_leg_2").click().run()
+    assert app.session_state["visible"]["p"] == 0.25

@@ -91,6 +91,12 @@ if active_section == _KP_SECTIONS[0]:
         key="kp_excl_cups",
     )
 
+    counts = coupon_mod.open_matches(conn)
+    separate = st.toggle(
+        "Açık kuponlardaki maçları dışla",
+        key="kp_separate",
+        help="Yalnızca açık kuponlardaki sonucu beklenen maçları eler.",
+    )
     risk = (
         st.segmented_control(
             "Risk düzeyi (düşük risk = yüksek olasılık)",
@@ -131,6 +137,7 @@ if active_section == _KP_SECTIONS[0]:
         tuple(kp_cats),
         exclude_unc,
         exclude_cups,
+        separate,
         risk,
         band,
         mode,
@@ -156,18 +163,25 @@ if active_section == _KP_SECTIONS[0]:
         fixtures = explore.fixtures(conn, fx, "upcoming", 500)
         if exclude_cups:
             fixtures = [m for m in fixtures if m.get("competition") not in DOMESTIC_CUP_IDS]
-        ids = tuple(sorted(m["id"] for m in fixtures))
-        cands = coupon_ui._candidates(
-            conn,
-            days,
-            band,
-            ids,
-            exclude_unc,
-            tuple(kp_cats) if kp_cats else service.DEFAULT_COUPON_CATEGORIES,
+        ids = tuple(sorted(m["id"] for m in fixtures if not separate or m["id"] not in counts))
+        cands = (
+            coupon_ui._candidates(
+                conn,
+                days,
+                band,
+                ids,
+                exclude_unc,
+                tuple(kp_cats) if kp_cats else service.DEFAULT_COUPON_CATEGORIES,
+            )
+            if ids
+            else []
         )
         st.session_state["kp_generated"] = service.pick_coupon(
             cands, picks, seed, max_same_market=max_same, max_same_league=league_limit
         )
+        chosen_ids = {leg["match_id"] for leg in st.session_state["kp_generated"]["picks"]}
+        st.session_state["kp_pool"] = [c for c in cands if c["match_id"] not in chosen_ids]
+        st.session_state.pop("kp_other", None)
         st.session_state.pop("kp_ai_review", None)
         st.session_state.pop("kp_saved_id", None)
         st.session_state.pop("kp_excluded", None)
@@ -180,11 +194,33 @@ if active_section == _KP_SECTIONS[0]:
                 "kupa/belirsizlik filtresini gevşetmeyi veya aralığı genişletmeyi deneyin."
             )
         else:
+            if not st.session_state.get("kp_saved_id") and (
+                st.session_state.get("kp_pool") or st.session_state.get("kp_other")
+            ):
+                if not st.session_state.get("kp_other") and st.button(
+                    "Farklı maçlarla alternatif hazırla", key="kp_another", icon=":material/compare_arrows:"
+                ):
+                    remaining = [
+                        c
+                        for c in st.session_state["kp_pool"]
+                        if datetime.fromisoformat(c["kickoff_utc"]) > now
+                        and (not separate or c["match_id"] not in counts)
+                    ]
+                    st.session_state["kp_other"] = service.pick_coupon(
+                        remaining, picks, None, max_same_market=max_same, max_same_league=league_limit
+                    )
+                alt = st.session_state.get("kp_other")
+                if alt and alt["picks"]:
+                    coupon_ui.compare_drafts(gen, alt)
+                elif alt:
+                    st.info("Bu filtrelerle farklı maç kalmadı.")
             legs = gen["picks"]
             if len(legs) < picks:
                 st.warning(f"{picks} maç istedin. Pazar ve lig sınırlarıyla {len(legs)} maç seçilebildi.")
             gen = coupon_ui.draft(gen)
             legs = gen["picks"]
+            if not st.session_state.get("kp_saved_id"):
+                coupon_ui.overlap(legs, counts)
             for c in legs:
                 tier = c.get("tier", "C")
                 unc_tag = " · ⚠️ yüksek belirsizlik" if c.get("high_uncertainty") else ""
@@ -211,6 +247,12 @@ if active_section == _KP_SECTIONS[0]:
             expired = any(datetime.fromisoformat(c["kickoff_utc"]) <= datetime.now(UTC) for c in legs)
             saved = st.session_state.get("kp_saved_id")
             issue = coupon_mod.tracking_issue(conn, legs)
+            if (
+                separate
+                and any(c["match_id"] in counts for c in legs)
+                and not st.session_state.get("kp_saved_id")
+            ):
+                issue = "Seçimlerden biri açık bir kupona eklendi. Güncel listeyle yeniden oluştur."
             if issue:
                 st.warning(issue)
             elif expired:
@@ -250,6 +292,8 @@ if active_section == _KP_SECTIONS[0]:
                     )
 
     # Kenar cubugunda (manuel) biriktirilmis kupon varsa buradan da kaydedilebilsin
+    if notice := st.session_state.pop("kp_manual_notice", None):
+        st.success(notice)
     manual = st.session_state.get("coupon") or {}
     if manual:
         st.divider()
@@ -272,6 +316,7 @@ if active_section == _KP_SECTIONS[0]:
                 }
             )
             st.caption(f"• {lbl}: **{pick_txt}** · {ui.pct(v['p'])}")
+        coupon_ui.overlap(m_legs, counts)
         conflict = any(not 0 < v["p"] <= 1 for v in m_legs)
         issue = coupon_mod.tracking_issue(conn, m_legs)
         if issue:
@@ -281,7 +326,7 @@ if active_section == _KP_SECTIONS[0]:
         if st.button("💾 Manuel kuponu kaydet", key="kp_save_manual", disabled=bool(conflict or issue)):
             cid = coupon_mod.save_coupon(conn, m_legs, name="Manuel kupon", source="manual")
             st.session_state.pop("coupon", None)
-            st.success(f"Manuel kupon #{cid} kaydedildi.")
+            st.session_state["kp_manual_notice"] = f"Manuel kupon #{cid} kaydedildi."
             st.rerun()
 
 # --- 2) Kayitli kuponlarim -----------------------------------------------------------------------
@@ -294,9 +339,9 @@ elif active_section == _KP_SECTIONS[1]:
             default="all",
             format_func={
                 "all": "Tümü",
-                "pending": "⏳ Bekleyen",
-                "won": "✅ Tutan",
-                "lost": "❌ Yatan",
+                "pending": "Bekliyor",
+                "won": "Tuttu",
+                "lost": "Tutmadı",
                 "void": "İptal",
             }.get,
             key="kp_saved_filter",
@@ -309,65 +354,49 @@ elif active_section == _KP_SECTIONS[1]:
         st.toast(f"Güncellendi: {rep['settled_legs']} ayak, {rep['settled_coupons']} kupon.")
         st.rerun()
 
-    limit_key = f"kp_saved_limit_{st_filter}"
+    search, origin = st.columns([3, 2])
+    query = search.text_input(
+        "Kupon ara",
+        placeholder="Takım, lig, seçim, kupon adı veya #numara",
+        icon=":material/search:",
+        key="kp_search",
+    )
+    source = origin.selectbox(
+        "Oluşturma yöntemi",
+        ["all", "auto", "manual"],
+        format_func={"all": "Tümü", "auto": "Otomatik", "manual": "Manuel"}.get,
+        key="kp_origin",
+    )
+    signature = (st_filter, query, source)
+    limit_key = "kp_saved_limit"
+    if st.session_state.get("kp_saved_signature") != signature:
+        st.session_state["kp_saved_signature"] = signature
+        st.session_state[limit_key] = 10
     show_limit = int(st.session_state.get(limit_key, 10))
-    saved_list = coupon_mod.list_coupons(conn, status=st_filter, limit=show_limit + 1)
+    saved_list = coupon_mod.list_coupons(
+        conn, status=st_filter, limit=show_limit + 1, query=query, source=source
+    )
     has_more = len(saved_list) > show_limit
     saved_list = saved_list[:show_limit]
 
     if not saved_list:
-        st.info(
-            "Henüz kayıtlı kupon yok. 'Kupon oluştur' sekmesinden veya Maçlar sayfasından kupon "
-            "kaydettiğinizde burada maç sonuçlarıyla birlikte otomatik takip edilir."
-        )
+        if query or source != "all" or st_filter != "all":
+            st.info("Bu filtrelerle eşleşen kupon yok.")
+        else:
+            st.info("Kaydettiğin kuponlar maç sonuçlarıyla birlikte burada görünecek.")
     else:
-        status_badge = {"pending": "⏳ Bekliyor", "won": "✅ Tuttu", "lost": "❌ Yattı", "void": "İptal"}
-        leg_icon = {"pending": "⏳", "won": "✅", "lost": "❌", "void": "⚪"}
         for cp in saved_list:
-            st_lbl = status_badge.get(cp["status"], cp["status"])
             with st.container(border=True):
-                h1, h2 = st.columns([4, 1], vertical_alignment="center")
-                h1.markdown(
-                    f"**#{cp['id']} · {html.escape(cp['name'] or 'Kupon')}** — {st_lbl}  \n"
-                    f"<span class='ms-muted'>{ui.local_time(cp['created_at_utc'])}"
-                    f"{' · ' + html.escape(cp['risk_level']) if cp.get('risk_level') else ''}"
-                    f" · Bileşik: **{ui.pct(cp['combined_prob'])}**"
-                    f" (adil oran {ui.odds(cp['combined_prob'])})</span>",
-                    unsafe_allow_html=True,
-                )
-                if h2.button("🗑️ Sil", key=f"del_cp_{cp['id']}", width="stretch"):
-                    coupon_mod.delete_coupon(conn, cp["id"])
-                    st.rerun()
-
-                trs = []
-                for lg in cp["legs"]:
-                    note = {
-                        "PST": "Ertelendi",
-                        "ABD": "Yarıda kaldı",
-                        "SUSP": "Durduruldu",
-                        "AET": "90 dk skoru bekleniyor",
-                        "PEN": "90 dk skoru bekleniyor",
-                    }.get(lg["fixture_status"], "—")
-                    trs.append(
-                        "<tr>"
-                        f"<td>{leg_icon.get(lg['outcome'], '⏳')}</td>"
-                        f"<td><b>{html.escape(lg['home_name'])} – {html.escape(lg['away_name'])}</b></td>"
-                        f"<td>{html.escape(lg['league'] or '—')}</td>"
-                        f"<td>{html.escape(lg['pick'])}</td>"
-                        f"<td>{ui.pct(lg['prob'])}</td>"
-                        f"<td>{html.escape(lg['data_tier'] or '—')}</td>"
-                        f"<td>{html.escape(lg['actual_score'] or note)}</td>"
-                        "</tr>"
+                coupon_ui.saved_ticket(cp)
+                with st.popover("Kuponu sil", icon=":material/delete:"):
+                    st.write(
+                        f"#{cp['id']} numaralı kupon ve tüm seçimleri silinecek. Bu işlem geri alınamaz."
                     )
-                st.html(
-                    "<table class='ms-table'>"
-                    "<thead><tr>"
-                    "<th>Durum</th><th>Maç</th><th>Lig</th><th>Seçim</th>"
-                    "<th>Olasılık</th><th>Kademe</th><th>Skor</th>"
-                    "</tr></thead>"
-                    f"<tbody>{''.join(trs)}</tbody></table>"
-                )
-
+                    if st.button("Silmeyi onayla", key=f"del_cp_{cp['id']}", type="primary"):
+                        coupon_mod.delete_coupon(conn, cp["id"])
+                        if st.session_state.get("kp_saved_id") == cp["id"]:
+                            st.session_state.pop("kp_saved_id")
+                        st.rerun()
                 if cp.get("ai_review"):
                     with st.expander("🤖 Yapay zeka değerlendirmesi"):
                         st.markdown(cp["ai_review"])
