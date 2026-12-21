@@ -69,6 +69,7 @@ def test_write_falls_back_to_template_and_tracks_spend(conn, monkeypatch):
 
 
 def test_gemini_free_tier_and_response_parsing(conn, monkeypatch):
+    monkeypatch.setattr(preview, "models", lambda *_: [])
     r = _res()
     good = preview.template(r)
     sent = {}

@@ -41,3 +41,16 @@ def make_fixture(
         "teams": {"home": {"id": home[0], "name": home[1]}, "away": {"id": away[0], "name": away[1]}},
         "goals": {"home": goals[0], "away": goals[1]},
     }
+
+
+@pytest.fixture(autouse=True)
+def offline_by_default(request, monkeypatch):
+    """Ağ işareti taşımayan testler dış servislere istek göndermez."""
+    if request.node.get_closest_marker("network") is None:
+        import socket
+
+        def offline(*args, **kwargs):
+            raise OSError("Çevrimdışı test")
+
+        monkeypatch.setattr(socket.socket, "connect", offline)
+        monkeypatch.setattr(socket, "getaddrinfo", offline)
