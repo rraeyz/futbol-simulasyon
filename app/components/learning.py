@@ -4,7 +4,7 @@ import pandas as pd
 import streamlit as st
 import ui
 
-from matchsim.eval import self_learn
+from matchsim.eval import journal, self_learn
 
 
 def panel(conn, report, done):
@@ -15,7 +15,11 @@ def panel(conn, report, done):
     )
     if st.button("Ayarları değiştirmeden test et", icon=":material/science:", key="trial_params"):
         with st.spinner("Dört ligde geçmiş maçlar hesaplanıyor…"):
-            st.session_state["param_trial"] = self_learn.fit_model_params(conn, save=False)
+            run = self_learn.measure(conn)
+            if run.get("busy"):
+                st.info("Başka bir öğrenme işlemi sürüyor.")
+            else:
+                st.session_state["param_trial"] = run
     trial = st.session_state.get("param_trial")
     result = trial or (report or {}).get("model_params") or {}
     if result.get("date_utc"):
@@ -53,6 +57,35 @@ def panel(conn, report, done):
     if trial and st.button("Son çalışma raporuna dön"):
         del st.session_state["param_trial"]
         st.rerun()
+    with st.expander("Ölçüm geçmişi ve ayarları geri alma"):
+        runs = journal.history()
+        if runs:
+            rows = []
+            for item in runs:
+                r = item["result"]
+                rows.append(
+                    {
+                        "Tarih": ui.local_time(item["created"]),
+                        "Sürüm": item["version"],
+                        "İşlem": item["mode"],
+                        "Ligler": ", ".join(map(str, r.get("leagues", []))),
+                        "Test": r.get("n_test"),
+                        "Etkin RPS": r.get("rps_test_current"),
+                        "Aday RPS": r.get("rps_test_learned"),
+                        "Karar": r.get("reason"),
+                    }
+                )
+            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+            action = next((x for x in runs if x["mode"] in ("Etkinleştirme", "Geri alma")), None)
+            if action and action["mode"] == "Etkinleştirme":
+                st.caption("Yalnızca gol ağırlığı ve üstünlük ölçeği önceki değerlerine döner.")
+                if st.button("Son parametre değişikliğini geri al", key=f"undo_{action['id']}"):
+                    if self_learn.undo_parameters(action["id"]):
+                        st.session_state.pop("param_trial", None)
+                        st.rerun()
+                    st.warning("İşlem sürüyor veya ayarlar başka bir işlemde değişmiş.")
+        else:
+            st.caption("İlk ölçümden sonra son 50 çalışma burada görünür.")
     with st.expander("Resmî kadro öncesi ve sonrası · Aynı maçlar"):
         pairs = self_learn.lineup_pairs(conn, done)
         st.caption(

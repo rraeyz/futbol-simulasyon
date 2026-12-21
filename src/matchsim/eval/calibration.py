@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 import numpy as np
 
 from matchsim import config
-from matchsim.eval import metrics
+from matchsim.eval import journal, metrics
 from matchsim.sim import analytic
 
 MIN_N = 300
@@ -38,20 +38,14 @@ def power(m: np.ndarray, a: float) -> np.ndarray:
     if total <= 0:
         return arr
     arr = arr / total
-    out = np.zeros_like(arr)
-    rows, cols = arr.shape
-    for k in range(rows + cols - 1):
-        i_min = max(0, k - (cols - 1))
-        i_max = min(rows - 1, k)
-        idx_i = np.arange(i_min, i_max + 1)
-        idx_j = k - idx_i
-        diag = arr[idx_i, idx_j]
-        mass = float(diag.sum())
-        if mass <= 0:
-            continue
-        scaled = np.power(np.maximum(diag, 0.0), a)
-        s_sum = float(scaled.sum())
-        out[idx_i, idx_j] = diag if s_sum <= 0 else (scaled / s_sum) * mass
+    # Diyagonalleri toplam gol sayısıyla grupla. Tek geçişte her grubun kütlesini koru.
+    group = np.add.outer(np.arange(arr.shape[0]), np.arange(arr.shape[1])).ravel()
+    mass = np.bincount(group, weights=arr.ravel())
+    scaled = np.maximum(arr, 0).ravel() ** a
+    sums = np.bincount(group, weights=scaled)
+    denom = sums[group]
+    out = np.divide(scaled, denom, out=np.zeros_like(scaled), where=denom > 0) * mass[group]
+    out = np.where(denom > 0, out, arr.ravel()).reshape(arr.shape)
     out_sum = float(out.sum())
     return out / out_sum if out_sum > 0 else arr
 
@@ -87,6 +81,12 @@ def fit(rows: list[tuple]) -> dict:
         return {"a": 1.0, "n": len(rows), "active": False, "reason": f"{MIN_N} maç gerekli"}
     cut = len(rows) * 2 // 3
     train, test = rows[:cut], rows[cut:]
+    if len(rows[0]) > 6:
+        first_day = rows[cut][6][:10]
+        train = [row for row in train if row[6][:10] < first_day]
+        test = [row for row in rows if row[6][:10] >= first_day]
+        if len(train) < MIN_N // 2:
+            return {"a": 1.0, "n": len(rows), "active": False, "reason": "Farklı maç günleri gerekiyor."}
     best = min(GRID, key=lambda a: _rps(train, float(a)))
     raw, ou_raw, dc_raw = _metrics(test, 1.0)
     cal, ou_cal, dc_cal = _metrics(test, float(best))
@@ -135,13 +135,15 @@ def market_diagnostics(rows: list[tuple]) -> dict:
         ou_hits.append(ou_h)
         dc12_preds.append(dc_p)
         dc12_hits.append(dc_h)
-        pairs.extend([
-            (float(k["1"]), int(o == 0)),
-            (float(k["2"]), int(o == 2)),
-            (dc_p, dc_h),
-            (ou_p, ou_h),
-            (float(mk["over_under"]["2.5"]["alt"]), 1 - ou_h),
-        ])
+        pairs.extend(
+            [
+                (float(k["1"]), int(o == 0)),
+                (float(k["2"]), int(o == 2)),
+                (dc_p, dc_h),
+                (ou_p, ou_h),
+                (float(mk["over_under"]["2.5"]["alt"]), 1 - ou_h),
+            ]
+        )
     buckets = []
     for lo, hi, label in (
         (0.60, 0.70, "%60–70"),
@@ -153,14 +155,16 @@ def market_diagnostics(rows: list[tuple]) -> dict:
         if sub:
             avg_p = float(np.mean([p for p, _ in sub]))
             avg_h = float(np.mean([h for _, h in sub]))
-            buckets.append({
-                "dilim": label,
-                "adet": len(sub),
-                "tahmin": avg_p,
-                "gercek": avg_h,
-                "sapma": avg_h - avg_p,
-                "asiri_emin": len(sub) >= 10 and (avg_p - avg_h) > 0.06,
-            })
+            buckets.append(
+                {
+                    "dilim": label,
+                    "adet": len(sub),
+                    "tahmin": avg_p,
+                    "gercek": avg_h,
+                    "sapma": avg_h - avg_p,
+                    "asiri_emin": len(sub) >= 10 and (avg_p - avg_h) > 0.06,
+                }
+            )
     return {
         "n": len(rows),
         "rps": float(np.mean(rps_list)),
@@ -183,16 +187,21 @@ def refit(conn: sqlite3.Connection) -> dict:
             0 if r[3] > r[4] else 1 if r[3] == r[4] else 2,
             int((r[3] + r[4]) > 2),
             int(r[3] != r[4]),
+            r[5],
         )
         for r in conn.execute(
-            "SELECT p.lambda_home, p.lambda_away, p.rho, m.home_goals, m.away_goals FROM predictions p"
+            "SELECT p.lambda_home, p.lambda_away, p.rho, m.home_goals, m.away_goals,m.kickoff_utc"
+            " FROM predictions p"
             " JOIN matches m ON m.id = p.match_id WHERE p.locked = 1 AND m.home_goals IS NOT NULL"
-            " AND p.lambda_home IS NOT NULL ORDER BY m.kickoff_utc"
+            " AND m.status='FT' AND m.away_goals IS NOT NULL AND m.home_team_id<>m.away_team_id"
+            " AND p.created_at_utc<m.kickoff_utc AND p.lambda_home IS NOT NULL AND p.lambda_away IS NOT NULL"
+            " ORDER BY m.kickoff_utc,m.id"
         )
     ]
     res = fit(rows) | {"date_utc": datetime.now(UTC).isoformat(timespec="seconds")}
-    _path().parent.mkdir(parents=True, exist_ok=True)
-    _path().write_text(json.dumps(res), encoding="utf-8")
+    if "rps_test_raw" not in res and (status() or {}).get("active"):
+        return res | {"preserved": True}
+    journal.atomic_json(_path(), res)
     return res
 
 

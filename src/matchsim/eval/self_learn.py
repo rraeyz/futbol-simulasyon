@@ -21,7 +21,7 @@ import numpy as np
 import yaml
 
 from matchsim import config
-from matchsim.eval import calibration, lineup_calibration, metrics
+from matchsim.eval import calibration, journal, lineup_calibration, metrics
 from matchsim.features import context
 from matchsim.model import dixon_coles, elo
 from matchsim.sim import analytic
@@ -380,22 +380,71 @@ def error_analysis(conn: sqlite3.Connection) -> dict:
     }
 
 
+def measure(conn):
+    with journal.writer() as db:
+        if db is None:
+            return {"busy": True}
+        previous = load_learned()
+        result = fit_model_params(conn, save=False)
+        journal.record(db, "Deneme", result, previous)
+        return result
+
+
+def undo_parameters(run_id: int):
+    """Yalnızca son etkinleştirmenin gol ağırlığı ve üstünlük ölçeğini geri al."""
+    with journal.writer() as db:
+        if db is None:
+            return False
+        row = db.execute(
+            "SELECT id,result,previous FROM runs WHERE mode IN ('Etkinleştirme','Geri alma') "
+            "ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if not row or run_id != row[0]:
+            return False
+        change = json.loads(row[1])
+        current = load_learned()
+        if not change.get("promoted") or current != change:
+            return False
+        previous = json.loads(row[2])
+        _save_learned(previous)
+        journal.record(db, "Geri alma", {"reason": f"{run_id} numaralı ayar geri alındı."}, current)
+        return True
+
+
 def run_all(conn: sqlite3.Connection) -> dict:
+    with journal.writer() as db:
+        if db is None:
+            return {"busy": True}
+        previous = load_learned()
+        report = _run_all(conn)
+        result = report["model_params"]
+        journal.record(db, "Etkinleştirme" if result.get("promoted") else "Ölçüm", result, previous)
+        return report
+
+
+def _run_all(conn: sqlite3.Connection) -> dict:
     """Tum sizintisiz oz-ogrenme katmanlarini tek seferde calistirir ve raporlar."""
     from matchsim.eval import league_tuning, walkforward
 
     cal = calibration.refit(conn)
     lu = lineup_calibration.auto(conn)
     ctx = context.walk_forward_ablation(conn)
-    params = fit_model_params(conn)
+    params = fit_model_params(conn, save=False)
     try:
-        lt = league_tuning.run(conn, limit=1500, save=True)
-    except Exception as e:
-        lt = {"enabled": False, "error": str(e)}
-    try:
-        wf = walkforward.run(conn, limit=1500, save=True)
-    except Exception as e:
-        wf = {"error": str(e)}
+        # Aynı maçları aynı etkin ayarlarla yalnızca bir kez hesapla.
+        samples = walkforward.collect(conn, limit=1500)
+    except Exception as exc:
+        lt = {"enabled": False, "error": str(exc)}
+        wf = {"error": str(exc)}
+    else:
+        try:
+            wf = walkforward.run(conn, limit=1500, save=True, samples=samples)
+        except Exception as exc:
+            wf = {"error": str(exc)}
+        try:
+            lt = league_tuning.run(conn, limit=1500, save=bool(samples), samples=samples)
+        except Exception as exc:
+            lt = {"enabled": False, "error": str(exc)}
     err = error_analysis(conn)
     rep = {
         "date_utc": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -414,7 +463,9 @@ def run_all(conn: sqlite3.Connection) -> dict:
     }
     rp = report_path()
     rp.parent.mkdir(parents=True, exist_ok=True)
-    rp.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
+    if params.get("promoted"):
+        _save_learned(params)
+    journal.atomic_json(rp, rep)
     return rep
 
 

@@ -431,6 +431,9 @@ with tab_learn:
     ):
         with st.spinner("Sızıntısız öz-öğrenme (kalibrasyon + kadro + bağlam + parametreler) çalışıyor…"):
             rep_sl = self_learn.run_all(conn)
+        if rep_sl.get("busy"):
+            st.info("Öğrenme zaten çalışıyor. Tekrar başlatılmadı.")
+            st.stop()
         mp = rep_sl.get("model_params") or {}
         st.session_state.pop("param_trial", None)
         if mp.get("promoted"):

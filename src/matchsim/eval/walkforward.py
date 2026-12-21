@@ -300,10 +300,12 @@ def run(
     limit: int = 4000,
     since: str | None = None,
     save: bool = True,
+    samples: list[dict] | None = None,
 ) -> dict:
     """Walk-forward degerlendirmeyi calistirir ve istenirse DATA_DIR/model_karsilastirma.json'a yazar."""
-    lambdas._CACHE.clear()
-    samples = collect(conn, limit=limit, since=since)
+    if samples is None:
+        lambdas._CACHE.clear()
+        samples = collect(conn, limit=limit, since=since)
     rep = evaluate(samples)
     rep["date_utc"] = datetime.now(UTC).isoformat(timespec="seconds")
     rep["limit"] = int(limit)
