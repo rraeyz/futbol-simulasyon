@@ -1,10 +1,11 @@
 name: Release
-# pyproject.toml'daki surumun release'i yoksa main'e her push'ta derlenip yayinlanir.
-# Yeni surum: pyproject.toml'da version'i artir ve main'e push et.
+# Yalnızca iki platformun testlerinden sonra, aynı commit için çalışır.
 on:
-  push:
-    branches: [main]
-  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: futbolsim-release
+  cancel-in-progress: false
 
 permissions:
   contents: write
