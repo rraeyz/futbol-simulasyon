@@ -9,6 +9,7 @@ Satirlar kaynak adiyla yazilir (source).
 import sqlite3
 from datetime import UTC, datetime
 
+from matchsim.db import rosters
 from matchsim.features import lineup_editor
 
 PRIORITY = {"sportmonks_pre": 0, "espn": 1, "fbref": 2, "whoscored": 3, "sportmonks": 4}
@@ -103,12 +104,14 @@ def _sync_player_meta(conn: sqlite3.Connection, player_id: int, p: dict) -> None
         )
 
 
-def fill_gaps(conn: sqlite3.Connection, match_id: int, team_id: int, source: str, players: list[dict]) -> int:
+def fill_gaps(
+    conn: sqlite3.Connection, match_id: int, team_id: int, source: str, players: list[dict], found=None
+) -> int:
     """Baska kaynagin yazdigi oyuncu satirlarinda yalnizca bos (NULL) alanlari doldurur."""
     cols = FILLS.get(source, ())
     if not cols:
         return 0
-    found, n = _match(conn, team_id, players), 0
+    found, n = found or _match(conn, team_id, players), 0
     for p in players:
         status, hit = found.get(p["name"].strip(" .-\t"), ("yok", None))
         vals = {c: p.get(c) for c in cols if p.get(c) is not None}
@@ -141,13 +144,14 @@ def store_team(
     (api_id bos; API-Football ayni oyuncuyu getirince bu kayda baglanir). Benzer adli birden fazla aday
     varsa ('belirsiz') oyuncu yazilmaz; 11'den biri boyleyse takimin kadrosu hic yazilmaz.
     """
-    if not needed(conn, match_id, team_id, source):
-        n = fill_gaps(conn, match_id, team_id, source, players)
-        out["bosluk"] = out.get("bosluk", 0) + n
-        return False
     found = _match(conn, team_id, players)
     key = lambda p: p["name"].strip(" .-\t")  # noqa: E731
     starters = [p for p in players if p.get("starter")]
+    keys = [key(p) for p in players]
+    external = [v for p in players if (v := rosters.external_key(source, p)[1]) is not None]
+    if len(set(keys)) != len(keys) or len(set(map(str, external))) != len(external):
+        out["atlanan_kadro"] += 1
+        return False
     if source == "sportmonks":
         # Aynı maçın doğrulanmış kadrosunda birebir ve tekil isim, benzer isimlerden önce gelir.
         known = conn.execute(
@@ -158,6 +162,22 @@ def store_team(
         )
         for name, pid in known:
             found[name.strip(" .-\t")] = ("ok", {"player_id": pid})
+    for player in players:
+        pid = rosters.resolve(conn, source, player)
+        state, hit = found.get(key(player), ("yok", None))
+        if pid == -1:
+            found[key(player)] = ("belirsiz", None)
+        elif pid is not None:
+            found[key(player)] = ("ok", {"player_id": pid})
+        elif state == "ok" and not rosters.compatible(conn, source, player, hit["player_id"]):
+            found[key(player)] = ("yok", None)
+    if not needed(conn, match_id, team_id, source):
+        known = [found.get(key(p), ("yok", None)) for p in starters]
+        if len(known) == 11 and all(state == "ok" for state, _ in known):
+            rosters.observe(conn, match_id, team_id, source, [x["player_id"] for _, x in known])
+        n = fill_gaps(conn, match_id, team_id, source, players, found)
+        out["bosluk"] = out.get("bosluk", 0) + n
+        return False
     unsure = [p["name"] for p in starters if found.get(key(p), ("yok", None))[0] == "belirsiz"]
     if len(starters) != 11 or unsure:
         out["eslesmeyen_oyuncu"] += unsure
@@ -166,15 +186,6 @@ def store_team(
     ids: dict[str, int] = {}
     for p in players:
         sm_id = p.get("sportmonks_id")
-        if sm_id is not None:
-            sm_row = conn.execute(
-                "SELECT id FROM players WHERE sportmonks_id = ? LIMIT 1", (int(sm_id),)
-            ).fetchone()
-            if sm_row is not None:
-                pid = int(sm_row[0])
-                ids[key(p)] = pid
-                _sync_player_meta(conn, pid, p)
-                continue
         status, hit = found.get(key(p), ("yok", None))
         if status == "ok":
             ids[key(p)] = hit["player_id"]
@@ -189,6 +200,17 @@ def store_team(
     if len({ids.get(key(p)) for p in starters} - {None}) != 11:  # iki ad ayni oyuncuya baglandi
         out["atlanan_kadro"] += 1
         return False
+    starter_ids = [ids[key(p)] for p in starters]
+    if conn.execute(
+        "SELECT 1 FROM lineups WHERE match_id=? AND team_id<>? AND player_id IN (" + ",".join("?" * 11) + ")",
+        (match_id, team_id, *starter_ids),
+    ).fetchone():
+        out["atlanan_kadro"] += 1
+        return False
+    for p in players:
+        if key(p) in ids:
+            rosters.bind(conn, source, p, ids[key(p)])
+    rosters.observe(conn, match_id, team_id, source, starter_ids)
     for table in ("lineups", "player_match_stats"):  # daha az oncelikli yedegin satirlari
         conn.execute(
             f"DELETE FROM {table} WHERE match_id = ? AND team_id = ? AND source IN {SQL}", (match_id, team_id)

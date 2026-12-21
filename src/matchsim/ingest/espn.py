@@ -159,8 +159,10 @@ def _date_range(today: date, league: int, cfg: dict) -> tuple[date, date]:
     if window in fixed_days:
         return today - timedelta(days=fixed_days[window]), today
     past = (
-        7 if window == "Son 7 gün + gelecek fikstür"
-        else 30 if window == "Son 30 gün + gelecek fikstür"
+        7
+        if window == "Son 7 gün + gelecek fikstür"
+        else 30
+        if window == "Son 30 gün + gelecek fikstür"
         else int(cfg.get("past_days", 30))
     )
     future = (
@@ -220,6 +222,7 @@ def _player(p: dict) -> dict:
     s = _stats(p)
     return {
         "name": p["athlete"]["displayName"],
+        "external_id": p["athlete"].get("id"),
         "starter": bool(p.get("starter")),
         "position": position((p.get("position") or {}).get("abbreviation")),
         "number": p.get("jersey"),

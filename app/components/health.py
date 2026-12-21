@@ -8,7 +8,7 @@ import streamlit as st
 import ui
 
 from matchsim import config
-from matchsim.db import snapshots
+from matchsim.db import prematch, rosters, snapshots
 
 
 def render(conn):
@@ -43,6 +43,25 @@ def render(conn):
                 width="stretch",
                 hide_index=True,
             )
+        if st.button("Resmî 11 ve kilitli tahmini doğrula", key="verify_prematch"):
+            audit = prematch.audit(conn)
+            if audit:
+                st.caption(
+                    "Son 100 kadro · Maç sonu karşılaştırması aynı sağlayıcının tam 11 kayıtlarını kullanır."
+                )
+                st.dataframe(pd.DataFrame(audit), hide_index=True, width="stretch")
+            else:
+                st.info("Maçtan önce alınmış tam 11 henüz bulunamadı.")
+        if st.button("Kaynak uyumunu karşılaştır", key="source_agreement"):
+            evidence = rosters.agreement(conn)
+            if evidence:
+                st.caption(
+                    "Puan, diğer kaynaklardaki aynı maç ve takımın ilk 11’i ile ortak oyuncu oranıdır. "
+                    "Düşük uyum kimlik farkından veya son dakika değişikliğinden de kaynaklanabilir."
+                )
+                st.dataframe(pd.DataFrame(evidence), hide_index=True, width="stretch")
+            else:
+                st.info("Henüz birden çok sağlayıcıdan tam 11 alınmış ortak maç yok.")
         if st.button("Veri tutarlılığını tara", key="scan_data"):
             with st.spinner("Kulüpler ve kadrolar taranıyor…"):
                 issues = [

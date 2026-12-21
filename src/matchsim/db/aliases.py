@@ -793,6 +793,14 @@ def _best_display_name(members: list[sqlite3.Row]) -> str:
 def _merge_player_group(conn: sqlite3.Connection, members: list[sqlite3.Row], pms_cols: list[str]) -> int:
     if len(members) < 2:
         return 0
+    group_ids = [r["id"] for r in members]
+    if conn.execute(
+        "SELECT provider FROM external_players WHERE player_id IN ("
+        + ",".join("?" * len(group_ids))
+        + ") GROUP BY provider HAVING count(DISTINCT external_id)>1",
+        group_ids,
+    ).fetchone():
+        return 0
     members_sorted = sorted(
         members,
         key=lambda r: (
@@ -859,6 +867,9 @@ def _merge_player_group(conn: sqlite3.Connection, members: list[sqlite3.Row], pm
                 f"UPDATE OR IGNORE {table} SET player_id = ? WHERE player_id = ?", (keep_id, drop_id)
             )
             conn.execute(f"DELETE FROM {table} WHERE player_id = ?", (drop_id,))
+        conn.execute(
+            "UPDATE OR IGNORE external_players SET player_id=? WHERE player_id=?", (keep_id, drop_id)
+        )
         conn.execute("DELETE FROM players WHERE id = ?", (drop_id,))
         merged += 1
     return merged

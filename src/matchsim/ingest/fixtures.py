@@ -124,13 +124,25 @@ def _adopt(conn: sqlite3.Connection, p: dict, team_id: int) -> None:
 
 def store_lineups(conn: sqlite3.Connection, match_id: int, lineups: list) -> int:
     """Resmi 11 + yedekler. Donen: kaydedilen oyuncu sayisi. Ayni macin ESPN yedek kadrosunun yerini alir."""
-    from matchsim.db import prematch
+    from matchsim.db import prematch, rosters
 
     n, fetched = 0, now_utc()
     for side in lineups:
         team_id = aliases.lookup(conn, "api_football", side["team"]["id"])
         starters = {i["player"].get("id") for i in side.get("startXI") or []} - {None}
-        if team_id is None or not starters:
+        if team_id is None or not starters or len(starters) > 11 or len(starters) != len(side["startXI"]):
+            continue
+        if not conn.execute(
+            "SELECT 1 FROM matches WHERE id=? AND ? IN (home_team_id,away_team_id)", (match_id, team_id)
+        ).fetchone():
+            continue
+        if conn.execute(
+            "SELECT 1 FROM lineups l JOIN players p ON p.id=l.player_id "
+            "WHERE l.match_id=? AND l.team_id<>? AND p.api_id IN ("
+            + ",".join("?" * len(starters))
+            + ")",
+            (match_id, team_id, *starters),
+        ).fetchone():
             continue
         existing = conn.execute(
             "SELECT count(*) FROM lineups WHERE match_id=? AND team_id=? AND is_starter=1",
@@ -143,11 +155,11 @@ def store_lineups(conn: sqlite3.Connection, match_id: int, lineups: list) -> int
         for starter, key in ((1, "startXI"), (0, "substitutes")):
             for item in side.get(key) or []:
                 p = item["player"]
-                if p.get("id") is None:
+                if p.get("id") is None or (not starter and p["id"] in starters):
                     continue
                 pid = _player(conn, p, team_id, p.get("pos"))
                 conn.execute(
-                    "INSERT OR REPLACE INTO lineups (match_id, team_id, player_id, is_starter, position,"
+                    "INSERT OR IGNORE INTO lineups (match_id, team_id, player_id, is_starter, position,"
                     " source, fetched_at_utc, grid, number, formation)"
                     " VALUES (?, ?, ?, ?, ?, 'api_football', ?, ?, ?, ?)",
                     (
@@ -163,6 +175,15 @@ def store_lineups(conn: sqlite3.Connection, match_id: int, lineups: list) -> int
                     ),
                 )
                 n += 1
+        ids = [
+            r[0]
+            for r in conn.execute(
+                "SELECT player_id FROM lineups WHERE match_id=? AND team_id=? "
+                "AND is_starter=1 AND source='api_football'",
+                (match_id, team_id),
+            )
+        ]
+        rosters.observe(conn, match_id, team_id, "api_football", ids)
         prematch.capture(conn, match_id, team_id, "api_football")
     conn.commit()
     return n

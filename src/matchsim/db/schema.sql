@@ -296,3 +296,24 @@ CREATE TABLE IF NOT EXISTS regulation_scores (
     home INTEGER NOT NULL CHECK(home>=0),
     away INTEGER NOT NULL CHECK(away>=0)
 );
+
+CREATE TABLE IF NOT EXISTS external_players (
+    provider TEXT NOT NULL, external_id TEXT NOT NULL,
+    player_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    PRIMARY KEY(provider,external_id), UNIQUE(provider,player_id)
+);
+CREATE TABLE IF NOT EXISTS lineup_reports (
+    match_id INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+    team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+    source TEXT NOT NULL, observed TEXT NOT NULL, starters TEXT NOT NULL,
+    PRIMARY KEY(match_id,team_id,source)
+);
+CREATE TABLE IF NOT EXISTS model_revision (id INTEGER PRIMARY KEY, rev INTEGER NOT NULL);
+INSERT OR IGNORE INTO model_revision VALUES(1,0);
+CREATE TRIGGER IF NOT EXISTS revise_results AFTER UPDATE OF home_goals,away_goals,kickoff_utc,
+    home_xg,away_xg,home_sot,away_sot,neutral,home_team_id,away_team_id,competition,xg_source ON matches
+    BEGIN UPDATE model_revision SET rev=rev+1 WHERE id=1; END;
+CREATE TRIGGER IF NOT EXISTS revise_inserts AFTER INSERT ON matches WHEN NEW.home_goals IS NOT NULL
+    BEGIN UPDATE model_revision SET rev=rev+1 WHERE id=1; END;
+CREATE TRIGGER IF NOT EXISTS revise_deletes AFTER DELETE ON matches WHEN OLD.home_goals IS NOT NULL
+    BEGIN UPDATE model_revision SET rev=rev+1 WHERE id=1; END;
