@@ -160,3 +160,19 @@ def test_results_stamp_recounts_only_after_a_write(tmp_path):
     b.execute(add + " VALUES (1, '2026-01-15T18:00:00+00:00', 1, 2, 0, 0)")  # baska baglantidan
     b.commit()
     assert lambdas._results_stamp(a) == (3, "2026-01-15T18:00:00+00:00")
+
+
+def test_corrected_score_changes_cached_model(conn, monkeypatch):
+    from matchsim.model import lambdas
+
+    conn.execute("INSERT INTO teams(id,name) VALUES(1,'A'),(2,'B')")
+    conn.execute(
+        "INSERT INTO matches(kickoff_utc,home_team_id,away_team_id,home_goals,away_goals)"
+        " VALUES ('2026-01-10',1,2,2,0)"
+    )
+    monkeypatch.setattr(
+        lambdas, "_elo_state", lambda c, day: c.execute("SELECT home_goals FROM matches").fetchone()[0]
+    )
+    assert lambdas._cached(conn, "elo", "2026-01-11") == 2
+    conn.execute("UPDATE matches SET home_goals=3")
+    assert lambdas._cached(conn, "elo", "2026-01-11") == 3

@@ -15,7 +15,7 @@ from matchsim import config
 from matchsim.features.data_tier import team_tier
 from matchsim.model import dixon_coles, elo, league_params
 
-MODEL_VERSION = "0.20.0"
+MODEL_VERSION = "0.21.0"
 SEASONS_BACK = 3
 MIN_TEAM_MATCHES = 10
 STALE_DAYS = 120
@@ -76,13 +76,14 @@ _STAMP: dict[int, tuple] = {}
 
 
 def _results_stamp(conn) -> tuple:
-    """Bitmis mac sayisi ve son tarih; yalniz veritabanina yazilinca yeniden sayilir (sayim ~10 ms)."""
-    version = (conn.execute("PRAGMA data_version").fetchone()[0], conn.total_changes)
+    """Maç kaydı veya düzeltmesi olduğunda tetikleyicinin artırdığı sürüm."""
+    version = conn.execute("SELECT rev FROM model_revision WHERE id=1").fetchone()[0]
     hit = _STAMP.get(id(conn))
     if hit and hit[0] is conn and hit[1] == version:  # baglanti nesnesi de tutulur: id yeniden kullanilabilir
         return hit[2]
-    sql = "SELECT count(*), max(kickoff_utc) FROM matches WHERE home_goals IS NOT NULL"
-    n = tuple(conn.execute(sql).fetchone())
+    n = tuple(
+        conn.execute("SELECT count(*), max(kickoff_utc) FROM matches WHERE home_goals IS NOT NULL").fetchone()
+    )
     if len(_STAMP) > 32:
         _STAMP.clear()
     _STAMP[id(conn)] = (conn, version, n)
@@ -91,17 +92,24 @@ def _results_stamp(conn) -> tuple:
 
 def _cached(conn, name: str, *args):
     """Veritabani degisince (yeni sonuc) gecersiz olan model onbellegi."""
-    n = _results_stamp(conn)
-    extra = (league_params.signature(),) if name == "league" else ()
-    key = (name, n[0], n[1], *extra, *args)
+    n = conn.execute("SELECT rev FROM model_revision WHERE id=1").fetchone()[0]
+    learned = config.DATA_DIR / "ogrenilen_parametreler.yaml"
+    try:
+        version = learned.stat().st_mtime_ns
+    except FileNotFoundError:
+        version = None
+    extra = (league_params.signature(), str(learned), version) if name == "league" else ()
+    key = (name, conn, n, *extra, *args)
     if key not in _CACHE:
         if len(_CACHE) > 256:
             _CACHE.clear()
-        _CACHE[key] = {
+        result = {
             "league": _league_model,
             "league_elo": _league_elo_state,
             "elo": _elo_state,
         }[name](conn, *args)
+        _CACHE[key] = result
+        return result
     return _CACHE[key]
 
 

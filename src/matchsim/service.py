@@ -9,13 +9,20 @@ from datetime import UTC, datetime, timedelta
 import numpy as np
 
 from matchsim import config
-from matchsim.db import aliases, repo
+from matchsim.db import aliases, simulations
+from matchsim.db.simulations import delete as delete
+from matchsim.db.simulations import history as history
+from matchsim.db.simulations import load as load
 from matchsim.eval import calibration, review
 from matchsim.features.typical_xi import lineup_for
 from matchsim.model import lineup_adjust, market_blend
 from matchsim.model.dixon_coles import tau
 from matchsim.model.lambdas import Prediction, predict
 from matchsim.sim import analytic, montecarlo
+from matchsim.sim.analysis import _jsonable, prediction_matrix
+from matchsim.sim.analysis import analyse as analyse
+from matchsim.sim.analysis import prob_ranges as prob_ranges
+from matchsim.sim.analysis import scenario as scenario
 
 MATCH_TYPES = {"league": "Lig maçı", "cup": "Kupa (tek maç, eleme)", "neutral": "Tarafsız saha"}
 
@@ -183,65 +190,6 @@ def lineup_explanation(conn: sqlite3.Connection, res: dict) -> dict[str, dict]:
     }
 
 
-def _jsonable(x):
-    if isinstance(x, dict):
-        return {str(k): _jsonable(v) for k, v in x.items()}
-    if isinstance(x, list | tuple):
-        return [_jsonable(v) for v in x]
-    if isinstance(x, np.ndarray):
-        return [float(v) for v in x]
-    if isinstance(x, np.floating | np.integer):
-        return x.item()
-    return x
-
-
-def prediction_matrix(p: Prediction):
-    sd_h, sd_a = analytic.tier_lambda_sd(p.tiers, p.method)
-    matrix = analytic.score_matrix_uncertain(p.lambda_home, p.lambda_away, p.rho, sd_h, sd_a)
-    return calibration.apply(matrix), sd_h, sd_a
-
-
-def analyse(p: Prediction, match_type: str) -> dict:
-    """Analitik sonuc (aninda): kademe belirsizligi entegre skor matrisi, tum pazarlar, IY/MS, eleme."""
-    m, sd_h, sd_a = prediction_matrix(p)
-    out = {
-        "markets": analytic.markets(m),
-        "ht_ft": analytic.ht_ft(p.lambda_home, p.lambda_away),
-        "matrix": m.tolist(),
-        "lambda_sd": [round(sd_h, 3), round(sd_a, 3)],
-    }
-    if match_type == "cup":
-        cfg = config.settings()["simulation"]
-        out["knockout"] = montecarlo.knockout_single(p.lambda_home, p.lambda_away, 20_000, cfg["seed"])
-    return out
-
-
-def prob_ranges(res: dict, n: int = 200) -> dict[str, tuple[float, float]]:
-    """%80 olasilik araliklari: vektorize log-normal lambda orneklemesi (~30x hizli)."""
-    sd_h, sd_a = analytic.tier_lambda_sd(res.get("tiers"), res.get("method", ""))
-    rng = np.random.default_rng(res["seed"])
-    lh = res["lambda_home"] * rng.lognormal(-sd_h * sd_h / 2, sd_h, n)
-    la = res["lambda_away"] * rng.lognormal(-sd_a * sd_a / 2, sd_a, n)
-    mats = analytic.score_matrices_batch(lh, la, res["rho"])
-    cal = calibration.status()
-    if cal and cal.get("active") and cal.get("a", 1.0) != 1.0:
-        mats = np.stack([calibration.power(m, cal["a"]) for m in mats])
-    x, y = np.meshgrid(analytic.GOALS, analytic.GOALS, indexing="ij")
-    masks = {
-        "1": x > y,
-        "X": x == y,
-        "2": x < y,
-        "ust25": x + y > 2,
-        "kg": (x > 0) & (y > 0),
-        "dc12": x != y,
-    }
-    out = {}
-    for k, mask in masks.items():
-        v = mats[:, mask].sum(axis=1)
-        out[k] = (float(np.percentile(v, 10)), float(np.percentile(v, 90)))
-    return out
-
-
 PRECOMPUTE_LEAGUES = [203, 39, 140, 135, 78, 61]  # Super Lig + buyuk 5 lig
 PRECOMPUTE_CUPS = [2, 3, 848]  # SL, AL, KL
 
@@ -329,25 +277,6 @@ def team_form(conn: sqlite3.Connection, team_id: int, before: str, n: int = 5) -
     return out
 
 
-def scenario(res: dict, att_h: float, def_h: float, att_a: float, def_a: float) -> dict:
-    """Kullanici senaryosu: hucum/savunma gucu yuzde degisimi (orn. eksik golcu, yorgunluk). Kaydedilmez.
-
-    Ev hucumu +%10 -> ev lambdasi x1,10; ev savunmasi +%10 -> deplasman lambdasi /1,10.
-    """
-    lh = res["lambda_home"] * (1 + att_h) / (1 + def_a)
-    la = res["lambda_away"] * (1 + att_a) / (1 + def_h)
-    p = Prediction(lh, la, res["rho"], res["method"], res["tiers"])
-    result = res | _jsonable(analyse(p, res["match_type"]))
-    result.pop("preview", None)
-    return result | {
-        "lambda_home": lh,
-        "lambda_away": la,
-        "scenario": True,
-        "mc": None,
-        "changes": [att_h, def_h, att_a, def_a],
-    }
-
-
 def _match_fingerprint(
     conn: sqlite3.Connection,
     match_id: int | None,
@@ -421,47 +350,7 @@ def run(
     }
     res = _jsonable(res)
     if save:
-
-        def _save_simulation():
-            existing = (
-                conn.execute(
-                    "SELECT id, fingerprint FROM simulations WHERE match_id = ? AND retrospective = ?"
-                    " ORDER BY id DESC LIMIT 1",
-                    (match_id, retrospective),
-                ).fetchone()
-                if match_id is not None
-                else None
-            )
-            if existing is not None and existing["fingerprint"] == fp:
-                res["id"] = existing["id"]
-                res["updated_existing"] = True
-                conn.execute(
-                    "UPDATE simulations SET created_at_utc = ?, result_json = ?, fingerprint = ?"
-                    " WHERE id = ?",
-                    (res["created_at_utc"], json.dumps(res), fp, existing["id"]),
-                )
-            else:
-                res["id"] = conn.execute(
-                    "INSERT INTO simulations (created_at_utc, home_team_id, away_team_id, match_id,"
-                    " kickoff_utc, match_type, result_json, retrospective, fingerprint)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        res["created_at_utc"],
-                        home_id,
-                        away_id,
-                        match_id,
-                        kickoff_utc,
-                        match_type,
-                        json.dumps(res),
-                        retrospective,
-                        fp,
-                    ),
-                ).lastrowid
-                conn.execute(
-                    "UPDATE simulations SET result_json = ? WHERE id = ?", (json.dumps(res), res["id"])
-                )
-
-        repo.write_retry(conn, _save_simulation)
+        simulations.store(conn, res)
     return res
 
 
@@ -500,22 +389,32 @@ def monte_carlo(conn, res: dict, progress=None) -> dict:
         as_pairs = {s: [tuple(x) for x in v] for s, v in lu["xi"].items()}
         bench = {s: [tuple(x) for x in v] for s, v in lu.get("bench", {}).items()}
         eff.subs = lineup_adjust.sub_multipliers(values, as_pairs, bench)
-    hs, as_ = [], []
+    counts = np.zeros((11, 11), dtype=np.int64)
+    x, y = np.indices(counts.shape)
+    correction = tau(
+        x,
+        y,
+        np.full(counts.shape, float(res["lambda_home"])),
+        np.full(counts.shape, float(res["lambda_away"])),
+        res["rho"],
+    )
+    traces = []
     for i, n, (hg, ag) in montecarlo.chunks(
         res["lambda_home"], res["lambda_away"], cfg["n_match"], res["seed"], eff
     ):
-        hs.append(hg)
-        as_.append(ag)
+        part = montecarlo.score_counts(hg, ag)
+        counts += part
+        m = part * correction
+        q = calibration.apply(m / m.sum())
+        traces.append([np.tril(q, -1).sum(), np.trace(q), np.triu(q, 1).sum()])
         if progress:
             progress(i / n)
-    hg, ag = np.concatenate(hs), np.concatenate(as_)
-    m = montecarlo.to_matrix(hg, ag)
-    # Dixon-Coles dusuk skor duzeltmesi (rho) dakika simulasyonunda yok: skorlar tau ile agirliklandirilir;
-    # etkiler kapaliyken sonuc analitik matrisle birebir ortusur.
-    x, y = np.indices(m.shape)
-    m *= tau(x, y, np.full(m.shape, res["lambda_home"]), np.full(m.shape, res["lambda_away"]), res["rho"])
+    m = counts / counts.sum() * correction
     k = analytic.markets(calibration.apply(m / m.sum()))
-    res["mc"] = _jsonable({"n": len(hg), "markets": k, "effects": eff.__dict__})
+    info = montecarlo.convergence(traces)
+    res["mc"] = _jsonable(
+        {"n": int(counts.sum()), "markets": k, "effects": eff.__dict__, "convergence": info}
+    )
     if res.get("id") and not res.get("scenario"):
         conn.execute("UPDATE simulations SET result_json = ? WHERE id = ?", (json.dumps(res), res["id"]))
         conn.commit()
@@ -537,23 +436,6 @@ def write_preview(conn, res: dict) -> dict:
         conn.execute("UPDATE simulations SET result_json = ? WHERE id = ?", (json.dumps(res), res["id"]))
         conn.commit()
     return res
-
-
-def history(conn, limit: int = 50, offset: int = 0) -> list[dict]:
-    rows = conn.execute(
-        "SELECT id, result_json FROM simulations ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset)
-    ).fetchall()
-    return [json.loads(r["result_json"]) | {"id": r["id"]} for r in rows]
-
-
-def load(conn, sim_id: int) -> dict | None:
-    row = conn.execute("SELECT result_json FROM simulations WHERE id = ?", (sim_id,)).fetchone()
-    return json.loads(row[0]) | {"id": sim_id} if row else None
-
-
-def delete(conn, sim_id: int) -> None:
-    conn.execute("DELETE FROM simulations WHERE id = ?", (sim_id,))
-    conn.commit()
 
 
 def match_review(conn, res: dict) -> dict | None:

@@ -88,10 +88,30 @@ def _play(lh, la, n, rng, effects, minutes, cfg):
     return hg, ag
 
 
-def to_matrix(hg: np.ndarray, ag: np.ndarray, max_goals: int = 10) -> np.ndarray:
+def score_counts(hg: np.ndarray, ag: np.ndarray, max_goals: int = 10) -> np.ndarray:
     size = max_goals + 1
     index = np.minimum(hg, max_goals).astype(np.intp) * size + np.minimum(ag, max_goals)
-    return np.bincount(index, minlength=size * size).reshape(size, size) / len(hg)
+    return np.bincount(index, minlength=size * size).reshape(size, size)
+
+
+def to_matrix(hg: np.ndarray, ag: np.ndarray, max_goals: int = 10) -> np.ndarray:
+    return score_counts(hg, ag, max_goals) / len(hg)
+
+
+def convergence(parts, tolerance=0.01):
+    """Bağımsız partilerin ortalamasının yaklaşık %95 hata payı, en geniş 1-X-2 aralığı."""
+    from scipy.special import stdtrit
+
+    n = len(parts)
+    width = None
+    if n >= 3:
+        width = float(stdtrit(n - 1, 0.975) * np.std(parts, axis=0, ddof=1).max() / np.sqrt(n))
+    return {
+        "batches": n,
+        "half_width": width,
+        "target": tolerance,
+        "stable": width is not None and width <= tolerance,
+    }
 
 
 def chunks(lh, la, n, seed, effects=DEFAULT, parts=10):

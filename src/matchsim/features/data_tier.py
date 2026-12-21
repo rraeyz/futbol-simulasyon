@@ -16,8 +16,8 @@ def team_tier(conn: sqlite3.Connection, team_id: int, before_utc: str) -> tuple[
     stats = conn.execute(
         "SELECT count(DISTINCT s.match_id) n, count(s.xg) nxg FROM player_match_stats s"
         " JOIN players p ON p.id = s.player_id JOIN matches m ON m.id = s.match_id"
-        " WHERE coalesce(s.team_id, p.team_id) = ? AND m.kickoff_utc < ?",  # o macta oynadigi takim
-        (team_id, before_utc),
+        " WHERE (s.team_id=? OR (s.team_id IS NULL AND p.team_id=?)) AND m.kickoff_utc < ?",
+        (team_id, team_id, before_utc),
     ).fetchone()
     if stats["n"] >= MIN_STAT_MATCHES:
         return ("A" if stats["nxg"] else "B"), f"{stats['n']} maçta oyuncu istatistiği"
