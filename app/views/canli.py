@@ -137,16 +137,29 @@ def _render_live_result(res: dict, key_suffix: str = "main") -> None:
     snaps = live.snapshots(conn, res["match_id"]) if res.get("match_id") else []
     if len(snaps) >= 2:
         st.markdown("**Maç boyunca olasılık değişimi**")
-        sdf = pd.DataFrame(snaps)
+        view = st.segmented_control(
+            "Gösterge",
+            ["Maç sonucu", "Goller"],
+            default="Maç sonucu",
+            key=f"live_plot_{key_suffix}_{res['match_id']}",
+        )
+        names = (
+            {"p_over25": "2,5 Üst", "p_btts": "KG Var"}
+            if view == "Goller"
+            else {"p_home": res["home"]["name"], "p_draw": "Beraberlik", "p_away": res["away"]["name"]}
+        )
+        sdf = pd.DataFrame(snaps).sort_values(["minute", "captured_at_utc"])
+        sdf["Skor"] = sdf.home_goals.astype(str) + " – " + sdf.away_goals.astype(str)
+        sdf["Kırmızı kart"] = sdf.home_red.astype(str) + " – " + sdf.away_red.astype(str)
         melted = sdf.melt(
-            id_vars=["minute"],
-            value_vars=["p_home", "p_draw", "p_away"],
+            id_vars=["minute", "Skor", "Kırmızı kart"],
+            value_vars=list(names),
             var_name="Sonuç",
             value_name="Olasılık",
         )
-        melted["Sonuç"] = melted["Sonuç"].map(
-            {"p_home": res["home"]["name"], "p_draw": "Beraberlik", "p_away": res["away"]["name"]}
-        )
+        melted["Sonuç"] = melted["Sonuç"].map(names)
+        changes = [f"{name} {(sdf[k].iloc[-1] - sdf[k].iloc[0]) * 100:+.1f}" for k, name in names.items()]
+        st.caption("İlk kayıttan beri değişim (puan)  ·  " + "  ·  ".join(changes))
         chart = (
             alt.Chart(melted)
             .mark_line(point=True)
@@ -155,8 +168,20 @@ def _render_live_result(res: dict, key_suffix: str = "main") -> None:
                     "minute:Q", title="Dakika", scale=alt.Scale(domain=[0, max(90, int(sdf["minute"].max()))])
                 ),
                 y=alt.Y("Olasılık:Q", axis=alt.Axis(format="%"), scale=alt.Scale(domain=[0, 1])),
-                color=alt.Color("Sonuç:N", legend=alt.Legend(orient="top")),
-                tooltip=["minute", "Sonuç", alt.Tooltip("Olasılık:Q", format=".1%")],
+                color=alt.Color(
+                    "Sonuç:N",
+                    legend=alt.Legend(orient="top"),
+                    scale=alt.Scale(
+                        domain=list(names.values()), range=["#13b890", "#e6a438", "#538cff"][: len(names)]
+                    ),
+                ),
+                tooltip=[
+                    alt.Tooltip("minute:Q", title="Dakika"),
+                    "Skor",
+                    "Kırmızı kart",
+                    "Sonuç",
+                    alt.Tooltip("Olasılık:Q", format=".1%"),
+                ],
             )
             .properties(
                 height=240,

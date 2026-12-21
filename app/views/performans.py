@@ -368,6 +368,7 @@ with tab_summary:
 # --- Sekme 2: Otomatik Ogrenme ve Katmanlar ----------------------------------------------------
 with tab_learn:
     learning.panel(conn, sl_rep, done)
+    learning.league_panel(conn)
     st.subheader("Etkin katmanlar")
     olcum_lu = lc.get("olcum") or {}
     rps_lu_t = olcum_lu.get("rps_temel_rating") or olcum_lu.get("rps_temel")

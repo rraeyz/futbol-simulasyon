@@ -98,3 +98,74 @@ def panel(conn, report, done):
             st.dataframe(df, hide_index=True, width="stretch")
         else:
             st.info("Henüz iki aşamada da tahmini bulunan tamamlanmış maç yok.")
+
+
+def league_panel(conn):
+    from matchsim.eval import league_lab
+
+    with st.expander("Lig laboratuvarı · Dixon-Coles, form ve Elo", icon=":material/experiment:"):
+        st.caption(
+            "Her hafta yalnızca eski maçlarla yeniden hesaplanır. Son üçte birlik dönem test için ayrılır. "
+            "Sonuçlar canlı modele aktarılmaz."
+        )
+        choices = {
+            row[0]: row[1] or str(row[0])
+            for row in conn.execute(
+                "SELECT m.competition,l.name FROM matches m LEFT JOIN leagues l ON l.id=m.competition"
+                " WHERE m.status='FT' AND m.competition IS NOT NULL AND m.home_goals IS NOT NULL"
+                " GROUP BY m.competition HAVING count(*)>=200 ORDER BY m.competition=203 DESC,l.name"
+            )
+        }
+        if not choices:
+            st.info("Bir ligde en az 200 normal süre sonucu gerekli.")
+            return
+        cid = st.selectbox("İncelenecek lig", list(choices), format_func=choices.get, key="lab_league")
+        if st.button("12 modeli karşılaştır", key="run_lab"):
+            with st.spinner("Haftalık takım güçleri hesaplanıyor…"):
+                st.session_state["league_report"] = (cid, league_lab.evaluate(conn, cid, 480))
+        selected, report = st.session_state.get("league_report", (None, None))
+        if selected != cid:
+            return
+        if not report:
+            st.info("Karşılaştırılabilecek ortak maç sayısı yetersiz.")
+            return
+        st.write(
+            f"**{report['choice']}** · Elo payı {ui.pct(report['elo'])} · "
+            f"{report['validation']} doğrulama ve {report['n']} test maçı"
+        )
+        st.caption(
+            f"{report['first']} – {report['last']} · Güncel gol ve üstünlük katsayıları sabit tutuldu. "
+            "Deney, takım modelini inceler. Piyasa, kadro ve bağlam katmanları hariçtir."
+        )
+        c1, c2, c3 = st.columns(3)
+        c1.html(ui.stat_card("Temel RPS", ui.fmt_num(report["baseline"], 5)))
+        c2.html(ui.stat_card("Aday RPS", ui.fmt_num(report["candidate"], 5)))
+        lo, hi = report["interval"]
+        c3.html(ui.stat_card("Aday isabeti", ui.pct(report["hit_rate"]), f"{ui.pct(lo)} – {ui.pct(hi)}"))
+        st.caption(
+            "İsabet aralığı Jeffreys önseliyle %95 Bayesçi güvenilir aralıktır. "
+            "Maç isabetlerinin bağımsız olduğu varsayılır."
+        )
+        st.info(report["check"]["reason"])
+        st.markdown("**Bileşenlerin etkisi**")
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {"Deney": name, "RPS": v, "Adaya göre fark": v - report["candidate"]}
+                    for name, v in report["components"].items()
+                ]
+            ),
+            width="stretch",
+            hide_index=True,
+        )
+        st.caption(
+            "Temel günlük sönüm 0,002. Uzun dönem 0,001, kısa dönem 0,004 kullanır. "
+            "İki dönem modeli yakın formun %30’unu uzun dönem gücüyle harmanlar."
+        )
+        st.dataframe(
+            pd.DataFrame(report["grid"])
+            .rename(columns={"model": "Form", "elo": "Elo payı", "rps": "Doğrulama RPS"})
+            .sort_values("Doğrulama RPS"),
+            hide_index=True,
+            width="stretch",
+        )

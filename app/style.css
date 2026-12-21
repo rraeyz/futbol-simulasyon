@@ -55,4 +55,31 @@
 .fs-line{display:flex;gap:3px;border-radius:6px;overflow:hidden}
 .fs-line i{height:6px;background:#46dbaf}.fs-line i:nth-child(2){background:#b7c7dc}.fs-line i:last-child{background:#649aff}
 @media(max-width:540px){.fs-duel .ms-badge{font-size:.66rem;white-space:normal}.fs-board .fs-eyebrow{font-size:.7rem}}
+.fs-compare{border-radius:16px;background:#8195b00e;padding:clamp(12px,2vw,24px);border:1px solid #8092ac32}
+.fs-compare header,.fs-compare section{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:center}
+.fs-compare header strong{font-size:1.13rem;overflow-wrap:anywhere}
+.fs-compare header strong:last-child,.fs-compare b:last-child{text-align:right}
+.fs-compare span{font-size:.86rem;opacity:.8}
+.fs-compare section{margin-top:13px;font-size:.95rem}
+.fs-compare footer{position:relative;margin:5px 0;height:5px;background:#8195b01a;border-radius:4px}
+.fs-compare i{position:absolute;height:5px;right:50%;background:#12b488;border-radius:4px}
+.fs-compare i+i{left:50%;background:#518aff}
+[class*="st-key-pitchboard_"] {
+    padding:16px 8px;border-radius:16px;box-shadow:inset 0 0 0 1px #93f4c740;
+    background:radial-gradient(circle at center,transparent 36px,#c1f8d64a 37px,transparent 39px),
+    linear-gradient(transparent 49.6%,#d1fae544 50%,transparent 50.4%),
+    repeating-linear-gradient(#146448 0 34px,#155e45 34px 68px);
+}
+[class*="st-key-pitchboard_"] [data-testid="stHorizontalBlock"]{flex-wrap:nowrap!important;gap:4px;justify-content:center}
+[class*="st-key-pitchboard_"] [data-testid="stColumn"]{min-width:0!important;flex:1 1 0%!important;max-width:138px}
+[class*="st-key-pitchboard_"] button{min-width:0!important;padding:4px!important;border-radius:12px!important;overflow:hidden}
+[class*="st-key-pitchboard_"] button div{min-width:0}
+[class*="st-key-pitchboard_"] button p{font-size:clamp(.66rem,1vw,.85rem);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fs-impact{padding:10px 16px 14px;border:1px solid #8195b033;border-radius:16px;font-variant-numeric:tabular-nums}
+.fs-impact section{margin:8px 0;font-size:.88rem}
+.fs-impact b{float:right}
+.fs-impact section div{height:7px;position:relative;margin:6px 0;background:linear-gradient(90deg,#8195b01a 49.8%,#8195b099 50%,#8195b01a 50.2%);border-radius:8px}
+.fs-impact i{position:absolute;height:100%;border-radius:8px}
+.fs-impact .gain{left:50%;background:#12b488}
+.fs-impact .loss{right:50%;background:#e6a438}
 </style>

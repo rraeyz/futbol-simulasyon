@@ -4,6 +4,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 import ui
+from components import players as player_ui
 
 from matchsim import config, service
 from matchsim.features import lineup_editor as le
@@ -57,7 +58,8 @@ info = service.team_info(conn, team_id)
 
 is_fav = team_id in fav_teams
 c_head1, c_head2 = st.columns([6, 2], vertical_alignment="center")
-c_head1.html(f'<div class="ms-team">{ui.logo(info)}<span>{info["name"]}</span></div>')
+ui.prefetch_teams([info], max_wait=1.5)
+c_head1.html(ui.team_html(info))
 if c_head2.button("⭐ Favoriden çıkar" if is_fav else "☆ Favorilere ekle", key="team_fav_btn"):
     updated = [t for t in fav_teams if t != team_id] if is_fav else [*fav_teams, team_id]
     config.save_local("favorites.teams", updated)
@@ -135,6 +137,7 @@ with tab_form:
         )
 
 with tab_squad:
+    player_ui.seasons(conn, team_id)
     old = st.toggle("Arşivdeki oyuncuları göster", key="team_archive")
     squad = le.squad(conn, team_id, include_former=old)
     if not old:

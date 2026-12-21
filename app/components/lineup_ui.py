@@ -91,6 +91,43 @@ def _paste_box(key: str, team: dict, squad: list[dict], slots: list[dict]) -> No
         st.rerun()
 
 
+def _select_slot(key, index, picks):
+    marker = f"board_{key}"
+    first = st.session_state.pop(marker, None)
+    if first is None:
+        st.session_state[marker] = index
+    elif first != index:
+        updated = picks.copy()
+        updated[first], updated[index] = updated[index], updated[first]
+        st.session_state[f"pending_{key}"] = updated
+
+
+def _board(key, slots, picks, squad):
+    selected = st.session_state.get(f"board_{key}")
+    lines = {}
+    for i, slot in enumerate(slots):
+        lines.setdefault(slot["grid"].split(":")[0], []).append(i)
+    with st.container(key=f"pitchboard_{key}"):
+        for row in reversed(lines.values()):
+            cols = st.columns(len(row))
+            for col, i in zip(cols, row, strict=True):
+                name = squad.get(picks[i], {}).get("name") or ui.pos_label(slots[i]["position"])
+                col.button(
+                    name.split()[-1],
+                    key=f"pitch_{key}_{i}",
+                    help=name,
+                    width="stretch",
+                    type="primary" if i == selected else "secondary",
+                    on_click=_select_slot,
+                    args=(key, i, picks),
+                )
+    if selected is None:
+        st.caption("Yer değiştirmek için sahada iki mevki seç. Yalnızca yer değişimi tahmini etkilemez.")
+    else:
+        name = squad.get(picks[selected], {}).get("name") or "Boş mevki"
+        st.caption(f"{name} seçildi. Başka bir mevki seç veya iptal için tekrar dokun.")
+
+
 def lineup_editor(conn, res: dict, xi: dict, unavailable_fn, open_sim_fn):
     """Dizilis + mevki acilir listeleri + hizli senaryo dugmeleri + tek tik yeniden simulasyon."""
     with st.expander("✏️ Kadroyu düzenle (diziliş, hızlı senaryolar, metinden 11)"):
@@ -147,6 +184,7 @@ def lineup_editor(conn, res: dict, xi: dict, unavailable_fn, open_sim_fn):
                     st.session_state[f"slot_{key}_{i}"] = pid
 
                 cur_state = [st.session_state.get(f"slot_{key}_{i}", defaults[i]) for i in range(len(slots))]
+                _board(key, slots, cur_state, squad_by)
                 q1, q2, q3, q4 = st.columns(4)
                 if q1.button("Forvet yok", key=f"qfw_{key}", help="As forveti yedek forvetle değiştir"):
                     st.session_state[f"pending_{key}"] = _swap_positions(cur_state, slots, squad, ("FW",), 1)

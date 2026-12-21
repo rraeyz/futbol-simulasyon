@@ -718,16 +718,21 @@ def transparency_tab(res: dict):
         with col:
             lam = res[f"lambda_{side}"]
             st.markdown(f"**{res[side]['name']}** — beklenen gol **{lam:.2f}**".replace(".", ","))
-            st.dataframe(
-                pd.DataFrame(
-                    [
-                        {"Katkı": n, "Gol": f"{v:+.2f}".replace(".", ",")}
-                        for n, v in res["contributions"][side]
-                    ]
-                ),
-                hide_index=True,
-                width="stretch",
-            )
+            factors = list(res["contributions"][side])
+            residual = lam - sum(value for _, value in factors)
+            if abs(residual) >= 0.005:
+                factors.append(("Senaryo ve sınır düzeltmeleri", residual))
+            scale = max([abs(v) for _, v in factors] + [0.01])
+            rows = []
+            for name, value in factors:
+                offset = 48 * abs(value) / scale
+                direction = "gain" if value >= 0 else "loss"
+                label = f"{value:+.3f}".replace(".", ",")
+                rows.append(
+                    f"<section><span>{html.escape(name)}</span><b>{label}</b>"
+                    f'<div><i class="{direction}" style="width:{offset:.2f}%"></i></div></section>'
+                )
+            st.html('<div class="fs-impact">' + "".join(rows) + "</div>")
             t, why = res["tiers"][side]
             st.html(f"{ui.badge(t, why)} <span class='ms-muted'>{html.escape(why)}</span>")
     st.markdown(f"Düşük skor düzeltmesi (ρ): {res['rho']:+.3f}".replace(".", ","))
@@ -798,6 +803,14 @@ def dynamic_tab(res: dict):
             st.session_state.update(scenario_key=signature, scenario_mc=res["mc"])
         bar.empty()
     if res.get("mc"):
+        convergence = res["mc"].get("convergence", {})
+        if (error := convergence.get("half_width")) is not None:
+            status = "Hedefe ulaşıldı" if convergence["stable"] else "Örnekleme hatası hedefin üzerinde"
+            msg = (
+                f"{status} · {convergence['batches']} grup · 1X2 için en geniş yaklaşık %95 hata payı "
+                f"±{100 * error:.2f} puan · hedef ±{100 * convergence['target']:.1f} puan"
+            )
+            st.caption(msg.replace(".", ",") + " · Yalnızca simülasyonun örnekleme hatasını ölçer.")
         mc, an = res["mc"]["markets"], res["markets"]
         items = [
             ("MS 1", an["1x2"]["1"], mc["1x2"]["1"]),

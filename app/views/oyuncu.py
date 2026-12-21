@@ -4,6 +4,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 import ui
+from components import players as player_ui
 
 from matchsim import config, explore
 from matchsim.db import aliases
@@ -147,6 +148,16 @@ c5.html(
     )
 )
 
+player_ui.compare(
+    conn,
+    picked,
+    lambda: (
+        all_players
+        if search_norm
+        else _load_all_players(conn, str(config.DB_PATH), conn.execute("PRAGMA data_version").fetchone()[0])
+    ),
+    _label,
+)
 st.subheader("Sezon grafiği")
 df["Tarih"] = pd.to_datetime(df["kickoff_utc"]).dt.strftime("%d.%m.%Y")
 df["TarihISO"] = pd.to_datetime(df["kickoff_utc"]).dt.strftime("%Y-%m-%d")
