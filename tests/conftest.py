@@ -49,8 +49,20 @@ def offline_by_default(request, monkeypatch):
     if request.node.get_closest_marker("network") is None:
         import socket
 
-        def offline(*args, **kwargs):
+        original_connect = socket.socket.connect
+        original_resolve = socket.getaddrinfo
+        local = ("127.0.0.1", "::1")
+
+        def connect(sock, address):
+            # Windows asyncio, socketpair için yerel TCP bağlantısı kurar.
+            if isinstance(address, tuple) and address[0] in local:
+                return original_connect(sock, address)
             raise OSError("Çevrimdışı test")
 
-        monkeypatch.setattr(socket.socket, "connect", offline)
-        monkeypatch.setattr(socket, "getaddrinfo", offline)
+        def resolve(host, *args, **kwargs):
+            if host in local:
+                return original_resolve(host, *args, **kwargs)
+            raise OSError("Çevrimdışı test")
+
+        monkeypatch.setattr(socket.socket, "connect", connect)
+        monkeypatch.setattr(socket, "getaddrinfo", resolve)
