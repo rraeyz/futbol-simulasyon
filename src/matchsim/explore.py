@@ -227,7 +227,11 @@ def fixtures(conn: sqlite3.Connection, f: Filter, when: str = "upcoming", limit:
     w, a = [], []
     w.append("m.home_team_id<>m.away_team_id")
     if when == "upcoming":  # sonucu olmayan ve en fazla 3 saat once baslamis (oynanan mac da gorunur)
-        w.append("m.home_goals IS NULL AND m.kickoff_utc >= ?")
+        w.append(
+            "m.home_goals IS NULL "
+            "AND coalesce(m.status,'NS') NOT IN ('CANC','PST','ABD','AWD','WO','SUSP','FT','AET','PEN') "
+            "AND m.kickoff_utc >= ?"
+        )
         a.append((datetime.now(UTC) - timedelta(hours=3)).isoformat(timespec="seconds"))
     elif when == "played":
         w.append("m.home_goals IS NOT NULL")
@@ -250,9 +254,12 @@ def fixtures(conn: sqlite3.Connection, f: Filter, when: str = "upcoming", limit:
     rows = conn.execute(
         "SELECT m.id, m.kickoff_utc, m.competition, l.name AS league, m.round, m.status, m.home_team_id,"
         " m.away_team_id, th.name AS home, ta.name AS away, m.home_goals, m.away_goals, p.p_home, p.p_draw,"
-        " p.p_away FROM matches m JOIN teams th ON th.id = m.home_team_id JOIN teams ta ON ta.id ="
+        " p.p_away, (SELECT count(*) FROM prematch_xi x WHERE x.match_id=m.id"
+        " AND x.team_id IN (m.home_team_id,m.away_team_id) AND x.observed<m.kickoff_utc) confirmed"
+        " FROM matches m JOIN teams th ON th.id = m.home_team_id JOIN teams ta ON ta.id ="
         " m.away_team_id LEFT JOIN leagues l ON l.id = m.competition LEFT JOIN predictions p ON"
-        f" p.match_id = m.id WHERE {' AND '.join(w) or '1'} ORDER BY m.kickoff_utc"
+        " p.id = (SELECT max(p2.id) FROM predictions p2 WHERE p2.match_id=m.id)"
+        f" WHERE {' AND '.join(w) or '1'} ORDER BY m.kickoff_utc"
         f" {'DESC' if when == 'played' else ''} LIMIT ?",
         (*a, limit),
     ).fetchall()

@@ -82,4 +82,62 @@
 .fs-impact i{position:absolute;height:100%;border-radius:8px}
 .fs-impact .gain{left:50%;background:#12b488}
 .fs-impact .loss{right:50%;background:#e6a438}
+/* Fikstür */
+[class*="st-key-game_"]{container-type:inline-size}
+.fs-match{display:grid;grid-template-columns:58px minmax(0,1fr) minmax(200px,32%);gap:18px;align-items:center}
+.fs-clock{display:grid;gap:3px;text-align:center;padding:11px 0;border-radius:12px;background:#8195b014}
+.fs-clock b{font-size:1.04rem;letter-spacing:-.03em}
+.fs-clock span,.fs-prices small{font-size:.76rem;opacity:.72}
+.fs-clubs .ms-team{min-height:27px;font-size:.95rem;margin:.26rem 0 0}
+.fs-clubs .ms-team img{width:26px;height:26px}
+.fs-clubs .ms-muted{font-size:.78rem;line-height:1.35}
+.fs-star{color:#d69815;margin-right:5px}
+.fs-xi{border-radius:8px;padding:2px 6px;background:#15ad8720;font-size:.73rem;display:inline-block}
+.fs-prices{text-align:center}
+.fs-odds{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.fs-odds span{padding:7px 2px;background:#8399b416;border-radius:7px;font-size:.79rem;white-space:nowrap}
+.fs-odds .lead{background:#15ad8726;box-shadow:inset 0 0 0 1px #15ad8759}
+.fs-track{display:flex;gap:2px;height:5px;overflow:hidden;border-radius:6px;margin:9px 0 4px}
+.fs-track i{background:#0caf86}.fs-track i+i{background:#91a1bb}.fs-track i:last-child{background:#558aff}
+@container(max-width:680px){
+ .fs-match{grid-template-columns:54px minmax(0,1fr);gap:10px}
+ .fs-prices{grid-column:1/-1}
+}
+.fs-summary,.fs-ticket{border-radius:18px;color:#f8fbff;background:radial-gradient(ellipse at 99% 5%,#13534f,transparent 58%),#0e2037;display:grid;gap:18px;padding:24px}
+.fs-summary{grid-template-columns:repeat(4,1fr)}
+.fs-summary div{display:grid;gap:5px}
+.fs-summary b,.fs-ticket strong{font-size:clamp(1.5rem,2.4vw,2.35rem);line-height:1.25;letter-spacing:-.035em}
+.fs-summary span,.fs-ticket span{font-size:.86rem;color:#dbebf8;display:block}
+.fs-summary small{color:#afc5d9;font-size:.76rem}
+.fs-summary div:first-child b,.fs-ticket strong{color:#77f2c9}
+.fs-ticket{grid-template-columns:minmax(135px,1fr) minmax(0,2fr);align-items:center}
+.fs-ticket strong{display:block;font-size:2.55rem;margin:6px 0}
+.fs-ticket small{font-weight:600;letter-spacing:.085em;font-size:.74rem;color:#c5d9ed}
+.fs-bars{display:flex;gap:6px;text-align:center;margin-top:8px}
+.fs-bars div{flex:1;min-width:0;font-size:.75rem}
+.fs-bars small{letter-spacing:0;font-size:clamp(.65rem,1vw,.78rem)}
+.fs-bars span{display:flex;align-items:end;height:76px;margin:5px auto;width:72%;max-width:70px;border-radius:6px;background:#aecde610}
+.fs-bars i{display:block;width:100%;border-radius:5px;background:#7da9f6}
+.fs-bars div:last-child i{background:#5ceab8}
+.fs-leg{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;overflow-wrap:anywhere}
+@media(max-width:850px){
+ .fs-summary{grid-template-columns:1fr 1fr;padding:18px}
+ .fs-ticket{grid-template-columns:1fr;padding:15px}
+ .fs-bars{gap:2px}
+}
+
+@media(min-width:1000px){
+ .fs-hero{display:grid;grid-template-columns:37% 1fr;align-items:center;padding:24px 28px}
+ .fs-hero .fs-eyebrow{grid-column:1;align-self:end}
+ .stApp .fs-hero h1{grid-column:1;padding:5px 0 0;align-self:start;font-size:clamp(1.6rem,2.4vw,2.35rem)}
+ .fs-kpis{grid-column:2;grid-row:1/3;width:100%;gap:8px}
+ .fs-kpis div+div{padding-left:12px}
+ .fs-field{opacity:.3}
+}
+@media(max-width:600px){
+ .fs-hero{padding:18px}
+ .stApp .fs-hero h1{padding:4px 0 12px;font-size:1.55rem}
+ .fs-kpis b{font-size:1.2rem}
+ .fs-kpis{gap:7px}
+}
 </style>

@@ -123,10 +123,12 @@ def started_box(sel: dict):
 def home_screen():
     now = datetime.now(UTC)
     centre.header(conn, now)
-    with st.expander("Serbest eşleşme · İki takım seç", icon=":material/swap_horiz:"):
+    custom, refine = st.columns(2)
+    with custom.expander("Serbest eşleşme", icon=":material/swap_horiz:"):
         opts = team_options(str(config.DB_PATH))
         labels = dict(opts)
-        c1, c2, c3 = st.columns([5, 5, 3], vertical_alignment="bottom")
+        c1, c2 = st.columns(2)
+        c3 = st
         home = c1.selectbox(
             "Ev sahibi",
             [o[0] for o in opts],
@@ -150,9 +152,8 @@ def home_screen():
             open_sim(res["id"])
             st.rerun()
 
-    st.subheader("Yaklaşan maçlar")
     opts = explore.fixture_options(conn, now.isoformat(), (now + timedelta(days=15)).isoformat())
-    with st.expander("Lig, ülke, takım ve tarih filtreleri", icon=":material/tune:"):
+    with refine.expander("Fikstür filtreleri", icon=":material/tune:"):
         sel = ui.match_filter("up", opts)
         days = st.slider("Kaç gün içindeki maçlar", 1, 14, 7, key="up_days")
     fx = explore.Filter(
@@ -195,7 +196,15 @@ def home_screen():
     elif not up:
         st.info("Bu filtreyle yaklaşan maç yok; filtreyi genişlet ya da gün sayısını artır.")
     else:
-        st.caption(f"{len(up)} maç · Saatler {ui.TZ} saat diliminde")
+        counter, layout = st.columns([3, 2], vertical_alignment="center")
+        counter.caption(f"{len(up)} maç · {ui.TZ}")
+        mode = layout.segmented_control(
+            "Görünüm",
+            ["Liste", "Kartlar"],
+            default="Liste",
+            key="fixture_layout",
+            label_visibility="collapsed",
+        )
     visible_up = up[:shown]
     tmap_up = service.teams_info_bulk(
         conn, [t for m in visible_up for t in (m["home_team_id"], m["away_team_id"])]
@@ -206,7 +215,8 @@ def home_screen():
         mids = [int(m["id"]) for m in visible_up]
         ph = ",".join("?" * len(mids))
         for sr in conn.execute(
-            f"SELECT id, match_id, result_json FROM simulations WHERE match_id IN ({ph}) ORDER BY id DESC",
+            "SELECT id, match_id, result_json FROM simulations WHERE id IN "
+            f"(SELECT max(id) FROM simulations WHERE match_id IN ({ph}) GROUP BY match_id)",
             mids,
         ):
             if sr["match_id"] not in sim_by_match:
@@ -214,62 +224,48 @@ def home_screen():
                     sim_by_match[sr["match_id"]] = (sr["id"], json.loads(sr["result_json"]))
                 except ValueError:
                     pass
-    cols = st.columns(3)
     forecasts = centre.forecast_cards(conn, visible_up)
+    cols = None
     for i, m in enumerate(visible_up):
-        h = tmap_up.get(m["home_team_id"], {"id": m["home_team_id"], "name": m.get("home", "")})
-        a = tmap_up.get(m["away_team_id"], {"id": m["away_team_id"], "name": m.get("away", "")})
-        is_fav = (
-            m["competition"] in fav_leagues
-            or m["home_team_id"] in fav_teams
-            or m["away_team_id"] in fav_teams
-        )
-        star = "⭐ " if is_fav else ""
+        h = tmap_up.get(m["home_team_id"], {"id": m["home_team_id"], "name": m["home"]})
+        a = tmap_up.get(m["away_team_id"], {"id": m["away_team_id"], "name": m["away"]})
+        is_fav = m["competition"] in fav_leagues or bool({h["id"], a["id"]} & fav_teams)
         sim_hit = sim_by_match.get(m["id"])
-        pill = ""
-        if sim_hit:
-            sk = sim_hit[1]["markets"]["1x2"]
-            pill = centre.strip([sk[k] for k in ("1", "X", "2")], "Kayıtlı simülasyon")
-        elif m["id"] in forecasts:
-            row = forecasts[m["id"]]
-            pill = centre.strip(
-                [row[k] for k in ("p_home", "p_draw", "p_away")],
-                "Otomatik · " + ui.local_time(row["created_at_utc"]),
-            )
-        with cols[i % 3], st.container(border=True):
-            st.html(
-                f'<div class="ms-muted">{star}'
-                f"{html.escape(ui.comp_label(m.get('competition'), m.get('league')))} · "
-                f"{ui.local_time(m['kickoff_utc'])}</div>"
-                f"{ui.team_html(h)}{ui.team_html(a)}{pill}"
-            )
-            if sim_hit:
-                b1, b2 = st.columns(2)
-                if b1.button("Aç", key=f"up_open_{m['id']}", type="primary", width="stretch"):
-                    open_sim(sim_hit[0])
-                    st.rerun()
-                if b2.button("Yenile", key=f"up_{m['id']}", width="stretch"):
-                    try:
-                        with st.spinner("Hesaplanıyor…"):
-                            res = service.run_fixture(conn, m)
-                        open_sim(res["id"])
-                        st.rerun()
-                    except sqlite3.OperationalError:
-                        st.warning(
-                            "Veritabanı şu an arka plan güncellemesi tarafından kullanılıyor; "
-                            "birkaç saniye sonra tekrar deneyin."
-                        )
-            elif st.button("Simüle et", key=f"up_{m['id']}", width="stretch"):
+        row = forecasts.get(m["id"])
+        probs, source = None, ""
+        if row and all(row[k] is not None for k in ("p_home", "p_draw", "p_away")):
+            probs = [row[k] for k in ("p_home", "p_draw", "p_away")]
+            source = "Otomatik · " + ui.local_time(row["created_at_utc"])
+        elif sim_hit:
+            probs = [sim_hit[1]["markets"]["1x2"][k] for k in ("1", "X", "2")]
+            source = "Kayıtlı simülasyon"
+        if mode == "Kartlar":
+            if i % 3 == 0:
+                cols = st.columns(3)
+            slot = cols[i % 3]
+        else:
+            slot = st
+        with slot.container(border=True, key=f"game_{m['id']}"):
+            if mode == "Kartlar":
+                body = st
+                actions = st
+            else:
+                body, actions = st.columns([5, 1], vertical_alignment="center")
+            body.html(centre.fixture_html(m, h, a, probs, source, is_fav, m["confirmed"]))
+            opening = actions
+            if mode == "Kartlar" and sim_hit:
+                opening, actions = st.columns(2)
+            if sim_hit and opening.button("Kaydı aç", key=f"up_open_{m['id']}", width="stretch"):
+                open_sim(sim_hit[0])
+                st.rerun()
+            if actions.button("Yenile" if sim_hit else "Simüle et", key=f"up_{m['id']}", width="stretch"):
                 try:
                     with st.spinner("Hesaplanıyor…"):
                         res = service.run_fixture(conn, m)
                     open_sim(res["id"])
                     st.rerun()
                 except sqlite3.OperationalError:
-                    st.warning(
-                        "Veritabanı şu an arka plan güncellemesi tarafından kullanılıyor; "
-                        "birkaç saniye sonra tekrar deneyin."
-                    )
+                    st.warning("Veritabanı meşgul. Birkaç saniye sonra yeniden dene.")
     if len(up) > shown and st.button(f"Daha fazla göster ({len(up) - shown} maç daha)"):
         st.session_state["up_n"] = shown + 9
         st.rerun()

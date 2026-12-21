@@ -6,6 +6,16 @@ from matchsim.ingest import scheduler
 
 st.set_page_config(page_title="Maç Simülasyonu", page_icon="⚽", layout="wide")
 
+st.logo(
+    """<svg xmlns="http://www.w3.org/2000/svg" width="172" height="38" viewBox="0 0 172 38">
+<rect width="172" height="38" rx="10" fill="#102c40"/>
+<path fill="#55efc0" d="M12 9h23l-3 5H17v4h12l-3 5h-9v7h-5z"/>
+<circle cx="31" cy="27" r="3" fill="#fff"/>
+<text x="44" y="26" fill="#fff" font-family="sans-serif" font-size="21" font-weight="700">Futbol<tspan
+ fill="#70efc9">Sim</tspan></text></svg>""",
+    size="large",
+)
+
 nav = st.navigation(
     {
         "Maç merkezi": [

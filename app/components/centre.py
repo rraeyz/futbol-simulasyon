@@ -16,13 +16,16 @@ def header(conn, now):
     dates = [d.astimezone(UTC).isoformat() for d in (start, start + timedelta(days=1))]
     total, finished = conn.execute(
         "SELECT count(*),count(home_goals) FROM matches WHERE kickoff_utc>=? AND kickoff_utc<?"
-        " AND coalesce(status,'NS') NOT IN ('PST','CANC','ABD')",
+        " AND coalesce(status,'NS') NOT IN ('PST','CANC','ABD','SUSP','AWD','WO')",
         dates,
     ).fetchone()
     horizon = (now + timedelta(hours=48)).isoformat()
     ready, confirmed = conn.execute(
-        "SELECT count(*),coalesce(sum((SELECT count(*) FROM prematch_xi x WHERE x.match_id=m.id)=2),0)"
-        " FROM matches m WHERE kickoff_utc>? AND kickoff_utc<? AND home_goals IS NULL AND EXISTS"
+        "SELECT count(*),coalesce(sum((SELECT count(*) FROM prematch_xi x WHERE x.match_id=m.id"
+        " AND x.team_id IN (m.home_team_id,m.away_team_id) AND x.observed<m.kickoff_utc)=2),0)"
+        " FROM matches m WHERE kickoff_utc>? AND kickoff_utc<? AND home_goals IS NULL "
+        "AND coalesce(m.status,'NS') NOT IN ('PST','CANC','ABD','SUSP','AWD','WO','FT','AET','PEN') "
+        "AND EXISTS"
         " (SELECT 1 FROM predictions p WHERE p.match_id=m.id AND p.locked=0)",
         (now.isoformat(), horizon),
     ).fetchone()
@@ -32,19 +35,21 @@ def header(conn, now):
     stats = [
         ("Bugünkü maçlar", total),
         ("Tamamlanan", finished),
-        ("48 saat · Tahmin", ready),
-        ("Kadroları hazır", confirmed),
+        ("48 saatte tahmin", ready),
+        ("İki kadro hazır", confirmed),
     ]
     cards = "".join(f"<div><b>{n}</b><span>{title}</span></div>" for title, n in stats)
     st.html(f"""<header class="fs-hero">
-    <div class="fs-eyebrow">FUTBOLSİM &nbsp; / &nbsp; {date}</div>
+    <div class="fs-eyebrow">{date}</div>
     <h1>Maç merkezi</h1><div class="fs-kpis">{cards}</div>
     <div aria-hidden="true" class="fs-field"><i></i><i></i><i></i><i></i></div></header>""")
 
 
 def shortlist(matches, fav_teams, fav_leagues, now):
-    labels = ["Tümü", "Bugün", "Yarın", "48 saat", "Favoriler"]
+    labels = ["Tümü", "Bugün", "Yarın", "48 saat", "Favoriler", "Kadrolar açıklandı"]
     selected = st.pills("Hızlı seçim", labels, default="Tümü", key="quick_day", label_visibility="collapsed")
+    if selected == "Kadrolar açıklandı":
+        return [m for m in matches if m["confirmed"] == 2]
     if selected == "Favoriler":
         if not (fav_teams or fav_leagues):
             st.caption("Favorilerini Ayarlar bölümünden ekleyebilirsin.")
@@ -262,3 +267,26 @@ def scoreboard(slot, home, away, res, review):
     <div class="fs-line" aria-hidden="true">
     {"".join(f'<i style="flex:{k[x]}"></i>' for x in ("1", "X", "2"))}
     </div></section>""")
+
+
+def fixture_html(match, home, away, probs, source, favorite, confirmed):
+    """İki takım ve üç olasılık aynı sırada okunur."""
+    stamp = datetime.fromisoformat(match["kickoff_utc"]).astimezone(ui.TZ)
+    league = html.escape(ui.comp_label(match.get("competition"), match.get("league")))
+    star = '<span class="fs-star" aria-label="Favori">★</span>' if favorite else ""
+    status = {0: "", 1: "1 resmî kadro", 2: "2 resmî kadro"}.get(confirmed, "")
+    tag = f'<span class="fs-xi">{status}</span>' if status else ""
+    if probs is None:
+        panel = '<span class="ms-muted">Henüz tahmin yok</span>'
+    else:
+        cells = "".join(
+            f'<span class="{"lead" if p == max(probs) else ""}">{label} <b>{ui.pct(p, 0)}</b></span>'
+            for label, p in zip(("1", "X", "2"), probs, strict=True)
+        )
+        track = "".join(f'<i style="flex:{p:.8f}"></i>' for p in probs)
+        panel = f'<div class="fs-odds">{cells}</div><div class="fs-track">{track}</div>'
+    return f"""<div class="fs-match">
+    <div class="fs-clock"><b>{stamp:%H:%M}</b><span>{stamp:%d.%m}</span></div>
+    <div class="fs-clubs"><div class="ms-muted">{star}{league} {tag}</div>
+    {ui.team_html(home)}{ui.team_html(away)}</div>
+    <div class="fs-prices">{panel}<small>{html.escape(source)}</small></div></div>"""
