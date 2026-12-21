@@ -67,8 +67,14 @@ def upsert_fixture(conn: sqlite3.Connection, fx: dict) -> int:
         " home_goals = excluded.home_goals, away_goals = excluded.away_goals, round = excluded.round",
         (f["id"], *row, int(lg.get("round") == "Final" and lg["id"] in UEFA_CUPS)),
     )
+    mid = conn.execute("SELECT id FROM matches WHERE api_id = ?", (f["id"],)).fetchone()["id"]
+    full = (fx.get("score") or {}).get("fulltime") or {}
+    if f["status"]["short"] in ("AET", "PEN") and all(full.get(k) is not None for k in ("home", "away")):
+        conn.execute(
+            "INSERT OR REPLACE INTO regulation_scores VALUES(?,?,?)", (mid, full["home"], full["away"])
+        )
     conn.commit()
-    return conn.execute("SELECT id FROM matches WHERE api_id = ?", (f["id"],)).fetchone()["id"]
+    return mid
 
 
 def store_full(conn: sqlite3.Connection, fx: dict) -> int:

@@ -188,9 +188,7 @@ if active_section == _KP_SECTIONS[0]:
             cols[1].html(ui.stat_card("Hepsi", ui.pct(gen["p"]), "Bağımsızlık varsayımı"))
             cols[2].html(ui.stat_card("En az bir hata", ui.pct(1 - gen["p"]), "Model tahmini"))
             with st.expander("Bir maçı çıkarırsam ne değişir?"):
-                st.caption(
-                    "Kalan maçlar ilişkiliyse birleşik olasılık yanıltıcı olabilir."
-                )
+                st.caption("Kalan maçlar ilişkiliyse birleşik olasılık yanıltıcı olabilir.")
                 if len(legs) == 1:
                     st.caption("Tek maç seçildi.")
                 else:
@@ -221,7 +219,10 @@ if active_section == _KP_SECTIONS[0]:
             a1, a2 = st.columns(2)
             expired = any(datetime.fromisoformat(c["kickoff_utc"]) <= datetime.now(UTC) for c in legs)
             saved = st.session_state.get("kp_saved_id")
-            if expired:
+            issue = coupon_mod.tracking_issue(conn, legs)
+            if issue:
+                st.warning(issue)
+            elif expired:
                 st.warning("Maçlardan biri başladı. Güncel fikstürden yeniden oluştur.")
             if saved:
                 st.success(f"Kupon #{saved} kaydedildi.")
@@ -230,7 +231,7 @@ if active_section == _KP_SECTIONS[0]:
                 type="primary",
                 key="kp_save",
                 width="stretch",
-                disabled=bool(expired or saved),
+                disabled=bool(expired or saved or issue),
             ):
                 ai_txt = (st.session_state.get("kp_ai_review") or {}).get("text")
                 cid = coupon_mod.save_coupon(
@@ -281,9 +282,12 @@ if active_section == _KP_SECTIONS[0]:
             )
             st.caption(f"• {lbl}: **{pick_txt}** · {ui.pct(v['p'])}")
         conflict = any(not 0 < v["p"] <= 1 for v in m_legs)
+        issue = coupon_mod.tracking_issue(conn, m_legs)
+        if issue:
+            st.info(issue)
         if conflict:
             st.warning("Çelişen seçimleri maç sayfasından düzelt.")
-        if st.button("💾 Manuel kuponu kaydet", key="kp_save_manual", disabled=conflict):
+        if st.button("💾 Manuel kuponu kaydet", key="kp_save_manual", disabled=bool(conflict or issue)):
             cid = coupon_mod.save_coupon(conn, m_legs, name="Manuel kupon", source="manual")
             st.session_state.pop("coupon", None)
             st.success(f"Manuel kupon #{cid} kaydedildi.")
@@ -295,9 +299,15 @@ elif active_section == _KP_SECTIONS[1]:
     st_filter = (
         fc1.segmented_control(
             "Durum filtresi",
-            ["all", "pending", "won", "lost"],
+            ["all", "pending", "won", "lost", "void"],
             default="all",
-            format_func={"all": "Tümü", "pending": "⏳ Bekleyen", "won": "✅ Tutan", "lost": "❌ Yatan"}.get,
+            format_func={
+                "all": "Tümü",
+                "pending": "⏳ Bekleyen",
+                "won": "✅ Tutan",
+                "lost": "❌ Yatan",
+                "void": "İptal",
+            }.get,
             key="kp_saved_filter",
         )
         or "all"
@@ -320,7 +330,7 @@ elif active_section == _KP_SECTIONS[1]:
             "kaydettiğinizde burada maç sonuçlarıyla birlikte otomatik takip edilir."
         )
     else:
-        status_badge = {"pending": "⏳ Bekliyor", "won": "✅ Tuttu", "lost": "❌ Yattı"}
+        status_badge = {"pending": "⏳ Bekliyor", "won": "✅ Tuttu", "lost": "❌ Yattı", "void": "İptal"}
         leg_icon = {"pending": "⏳", "won": "✅", "lost": "❌", "void": "⚪"}
         for cp in saved_list:
             st_lbl = status_badge.get(cp["status"], cp["status"])
@@ -340,6 +350,13 @@ elif active_section == _KP_SECTIONS[1]:
 
                 trs = []
                 for lg in cp["legs"]:
+                    note = {
+                        "PST": "Ertelendi",
+                        "ABD": "Yarıda kaldı",
+                        "SUSP": "Durduruldu",
+                        "AET": "90 dk skoru bekleniyor",
+                        "PEN": "90 dk skoru bekleniyor",
+                    }.get(lg["fixture_status"], "—")
                     trs.append(
                         "<tr>"
                         f"<td>{leg_icon.get(lg['outcome'], '⏳')}</td>"
@@ -348,7 +365,7 @@ elif active_section == _KP_SECTIONS[1]:
                         f"<td>{html.escape(lg['pick'])}</td>"
                         f"<td>{ui.pct(lg['prob'])}</td>"
                         f"<td>{html.escape(lg['data_tier'] or '—')}</td>"
-                        f"<td>{html.escape(lg['actual_score'] or '—')}</td>"
+                        f"<td>{html.escape(lg['actual_score'] or note)}</td>"
                         "</tr>"
                     )
                 st.html(
@@ -408,9 +425,27 @@ elif active_section == _KP_SECTIONS[2]:
         )
     )
 
+    with st.expander("Geçmiş test · Pazar ağırlığı seçimi değiştirdi mi?"):
+        from matchsim.eval import coupon_test
+
+        st.caption(
+            "Her maçta en olası maç sonucu, 2,5 alt/üst ve karşılıklı gol seçimi karşılaştırılır. "
+            "İlk 50 sonuçtan sonra yalnızca tahminin en az bir gün öncesindeki maçlar ağırlığı belirler. "
+            "Bu deney tekil seçimleri ölçer. Kupon geçmişi ve kişisel filtreler dahil edilmez."
+        )
+        if st.button("Pazar ağırlığını test et", key="test_coupon_market"):
+            report = coupon_test.evaluate(conn)
+            if report:
+                st.write(f"{report['n']} maçta {report['changed']} seçim değişti. Düşük Brier daha iyidir.")
+                st.dataframe(
+                    pd.DataFrame([report["raw"], report["weighted"]], index=["Ham", "Ağırlıklı"]),
+                    width="stretch",
+                )
+            else:
+                st.info("Yeterli sayıda tamamlanmış tahmin yok.")
     st.subheader("Pazar grubu bazlı öz-öğrenme güvenilirliği")
     st.caption(
-        "Maç öncesi benzersiz seçimler (2×) ve kilitli tahminler (1×) kullanılır. Brier düşükse hata azdır. "
+        "Her maç ve pazarda son kupon seçimi (2×), yoksa kilitli tahmin (1×) sayılır. Düşük Brier iyidir. "
         "Her pazarın "
         "gerçekleşen tutma oranını beklenen olasılıkla kıyaslar. Aşırı iyimser kalan pazarların ağırlığı "
         "otomatik düşürülür (< 1,00), istikrarlı tutan pazarlar öne çıkarılır (> 1,00)."

@@ -289,3 +289,10 @@ CREATE TABLE IF NOT EXISTS prematch_xi (
     squad TEXT NOT NULL,
     PRIMARY KEY (match_id, team_id)
 );
+
+-- Uzatma ve penaltılar dahil maç sonucundan ayrı tutulan normal süre skoru.
+CREATE TABLE IF NOT EXISTS regulation_scores (
+    match_id INTEGER PRIMARY KEY REFERENCES matches(id) ON DELETE CASCADE,
+    home INTEGER NOT NULL CHECK(home>=0),
+    away INTEGER NOT NULL CHECK(away>=0)
+);

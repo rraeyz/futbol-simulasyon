@@ -68,6 +68,30 @@ def evaluate_pick(pick: str, home_goals: int, away_goals: int) -> bool | None:
     return None
 
 
+def tracking_issue(conn, legs):
+    """Yalnızca başlamamış, fikstüre bağlı benzersiz maçlar izlenebilir."""
+    now = datetime.now(UTC)
+    seen = set()
+    for leg in legs:
+        match = conn.execute(
+            "SELECT home_team_id,away_team_id,kickoff_utc,status,home_goals FROM matches WHERE id=?",
+            (leg.get("match_id"),),
+        ).fetchone()
+        if not match:
+            return "Serbest eşleşmelerde otomatik sonuç takibi yok. Fikstürden bir maç seç."
+        home, away, ko, status, goals = match
+        when = datetime.fromisoformat(ko)
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        if home == away or when <= now or goals is not None or status not in (None, "NS", "TBD"):
+            return "Maç başladı veya fikstür değişti. Güncel maçları seç."
+        key = (home, away, when.astimezone(UTC).date())
+        if key in seen:
+            return "Aynı karşılaşma iki kez seçilemez."
+        seen.add(key)
+    return None
+
+
 def save_coupon(
     conn: sqlite3.Connection,
     legs: list[dict],
@@ -135,21 +159,27 @@ def delete_coupon(conn: sqlite3.Connection, coupon_id: int) -> None:
 def settle_coupons(conn: sqlite3.Connection) -> dict[str, int]:
     """Bitmis maclara bagli bekleyen kupon ayaklarini ve ust kupon durumlarini sonuclandirir."""
     now = datetime.now(UTC).isoformat(timespec="seconds")
-    rows = conn.execute(
-        "SELECT cl.id, cl.coupon_id, cl.pick, m.home_goals, m.away_goals"
-        " FROM coupon_legs cl"
-        " JOIN matches m ON m.id = cl.match_id"
-        " WHERE cl.outcome = 'pending' AND m.status='FT'"
-        " AND m.home_goals IS NOT NULL AND m.away_goals IS NOT NULL"
-    ).fetchall()
+    rows = conn.execute("""
+        SELECT cl.id,cl.coupon_id,cl.pick,m.status,
+            CASE WHEN m.status='FT' THEN m.home_goals ELSE rs.home END home_goals,
+            CASE WHEN m.status='FT' THEN m.away_goals ELSE rs.away END away_goals
+        FROM coupon_legs cl JOIN matches m ON m.id=cl.match_id
+        LEFT JOIN regulation_scores rs ON rs.match_id=m.id
+        WHERE cl.outcome='pending' AND m.status IN ('FT','AET','PEN','CANC')
+    """).fetchall()
     settled_legs = 0
     touched_coupons: set[int] = set()
     for r in rows:
-        hit = evaluate_pick(r["pick"], r["home_goals"], r["away_goals"])
-        if hit is None:
-            continue
-        outcome = "won" if hit else "lost"
-        score = f"{int(r['home_goals'])}-{int(r['away_goals'])}"
+        if r["status"] == "CANC":
+            outcome, score = "void", "İptal"
+        else:
+            if r["home_goals"] is None or r["away_goals"] is None:
+                continue
+            hit = evaluate_pick(r["pick"], r["home_goals"], r["away_goals"])
+            if hit is None:
+                continue
+            outcome = "won" if hit else "lost"
+            score = f"{int(r['home_goals'])}-{int(r['away_goals'])}"
         conn.execute(
             "UPDATE coupon_legs SET outcome = ?, actual_score = ?, settled_at_utc = ? WHERE id = ?",
             (outcome, score, now, r["id"]),
@@ -168,7 +198,9 @@ def settle_coupons(conn: sqlite3.Connection) -> dict[str, int]:
             continue
         if any(o == "lost" for o in outs):
             new_status = "lost"
-        elif all(o == "won" for o in outs):
+        elif all(o == "void" for o in outs):
+            new_status = "void"
+        elif all(o in ("won", "void") for o in outs):
             new_status = "won"
         else:
             new_status = "pending"
@@ -203,7 +235,9 @@ def list_coupons(
     ph = ",".join("?" * len(cids))
     legs_by: dict[int, list[dict]] = {cid: [] for cid in cids}
     for lr in conn.execute(
-        f"SELECT * FROM coupon_legs WHERE coupon_id IN ({ph}) ORDER BY kickoff_utc, id", cids
+        "SELECT l.*,m.status AS fixture_status FROM coupon_legs l LEFT JOIN matches m ON l.match_id=m.id "
+        f"WHERE l.coupon_id IN ({ph}) ORDER BY l.kickoff_utc,l.id",
+        cids,
     ):
         legs_by[int(lr["coupon_id"])].append(dict(lr))
     for c in coupons:
@@ -236,14 +270,16 @@ def market_reliability(conn: sqlite3.Connection) -> dict:
         " AND m.home_team_id<>m.away_team_id ORDER BY l.id DESC"
     ).fetchall()
     seen_legs = set()
+    seen_tiers = set()
     for r in leg_rows:
-        key = (r["match_id"], r["pick"].replace("Çifte şans ", "Çifte Şans "))
+        key = (r["match_id"], market_group(r["pick"]))
         if key in seen_legs:
             continue
         seen_legs.add(key)
         hit = r["outcome"] == "won"
         _acc(by_market, market_group(r["pick"]), float(r["prob"]), hit, weight=2.0)
-        if r["data_tier"]:
+        if r["data_tier"] and r["match_id"] not in seen_tiers:
+            seen_tiers.add(r["match_id"])
             _acc(by_tier, str(r["data_tier"]), float(r["prob"]), hit, weight=2.0)
 
     # 2) Bitmis maclarin kilitli/kayitli tahminleri (1x agirlik — genis istatistiksel taban)
@@ -267,8 +303,9 @@ def market_reliability(conn: sqlite3.Connection) -> dict:
         p1, px, p2 = float(r["p_home"]), float(r["p_draw"]), float(r["p_away"])
         top_side, top_p = max((("1", p1), ("X", px), ("2", p2)), key=lambda t: t[1])
         top_hit = top_side == actual
-        _acc(by_market, "Maç sonucu", top_p, top_hit, weight=1.0)
-        if r["data_tier"]:
+        if (mid, "Maç sonucu") not in seen_legs:
+            _acc(by_market, "Maç sonucu", top_p, top_hit, weight=1.0)
+        if r["data_tier"] and mid not in seen_tiers:
             _acc(by_tier, str(r["data_tier"]), top_p, top_hit, weight=1.0)
 
         # Cifte sans (en olasi)
@@ -278,10 +315,11 @@ def market_reliability(conn: sqlite3.Connection) -> dict:
             ("12", p1 + p2, actual in ("1", "2")),
         ]
         _, dc_p, dc_hit = max(dcs, key=lambda t: t[1])
-        _acc(by_market, "Çifte şans", dc_p, dc_hit, weight=1.0)
+        if (mid, "Çifte şans") not in seen_legs:
+            _acc(by_market, "Çifte şans", dc_p, dc_hit, weight=1.0)
 
         # 2.5 Alt/Ust
-        if r["p_over25"] is not None:
+        if r["p_over25"] is not None and (mid, "Alt / Üst") not in seen_legs:
             po = float(r["p_over25"])
             if po >= 0.5:
                 _acc(by_market, "Alt / Üst", po, (hg + ag) >= 3, weight=1.0)
@@ -289,7 +327,7 @@ def market_reliability(conn: sqlite3.Connection) -> dict:
                 _acc(by_market, "Alt / Üst", 1.0 - po, (hg + ag) <= 2, weight=1.0)
 
         # KG Var/Yok
-        if r["p_btts"] is not None:
+        if r["p_btts"] is not None and (mid, "Karşılıklı gol") not in seen_legs:
             pb = float(r["p_btts"])
             if pb >= 0.5:
                 _acc(by_market, "Karşılıklı gol", pb, hg > 0 and ag > 0, weight=1.0)
@@ -327,7 +365,7 @@ def market_reliability(conn: sqlite3.Connection) -> dict:
         return out
 
     # Kupon ozet sayilari
-    c_stats = {"total": 0, "won": 0, "lost": 0, "pending": 0}
+    c_stats = {"total": 0, "won": 0, "lost": 0, "pending": 0, "void": 0}
     for st_name, cnt in conn.execute("SELECT status, count(*) FROM coupons GROUP BY status"):
         c_stats["total"] += int(cnt)
         if st_name in c_stats:
