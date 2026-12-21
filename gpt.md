@@ -1,5 +1,13 @@
 # FutbolSim geliştirme notları
 
+## 21 Aralık 2026 · v0.22.0
+
+- Maç merkezi için liste ve kart görünümleri, güncel tahmin seçimi ve iki resmî kadro filtresi eklendi. Kayıtlı simülasyonlar ayrı açılır.
+- Performansta hareketli RPS, eşleştirilmiş piyasa grafiği ve kuponlarda doğru seçim sayısı dağılımı eklendi. Taslaktan maç çıkarılınca eski değerlendirme temizlenir. Kayıtlı kuponlar düzenlemeye kapalıdır.
+- GitHub Actions içinde CI, Windows ve Linux testleri başarıyla sonuçlanınca ana daldaki aynı commit ile yayın işini çağırır. Manuel tekrar için CI iş akışını kullan.
+- Uygulama sürümü 0.22.0, matematiksel model sürümü 0.21.0 olarak kaldı. Yeni katsayı etkinleştirilmedi.
+- Yerelde 340 test geçti. Dış servis anahtarı isteyen 6 test atlandı. Taslaktan maç çıkarma, geri yükleme ve kalan seçimleri kaydetme ayrı veritabanı kopyasında doğrulandı.
+
 ## 21 Aralık 2026 · v0.21.0
 
 Maç merkezi, taktik tahtası, karşılaştırma, canlı grafikler ve model katkıları güncellendi. Sezon kadroları ve kulüp geçmişi maç kayıtlarına dayanır. API-Football kimliklerine ek olarak ESPN ve Sportmonks için dış kimlik bağlantıları tutulur. Logo kaynağı ve önbellek sırası korundu.

@@ -6,7 +6,11 @@ Arayüz tarayıcında açılır, internete bir şey yüklemez.
 
 > **Bu bir bahis tavsiyesi değildir.** Program olasılık hesaplar; hiçbir sonuç kesin değildir.
 
-## v0.21.0 ile analiz
+## v0.22.0 ile analiz
+
+- **Maçlar** ekranında liste ve kart görünümü arasında geçiş yap. Renkli şerit sırasıyla ev sahibi, beraberlik ve deplasman olasılıklarını gösterir. Otomatik tahmin varsa öncelikle o gösterilir. Kaydedilmiş bir senaryo farklı olasılıklar içerebilir.
+- **Performans → Genel bakış** altında son 10, 30 veya 50 maçın hareketli ortalamasını izle. Piyasa karşılaştırmasını açtığında yalnızca kapanış oranı olan maçlar iki seriye de dahil edilir.
+- **Kuponlar → Seçimleri düzenle** bölümünde maçları çıkar veya geri ekle. Kayıt anında yalnızca kalan seçimler saklanır. Doğru seçim sayısı grafiğinde maçların bağımsız olduğu varsayılır.
 
 - **Maçlar → Kadrolar** bölümünde taktik tahtasında iki mevkiye dokunarak oyuncuların yerini değiştir. Yalnızca yer değişimi tahmini etkilemez. Oyuncu değişikliğini senaryo olarak hesaplayabilirsin.
 - **Oyuncu** sayfasında ikinci oyuncuyu arayarak ortak dönemde karşılaştır. **Takım** sayfasında sezon kadrosuna bak.
