@@ -24,19 +24,16 @@ if _now_ts - float(st.session_state.get("_kp_last_settle_ts", 0.0)) > 60.0:
     st.session_state["_kp_last_settle_ts"] = _now_ts
 
 ui.heading("Kuponlar", "Maç merkezi")
-st.caption(
-    "Akıllı kombinasyon oluştur, kuponlarını kaydet, maçlar bittikçe tutma durumlarını otomatik takip et ve "
-    "modelin geçmiş pazar güvenilirliğiyle kendini nasıl eğittiğini gör. " + ui.DISCLAIMER
-)
+st.caption(ui.DISCLAIMER)
 if _settled_now["settled_legs"] > 0:
     st.toast(
         f"{_settled_now['settled_legs']} kupon ayağı ve {_settled_now['settled_coupons']} kupon güncellendi."
     )
 
 _KP_SECTIONS = [
-    "🎯 Kupon oluştur",
-    "📋 Kayıtlı kuponlarım",
-    "📊 Kupon performansı ve öz-öğrenme",
+    "Kupon oluştur",
+    "Kayıtlı kuponlar",
+    "Performans ve öğrenme",
 ]
 active_section = (
     st.segmented_control(
@@ -53,10 +50,11 @@ active_section = (
 if active_section == _KP_SECTIONS[0]:
     now = datetime.now(UTC)
     opts = explore.fixture_options(conn, now.isoformat(), (now + timedelta(days=10)).isoformat())
-    sel = ui.match_filter("kp", opts)
+    with st.expander("Lig, ülke ve takım seç", icon=":material/tune:"):
+        sel = ui.match_filter("kp", opts)
 
-    c1, c2, c3 = st.columns(3)
-    days = c1.slider("Kaç gün içindeki maçlar", 1, 7, 3, key="kp_days")
+    c1, c2, c3, c4 = st.columns(4)
+    days = c1.slider("Gün sayısı", 1, 7, 3, key="kp_days")
     picks = c2.slider("Maç sayısı", 1, 6, 3, key="kp_picks")
     max_same = c3.slider(
         "Aynı pazardan en fazla",
@@ -66,14 +64,14 @@ if active_section == _KP_SECTIONS[0]:
         key="kp_max_same",
         help="Aynı pazar türünün bir kuponda art arda yığılmasını engeller (varsayılan 1).",
     )
-    league_limit = st.selectbox(
+    league_limit = c4.selectbox(
         "Aynı ligden en fazla",
         [None, 1, 2, 3],
         format_func=lambda v: "Sınırsız" if v is None else str(v),
         key="kp_league_cap",
     )
     kp_cats = st.pills(
-        "Dahil edilecek pazarlar (Çifte şans ve 1.5 Üst / 3.5 Alt varsayılan olarak kapalıdır)",
+        "Dahil edilecek pazarlar",
         list(service.COUPON_MARKET_CATEGORIES),
         selection_mode="multi",
         default=list(service.DEFAULT_COUPON_CATEGORIES),
@@ -82,12 +80,13 @@ if active_section == _KP_SECTIONS[0]:
 
     f1, f2 = st.columns(2)
     exclude_unc = f1.toggle(
-        "Yüksek belirsizlikli maçları hariç tut (Kademe M, piyasa farkı ≥15 puan)",
+        "Belirsizliği yüksek maçları çıkar",
         True,
         key="kp_excl_unc",
+        help="Kademe M veya piyasa farkı en az 15 puan olan maçları dışarıda bırakır.",
     )
     exclude_cups = f2.toggle(
-        "Yerel kupa maçlarını hariç tut (sürpriz/rotasyon riski yüksek)",
+        "Yerel kupa maçlarını çıkar",
         True,
         key="kp_excl_cups",
     )
@@ -140,7 +139,7 @@ if active_section == _KP_SECTIONS[0]:
         st.session_state.pop("kp_generated", None)
     if not kp_cats:
         st.info("En az bir pazar seç.")
-    if st.button("🎯 Kupon oluştur", type="primary", key="kp_run", disabled=not kp_cats):
+    if st.button("Kupon oluştur", type="primary", key="kp_run", disabled=not kp_cats):
         st.session_state["kp_filters"] = filters
         seed = None
         if mode == "Rastgele":
@@ -171,6 +170,7 @@ if active_section == _KP_SECTIONS[0]:
         )
         st.session_state.pop("kp_ai_review", None)
         st.session_state.pop("kp_saved_id", None)
+        st.session_state.pop("kp_excluded", None)
 
     gen = st.session_state.get("kp_generated")
     if gen:
@@ -183,17 +183,8 @@ if active_section == _KP_SECTIONS[0]:
             legs = gen["picks"]
             if len(legs) < picks:
                 st.warning(f"{picks} maç istedin. Pazar ve lig sınırlarıyla {len(legs)} maç seçilebildi.")
-            cols = st.columns(3)
-            cols[0].html(ui.stat_card("Maç", len(legs), f"{len({c['competition'] for c in legs})} lig"))
-            cols[1].html(ui.stat_card("Hepsi", ui.pct(gen["p"]), "Bağımsızlık varsayımı"))
-            cols[2].html(ui.stat_card("En az bir hata", ui.pct(1 - gen["p"]), "Model tahmini"))
-            with st.expander("Bir maçı çıkarırsam ne değişir?"):
-                st.caption("Kalan maçlar ilişkiliyse birleşik olasılık yanıltıcı olabilir.")
-                if len(legs) == 1:
-                    st.caption("Tek maç seçildi.")
-                else:
-                    for leg in sorted(legs, key=lambda x: x["p"]):
-                        st.write(f"{leg['home']} – {leg['away']} hariç · **{ui.pct(gen['p'] / leg['p'])}**")
+            gen = coupon_ui.draft(gen)
+            legs = gen["picks"]
             for c in legs:
                 tier = c.get("tier", "C")
                 unc_tag = " · ⚠️ yüksek belirsizlik" if c.get("high_uncertainty") else ""
@@ -204,7 +195,7 @@ if active_section == _KP_SECTIONS[0]:
                     else ""
                 )
                 st.html(
-                    f'<div class="ms-card" style="display:flex;justify-content:space-between;gap:1rem">'
+                    f'<div class="ms-card fs-leg">'
                     f"<div><b>{html.escape(c['home'])} – {html.escape(c['away'])}</b><br>"
                     f'<span class="ms-muted">{html.escape(c["league"] or "")} · '
                     f"{ui.local_time(c['kickoff_utc'])} · Kademe {html.escape(tier)}"
@@ -213,7 +204,7 @@ if active_section == _KP_SECTIONS[0]:
                     f"{ui.pct(c['p'])} · adil oran {ui.odds(c['p'])}</div></div>"
                 )
             st.markdown(
-                f"**Hepsinin birlikte gerçekleşme olasılığı: {ui.pct(gen['p'])}** · "
+                f"**{len(legs)} seçim** · "
                 f"adil bileşik oran {ui.odds(gen['p'])} · taranan aday maç: {gen['candidates']}"
             )
             a1, a2 = st.columns(2)

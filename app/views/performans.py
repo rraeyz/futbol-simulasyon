@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 import ui
-from components import learning
+from components import learning, trends
 
 from matchsim import export, service
 from matchsim.eval import (
@@ -47,17 +47,14 @@ def calibration_chart(points):
     )
 
 
-ui.heading("Model ne kadar doğru?", "Sistem")
-with st.container(border=True):
-    st.markdown(
-        "**Bu sayfa ne işe yarar? Sizin bir şey yapmanız gerekir mi?**  \n"
-        "Hayır — program açık kaldıkça yaklaşan maçların tahminlerini otomatik kilitler, maç bitince "
-        "gerçek skorla kıyaslar ve günde bir kez (bilgisayar gece kapalı olsa bile bir sonraki açılışta) "
-        "kendi öğrenme/kalibrasyon katmanlarını otomatik günceller. "
-        "Buradaki düğmeler yalnızca geceyi beklemeden anında yeniden ölçüm yapmak isterseniz vardır.  \n"
-        "**RPS nedir?** Olasılık hatasıdır (düşük daha iyi). Eşit tahminin hatası sonuçların "
-        "dağılımına bağlıdır. " + ui.DISCLAIMER
+ui.heading("Tahmin performansı", "Analiz")
+with st.expander("Tahminler nasıl ölçülüyor?", icon=":material/info:"):
+    st.write(
+        "Maç öncesinde kilitlenen tahminler normal süre sonuçlarıyla karşılaştırılır. "
+        "RPS, üç sonuca verilen olasılıkların hatasını ölçer. Sıfıra yaklaştıkça hata azalır. "
+        "İsabet, en yüksek olasılığı verdiğimiz sonucun gerçekleşme oranıdır."
     )
+    st.caption(ui.DISCLAIMER)
 
 log = service.prediction_log(conn)
 done = [
@@ -94,33 +91,18 @@ diag_rows = [
 ]
 diag = calibration.market_diagnostics(diag_rows)
 
-tab_summary, tab_learn, tab_history = st.tabs(
-    ["📊 Başarı Özeti", "🧠 Otomatik Öğrenme ve Katmanlar", "🔬 Geçmiş Testler ve Arşiv"]
-)
+tab_summary, tab_learn, tab_history = st.tabs(["Genel bakış", "Öz öğrenme", "Testler ve arşiv"])
 
 # --- Sekme 1: Basari Ozeti ---------------------------------------------------------------------
 with tab_summary:
-    c1, c2, c3 = st.columns(3)
-    c1.html(ui.stat_card("Kilitli tahmin", ui.fmt_int(len(log)), "maç öncesi dondurulmuş"))
-    c2.html(ui.stat_card("Örneklem", ui.fmt_int(len(done)), "seçili maçlar"))
-    c3.html(
-        ui.stat_card(
-            "Ortalama RPS",
-            ui.fmt_num(sum(r["rps"] for r in done) / len(done), 4) if done else "—",
-            "küçük daha iyi (< 0,20 güçlü)",
-        )
+    hits = sum(
+        np.argmax([r["p_home"], r["p_draw"], r["p_away"]])
+        == (0 if r["home_goals"] > r["away_goals"] else 1 if r["home_goals"] == r["away_goals"] else 2)
+        for r in done
     )
-
+    trends.summary(log, done, hits)
     if done:
-        hits = sum(
-            np.argmax([r["p_home"], r["p_draw"], r["p_away"]])
-            == (0 if r["home_goals"] > r["away_goals"] else 1 if r["home_goals"] == r["away_goals"] else 2)
-            for r in done
-        )
-        c1, c2, c3 = st.columns(3)
-        c1.html(ui.stat_card("1-X-2 isabeti", ui.pct(hits / len(done)), f"{hits} / {len(done)}"))
-        c2.html(ui.stat_card("İki resmî kadro", sum(r["official"] == 2 for r in done), "tahmine kaydedilen"))
-        c3.html(ui.stat_card("Hibrit", sum(r["hybrid"] for r in done), "piyasa destekli tahmin"))
+        trends.trajectory(done)
         with st.expander("Model deneyi · Beraberlik ve olasılık kalibrasyonu"):
             st.write(
                 "Aday model, 1-X-2 olasılıklarının keskinliğini ve beraberlik ağırlığını geçmişten öğrenir. "
@@ -174,22 +156,6 @@ with tab_summary:
                 "RPS": st.column_config.NumberColumn(format="%.4f"),
             },
         )
-        st.markdown("**Kümülatif RPS** (maç maç ortalama; çizgi aşağı indikçe daha iyi)")
-        if len(done) < 2:
-            st.caption("Grafik ikinci sonuçlanan maçtan sonra çizilir.")
-        else:
-            comparison = both or done
-            cum = pd.DataFrame(
-                {"Maç": range(1, len(comparison) + 1), "Model": np.cumsum([r["rps"] for r in comparison])}
-            )
-            cum["Model"] /= cum["Maç"]
-            if both:
-                st.caption(
-                    f"İki seri aynı {len(both)} maçı içerir. Hibrit sayısı {sum(r['hybrid'] for r in both)}."
-                )
-                cum["Piyasa (kapanış)"] = np.cumsum([r["market_rps"] for r in both]) / cum["Maç"]
-            st.line_chart(cum.set_index("Maç"))
-
         g1, g2 = st.columns(2)
         for col, key, title in ((g1, "data_tier", "Veri kademesine göre"), (g2, "kind", "Maç tipine göre")):
             groups: dict[str, list] = {}

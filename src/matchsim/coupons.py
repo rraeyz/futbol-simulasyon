@@ -437,3 +437,17 @@ def select_picks(candidates, picks, seed, max_same_market, max_same_league):
         "candidates": len(matches),
         "market_counts": dict(Counter(c["pick"] for c in chosen)),
     }
+
+
+def hit_distribution(legs):
+    """Farklı ve bağımsız maçlarda tam k seçimin tutma olasılığı."""
+    dist = np.array([1.0])
+    seen = set()
+    for leg in legs:
+        mid = leg["match_id"]
+        p = float(leg["p"])
+        if mid is None or mid in seen or not 0 <= p <= 1:
+            raise ValueError("Tekil maçlar ve geçerli olasılıklar gerekli.")
+        seen.add(mid)
+        dist = np.convolve(dist, [1 - p, p])
+    return dist.tolist()

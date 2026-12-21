@@ -303,3 +303,49 @@ def coupon_box(res: dict) -> None:
                     st.session_state.pop(f"cp_{sid}_{g}", None)
             coupon.clear()
             st.rerun()
+
+
+def draft(gen):
+    """Seçimleri üretilen kupondan ayrı tut, kayıttan sonra değişikliğe kapat."""
+    original = gen["picks"]
+    excluded = set(st.session_state.get("kp_excluded", ()))
+    saved = bool(st.session_state.get("kp_saved_id"))
+    legs = [c for c in original if c["match_id"] not in excluded]
+    prob = coupon_mod.hit_distribution(legs)
+    if not saved and len(original) > 1:
+        with st.expander(
+            "Seçimleri düzenle" + (f" · {len(excluded)} maç çıkarıldı" if excluded else ""),
+            expanded=bool(excluded),
+        ):
+            for leg in original:
+                mid = leg["match_id"]
+                off = mid in excluded
+                left, right = st.columns([4, 1], vertical_alignment="center")
+                proposed = legs + [leg] if off else [c for c in legs if c["match_id"] != mid]
+                effect = ui.pct(coupon_mod.hit_distribution(proposed)[-1]) if proposed else "—"
+                name = html.escape(f"{leg['home']} – {leg['away']}")
+                left.html(
+                    f'<b>{name}</b><div class="ms-muted">{"Eklenirse" if off else "Çıkarılırsa"}'
+                    f" tümünün tutma olasılığı {effect}</div>"
+                )
+                if right.button(
+                    "Geri ekle" if off else "Çıkar",
+                    key=f"edit_leg_{mid}",
+                    disabled=not proposed,
+                    width="stretch",
+                ):
+                    st.session_state["kp_excluded"] = excluded ^ {mid}
+                    st.session_state.pop("kp_ai_review", None)
+                    st.rerun()
+    bars = "".join(
+        f'<div><small>{ui.pct(p, 1)}</small><span><i style="height:{100 * p / max(prob):.3f}%"></i></span>'
+        f"<b>{k}/{len(legs)}</b></div>"
+        for k, p in enumerate(prob)
+    )
+    st.html(f"""<div class="fs-ticket"><div><small>TÜM SEÇİMLER</small>
+    <strong>{ui.pct(prob[-1])}</strong>
+    <span>{len(legs)} maç · {len({c["competition"] for c in legs})} lig</span>
+    <span>En az bir hata {ui.pct(1 - prob[-1])}</span></div>
+    <div><small>DOĞRU SEÇİM SAYISI</small><div class="fs-bars">{bars}</div></div></div>""")
+    st.caption("Her sütun tam o sayıda seçimin gerçekleşme olasılığıdır. Maçlar bağımsız varsayılır.")
+    return {**gen, "picks": legs, "p": prob[-1]}
