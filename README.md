@@ -6,6 +6,13 @@ Arayüz tarayıcında açılır, internete bir şey yüklemez.
 
 > **Bu bir bahis tavsiyesi değildir.** Program olasılık hesaplar; hiçbir sonuç kesin değildir.
 
+## v0.21.0 ile analiz
+
+- **Maçlar → Kadrolar** bölümünde taktik tahtasında iki mevkiye dokunarak oyuncuların yerini değiştir. Yalnızca yer değişimi tahmini etkilemez. Oyuncu değişikliğini senaryo olarak hesaplayabilirsin.
+- **Oyuncu** sayfasında ikinci oyuncuyu arayarak ortak dönemde karşılaştır. **Takım** sayfasında sezon kadrosuna bak.
+- **Performans** sayfasında lig seçerek 12 modeli karşılaştır. Deneyler kayıtlı tahmin ayarlarını korur. İsabet aralığı geçmiş test maçlarına, dinamik simülasyonun hata payı ise örnekleme değişkenliğine aittir.
+- **Veri durumu** bölümünde maçtan önce alınmış ilk 11'leri ve sağlayıcı uyumunu kontrol et. Ortak oyuncu oranı kaynakların aynı fikirde olma düzeyini gösterir.
+
 ## Maç ve kadro takibi
 
 - **Maçlar** ekranında gün ve favorilere göre filtrele. Bir maçı açıp kadroyu veya hücum ayarlarını değiştirerek aynı oturumda beş senaryoya kadar karşılaştır.

@@ -1,40 +1,41 @@
 # FutbolSim geliştirme notları
 
-## 21 Aralık 2026 · Devralma noktası
+## 21 Aralık 2026 · v0.21.0
 
-GitHub'daki v0.20.0 sürümü 8270c5c commitinden üretildi. Aşağıdaki değişiklikler main dalında bu sürümden sonra geliyor. Paket sürümü henüz artırılmadı.
+Maç merkezi, taktik tahtası, karşılaştırma, canlı grafikler ve model katkıları güncellendi. Sezon kadroları ve kulüp geçmişi maç kayıtlarına dayanır. API-Football kimliklerine ek olarak ESPN ve Sportmonks için dış kimlik bağlantıları tutulur. Logo kaynağı ve önbellek sırası korundu.
 
-| Commit | Yapılan iş |
-| --- | --- |
-| e4fc495 | Fikstürde takım ve lig arama, olasılığa göre sıralama, mobil maç panosu |
-| b9d2e5f | Ortak tahmin matrisi, hızlı skor sayımı ve parçalara bölünürken kaybolan simülasyonların korunması |
-| 3070a53 | Linux kurucusunda aynı sürüm zaten kurulu olsa bile --start isteğinin işlenmesi |
-| 4d09951 | Etkin ayarları koruyan eşleştirilmiş test, kayıt yapmadan deneme ve kadro öncesi/sonrası ölçümü |
-| 1901d42 | Kuponlarda lig ve pazar sınırları, birleşik seçimlerin sonuçlandırılması ve tekrarların süzülmesi |
+Tahmin analizi sim/analysis.py, kayıt işlemleri db/simulations.py ve kupon işlemleri coupons.py içinde ayrıldı. Sorgularda indeks kullanımı iyileştirildi. Maç düzeltmeleri model önbelleğini geçersiz kılar. Dinamik simülasyon parçalar hâlinde skor sayar ve 1X2 için örnekleme hatasını gösterir.
 
-## Doğrulananlar
+## Doğrulama
 
-- Çevrimdışı testlerde 325 test geçti, ağ gerektiren 6 test kapsam dışı kaldı. Ruff kontrolü geçti.
-- 295 bitmiş maçın kayıtlı gol beklentileri ve rho değerleri kullanılarak hesaplanan skor matrisleri önceki sürümle aynı çıktı. Aynı tohumla 100.000 Monte Carlo denemesinin skorları da eşleşti. Bu ölçüm uçtan uca tahmin doğruluğunun arttığını göstermez.
-- Veri kopyasında dört ligden 449 doğrulama ve 262 test maçı kullanıldı. Etkin gol ağırlığı 0,35 ve üstünlük ölçeği 1,20 korundu. Etkin modelin RPS değeri 0,19807, varsayılanın 0,19854 oldu. Farkın güven aralığı sıfırı içeriyor.
-- Test kopyasında oyuncu arama, öz öğrenme denemesi, fikstür filtresi ve kupon oluşturma/kaydetme çalıştı. Linux kurucusunda aynı sürüm için başlatma isteğinin olduğu ve olmadığı durumlar izole testten geçti.
+v0.20.0 ile aynı veritabanı kopyasında walkforward.collect için 1.500 maç sınırında 1.499 eşleşme bulundu. Her maçta üç yöntemin de 1X2 olasılıkları aynı kaldı.
 
-## Sıradaki işler
+| Yöntem | RPS | Log kaybı | İsabet |
+| --- | ---: | ---: | ---: |
+| Model | 0,20633 | 0,98930 | %52,84 |
+| Hibrit | 0,20124 | 0,97324 | %54,17 |
+| Piyasa | 0,20037 | 0,96954 | %53,24 |
 
-1. **Geçmiş maç karşılaştırmasını tamamla.** 1.500 maçlık geniş testin sonucu henüz doğrulanmadı. 8270c5c ile güncel kodu aynı veritabanı kopyası ve aynı katsayılarla çalıştır. Her sürümde matchsim.eval.walkforward.collect(conn, limit=1500) çıktısını maç kimliğine göre eşleştir. Gerçek eşleşme sayısını, bağımsız model, piyasa ve hibrit tahminler için RPS, log loss ve isabeti raporla. Yalnızca hızlandırma yapılan hesaplarda olasılıkların değişmediğini doğrula.
-2. **Öz öğrenme.** Performans ekranında geçmiş denemeleri tarih, lig, sürüm ve örneklemle sakla. Sıcaklık kalibrasyonunda maç öncesi kayıt, normal süre sonucu ve kronolojik ayrım kontrollerini diğer katmanlarla eşitle. Günlük işlem ile manuel çalışmanın çakışmasını önle. Etkin ayarları geri alma ve yeni maçlarla bağımsız doğrulama ekle.
-3. **Kuponlar.** Uzatma, penaltı, erteleme ve iptal durumlarını ayır. Normal süre sonucu bilinmeyen ayakları yanlış sonuçlandırma. Manuel kuponlarda başlamış maçları ve aynı karşılaşmanın farklı kimliklerini denetle. Geçmiş pazar ağırlıklarını yalnızca o gün bilinen sonuçlarla sınayıp örneklem ve Brier değerlerini karşılaştır. Aynı maçın hem tahmin hem kupon verisinden öğrenmeye katkısını incele.
-4. **Kadrolar ve logolar.** Canlı fikstürde resmî ilk 11'in ilk görülme zamanını, tahmin yenilenmesini ve kilitlenmesini doğrula. Sağlayıcı kimliklerini, transfer tarihçesini ve sezon kadrolarını karşılaştır. Sadece isim benzerliğiyle kalıcı birleştirme yapma. Mevcut logo kaynak sırasını ve önbelleği koru.
-5. **Arayüz.** Maç panosunu telefon ve masaüstünde uzun takım adlarıyla kontrol et. Oyunculara aynı zaman aralığında dakika, maç, 90 dakika başına katkı ve veri kapsamıyla karşılaştırma ekle. Taktik saha üzerinde oyuncu değişimini ve tahmin etkisini göster.
-6. **Motor ve mimari.** Servis katmanını tahmin, simülasyon ve kayıt sorumluluklarına ayır. Lig bazlı zaman ağırlığı, Elo ve Dixon-Coles karışımı, belirsizlik ve Monte Carlo yakınsamasını ayrı deneylerle ölç. Doğrulanmış üstünlük olmadan etkin tahmin katsayılarını değiştirme.
-7. **Sonraki yayın.** Linux'ta gerçek güncelleme sonrası yeniden açılmayı, Windows'ta sessiz kurulumu ve başlatmayı doğrula. Ağ testlerini çalıştır. Yeni paket için sürümü ve yayın notlarını güncelle. Aynı v0.20.0 etiketiyle mevcut paketin üzerine yazma.
+- Yerel geçmiş taraması 611 saniyeden 21,8 saniyeye indi. Eşzamanlı yük ve önbellek koşulları farklıydı. Tek maçta analitik hesap ilk çalışmada 852 ms'den 406 ms'ye, tekrarda 422 ms'den 32 ms'ye indi. Monte Carlo kısmı yaklaşık 210 ms sürdü.
+- 295 kayıtlı maçın skor matrisleri ve aynı tohumlu 100.000 denemenin skorları eşleşti.
+- Öz öğrenme 449 doğrulama ve 262 test maçında etkin 0,35 gol ağırlığını ve 1,20 üstünlük ölçeğini korudu. Gün bazlı eşleştirilmiş yeniden örnekleme ile fark ölçülüyor.
+- Altı ligde haftalık Dixon-Coles uyarlaması, zaman ağırlığı ve Elo payı birlikte denendi. Süper Lig'deki 159 test maçında RPS 0,20732'den 0,20616'ya indi. Farkın %95 aralığı sıfırı içerdiği için etkin ayar değişmedi. Bayesçi aralık, testteki isabet oranına aittir.
+- 167 arşivlenmiş maçın sağlayıcı yanıtı maçtan 40 dakika önce ve 2 saat sonra yeniden işlendi. 334 tam 11 korundu. Bu test canlı veri teslim zamanını ölçmez.
+- 336 test geçti. Anahtar gerektiren altı sağlayıcı testi atlandı. Oyuncu karşılaştırması, taktik değişimi, dinamik simülasyon, canlı grafik, öğrenme ve kupon kaydı ayrı veri kopyasında denendi.
+
+## Sonraki saha kontrolleri
+
+1. Veri denetiminde yeni maçların ilk görülme saatlerini, kilitli tahmin kaynağını ve maç sonu ortak oyuncu sayısını izle. Uygulama açıkken alınan kayıtları arşiv canlandırmasından ayrı değerlendir.
+2. Yeni bağımsız dönemlerde lig deneylerini ve kupon pazarlarının Brier skorlarını tekrar ölç. Aynı test dönemini tekrar tekrar kullanarak katsayı seçme.
+3. Maç kadrosundan çıkarılan kulüp geçişlerini resmî transfer tarihi gibi kullanma. Farklı kimlikli adaşları ve uzayan sakatlıkları ayrıca incele.
+4. Linux'ta sürüm değişimi sonrası gerçek masaüstü oturumunda yeniden açılmayı izle. Aynı sürüm ve --start yolu izole testten geçti.
 
 ## Kontrol komutları
 
 ```sh
 uv run ruff check app src tests
 uv run pytest -q -m 'not network'
-uv run pytest -q -m network
+uv lock --check
 ```
 
-Deneylerde ayrı bir MATCHSIM_DATA_DIR kullan. Kullanıcı veritabanını, anahtarları, yerel ayarları ve yedekleri depoya ekleme.
+Deneyler için ayrı bir MATCHSIM_DATA_DIR kullan. Yerel veri, anahtar ve yedekleri depoya ekleme.
