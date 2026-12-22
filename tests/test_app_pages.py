@@ -368,9 +368,26 @@ def test_batch_simulation_ui_and_retrospective_performance_separation(tmp_path, 
 
     at = AppTest.from_file("../app/views/maclar.py", default_timeout=60).run()
     assert not at.exception, at.exception
+    assert "Kalan 1 maçı" in at.button(key="run_batch_btn").label
+    assert not any("kombine" in e.label for e in at.expander)
+    at = at.button_group(key="batch_when").set_value("all").run()
     at = at.button(key="run_batch_btn").click().run()
     assert not at.exception, at.exception
     assert any("2 maç işlendi" in s.value for s in at.success)
+
+    assert at.button(key="run_batch_btn").disabled
+    at = at.toggle(key="batch_refresh").set_value(True).run()
+    assert "Tüm 2 maçı" in at.button(key="run_batch_btn").label
+    assert not at.button(key="run_batch_btn").disabled
+    at = at.button(key="up_open_2").click().run()
+    assert not at.exception, at.exception
+    sid = at.session_state["sim"]
+    at = at.slider(key=f"att_home_{sid}").set_value(10).run()
+    at = at.button(key="replay_match").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["sim"] == sid
+    assert at.slider(key=f"att_home_{sid}").value == 0
+    assert conn.execute("SELECT count(*) FROM simulations WHERE match_id=2").fetchone()[0] == 1
 
     # Performans sayfasinda geriye donuk simulasyonlar ayri bolumde gorunmeli
     at_perf = AppTest.from_file("../app/views/performans.py", default_timeout=60).run()
@@ -381,3 +398,20 @@ def test_batch_simulation_ui_and_retrospective_performance_separation(tmp_path, 
     config.save_local("app.show_started_matches", False)
     at_hidden = AppTest.from_file("../app/views/maclar.py", default_timeout=60).run()
     assert "Başlayan ve biten maçlar" not in [h.value for h in at_hidden.subheader]
+
+
+def test_batch_plan_skips_saved_across_pages_and_ignores_duplicates(monkeypatch):
+    import sqlite3
+
+    monkeypatch.syspath_prepend(str(config.ROOT / "app"))
+    from components.batch import plan
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE simulations(match_id INTEGER)")
+    conn.executemany("INSERT INTO simulations VALUES(?)", [(i,) for i in range(505)] + [(0,), (None,)])
+    rows = [dict(id=i, status="NS") for i in range(520)]
+    all_rows, remaining = plan(conn, rows + rows + [dict(id=520, status="PST")])
+    assert all_rows == rows
+    assert remaining == rows[505:]
+    assert plan(conn, []) == ([], [])
+    conn.close()

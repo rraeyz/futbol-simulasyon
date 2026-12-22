@@ -18,7 +18,6 @@ from matchsim.eval import (
 from matchsim.features import context
 
 conn = ui.conn()
-ui.css()
 
 
 def calibration_chart(points):

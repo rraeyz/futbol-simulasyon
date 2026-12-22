@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pandas as pd
 import streamlit as st
 import ui
-from components import centre, lineup_ui, match_panels, onboarding
+from components import batch, centre, lineup_ui, match_panels, onboarding
 from components import coupon as coupon_ui
 
 from matchsim import config, explore, service
@@ -20,7 +20,6 @@ coupon_options = coupon_ui.coupon_options
 coupon_box = coupon_ui.coupon_box
 
 conn = ui.conn()
-ui.css()
 
 
 def open_sim(sim_id: int):
@@ -47,10 +46,6 @@ def team_options(database: str) -> list[tuple[int, str]]:
         return r["name"] + (f" · {ui.country_tr(r['country'])}" if r["country"] else "")
 
     return [(r["id"], label(r)) for r in rows]
-
-
-def coupon_suggestion(fx):
-    coupon_ui.coupon_suggestion(conn, fx)
 
 
 def review_tag(rv: dict) -> str:
@@ -165,7 +160,7 @@ def home_screen():
         until=(now + timedelta(days=days)).isoformat(timespec="seconds"),
     )
     shown = st.session_state.get("up_n", 9)
-    up = explore.fixtures(conn, fx, "upcoming", limit=500)
+    up = explore.fixtures(conn, fx, "upcoming", limit=-1)
     fav_cfg = config.settings().get("favorites") or {}
     fav_teams = set(fav_cfg.get("teams") or [])
     fav_leagues = set(fav_cfg.get("leagues") or [])
@@ -184,6 +179,7 @@ def home_screen():
     up = centre.shortlist(up, fav_teams, fav_leagues, now)
     if up:
         up = centre.find_matches(up)
+    batch.panel(conn, up, fx, now, days)
     if not opts["teams"]:
         total_matches = conn.execute("SELECT count(*) FROM matches").fetchone()[0]
         if total_matches == 0:
@@ -273,57 +269,6 @@ def home_screen():
         st.session_state["up_n"] = shown + 9
         st.rerun()
 
-    st.subheader("Analiz araçları")
-    with st.expander("Toplu simülasyon · Gelişmiş filtreler"):
-        st.caption(
-            "Seçili filtreye (ülke, kulüp/milli, lig, takım) uyan maçlar tek düğmeyle parça parça "
-            "simüle edilir. Başlamış/bitmiş maçlar yalnızca kendi başlama saatinden önceki veriyle "
-            "(sızıntısız) hesaplanır ve 'geriye dönük' etiketi alır; aynı maç ve veri için önceki "
-            "simülasyon güncellenir."
-        )
-        b_col1, b_col2 = st.columns([3, 2])
-        batch_when = (
-            b_col1.segmented_control(
-                "Kapsam",
-                ["upcoming", "played", "all"],
-                default="all",
-                format_func={"upcoming": "Yaklaşan", "played": "Başlamış / bitmiş", "all": "Hepsi"}.get,
-                key="batch_when",
-            )
-            or "all"
-        )
-        batch_days = b_col2.slider("Geçmiş/gelecek gün penceresi", 1, 30, days, key="batch_days")
-        batch_fx = explore.Filter(
-            countries=sel["countries"],
-            kind=sel["kind"],
-            leagues=sel["leagues"],
-            teams=sel["teams"],
-            since=(now - timedelta(days=batch_days)).isoformat(timespec="seconds")
-            if batch_when != "upcoming"
-            else now.isoformat(timespec="seconds"),
-            until=(now + timedelta(days=batch_days)).isoformat(timespec="seconds"),
-        )
-        batch_rows = explore.fixtures(conn, batch_fx, batch_when, limit=200)
-        st.caption(
-            f"Lig ve takım filtrelerine göre {len(batch_rows)} maç · En fazla 200 · Hızlı seçim hariç."
-        )
-        if st.button(
-            f"Filtredeki {len(batch_rows)} maçı simüle et",
-            disabled=not batch_rows,
-            key="run_batch_btn",
-        ):
-            bar = st.progress(0.0, text="Toplu simülasyon başlatılıyor…")
-            rep = service.run_batch(
-                conn,
-                batch_rows,
-                progress=lambda frac: bar.progress(frac, text=f"Simüle ediliyor… {ui.pct(frac, 0)}"),
-            )
-            bar.empty()
-            st.success(
-                f"{rep['total']} maç işlendi: {rep['created']} yeni, {rep['updated']} güncellendi "
-                f"({rep['retrospective']} geriye dönük)."
-            )
-    coupon_suggestion(fx)
     started_box(sel)
     st.subheader("Son simülasyonlar")
     centre.archive(conn, open_sim)
@@ -902,9 +847,41 @@ def match_screen(sim_id: int):
     if res is None:
         close_sim()
         st.rerun()
-    if st.button("← Maçlara dön"):
+    back, refresh = st.columns([1, 1])
+    if back.button("← Maçlara dön", width="stretch"):
         close_sim()
         st.rerun()
+    if refresh.button(
+        "Yeniden simüle et",
+        icon=":material/refresh:",
+        type="primary",
+        width="stretch",
+        key="replay_match",
+        help="Güncel verilerle hesaplar. Elle seçilen 11 ve senaryo ayarları sıfırlanır.",
+    ):
+        try:
+            with st.spinner("Maç yeniden hesaplanıyor…"):
+                mid = res.get("match_id")
+                if mid is None:
+                    fresh = service.run(conn, res["home"]["id"], res["away"]["id"], res["match_type"])
+                else:
+                    fixture = conn.execute("SELECT * FROM matches WHERE id=?", (mid,)).fetchone()
+                    if not fixture:
+                        st.warning("Maç artık fikstürde yok. Kayıtlı sonuç korunuyor.")
+                        return
+                    fresh = service.run_fixture(conn, fixture)
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
+            st.warning("Veritabanı meşgul. Birkaç saniye sonra yeniden dene.")
+        else:
+            for key in ("att_home", "def_home", "att_away", "def_away"):
+                st.session_state.pop(f"{key}_{fresh['id']}", None)
+            open_sim(fresh["id"])
+            st.session_state["replayed"] = fresh["id"]
+            st.rerun()
+    if st.session_state.pop("replayed", None) == sim_id:
+        st.toast("Simülasyon güncellendi.", icon="✅")
     h_info = service.team_info(conn, res["home"]["id"])
     a_info = service.team_info(conn, res["away"]["id"])
     h = {**res["home"], **{k: v for k, v in h_info.items() if v is not None}}

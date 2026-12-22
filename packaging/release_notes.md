@@ -1,8 +1,9 @@
-## Futbol Maç Simülasyonu v0.23.0
+## Futbol Maç Simülasyonu v0.23.1
 
-- **Maçlar → Karşılaştır** bölümünde dört maçın sonuç, 2,5 üst ve karşılıklı gol olasılıklarını yan yana inceleyebilirsin.
-- **Kupon oluştur** ekranında ilk taslaktaki maçları dışarıda bırakan bir alternatif hazırlayabilir ve seçimlerini kaybetmeden iki taslak arasında geçiş yapabilirsin.
-- Bir maçın kaç açık kuponda yer aldığını görüp istersen bu maçları yeni otomatik seçimlerden çıkarabilirsin.
-- **Kayıtlı kuponlar** ekranında her seçimin skorunu ve durumunu takip edebilir, takım, lig, seçim, kupon adı veya numarasıyla arayabilirsin. Silme işlemi için onay eklenmiştir.
+- Sayfa geçişlerinde sol menünün ve içerik alanının sıçraması düzeltildi.
+- **Maçlar → Toplu simülasyon** artık fikstür listesinin üstünde. Arama ve hızlı filtrelere uyan tüm sayfalarda yalnızca kalan maçları çalıştırabilirsin. Önceki 200 maç sınırı kaldırıldı.
+- Kayıtlı maçları yenilemek için **Kayıtlı maçları da yeniden simüle et** seçeneğini aç. Otomatik tahminler, kaydedilmiş simülasyonlardan ayrı sayılır.
+- Maç detayında **Yeniden simüle et** güncel verileri kullanır ve geçici senaryo ayarlarını sıfırlar.
+- Maç merkezindeki ikinci kupon oluşturma alanı kaldırıldı. Kuponlarını **Kuponlar** sayfasından yönetebilirsin.
 
-Tahmin motoru, etkin katsayılar ve öz öğrenme sistemi değişmedi. Birleşik olasılıklar maçların bağımsız olduğu varsayımıyla hesaplanır.
+Tahmin motoru ve öz öğrenme ayarları değişmedi.

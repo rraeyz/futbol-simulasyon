@@ -13,7 +13,6 @@ from matchsim import config, live
 from matchsim.ingest import espn
 
 conn = ui.conn()
-ui.css()
 
 
 def _live_markets_table(res: dict) -> list[tuple[str, float]]:

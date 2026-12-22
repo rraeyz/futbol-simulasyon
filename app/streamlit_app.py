@@ -6,6 +6,8 @@ from matchsim.ingest import scheduler
 
 st.set_page_config(page_title="Maç Simülasyonu", page_icon="⚽", layout="wide")
 
+ui.css()
+
 st.logo(
     """<svg xmlns="http://www.w3.org/2000/svg" width="172" height="38" viewBox="0 0 172 38">
 <rect width="172" height="38" rx="10" fill="#102c40"/>

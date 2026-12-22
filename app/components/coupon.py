@@ -1,14 +1,13 @@
-"""Coklu mac olasilik senaryosu (kombine) ve tekil mac kupon olasilik kutusu."""
+"""Kupon seçenekleri, maç olasılıkları ve kayıtlı kupon kartları."""
 
 import html
-from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import numpy as np
 import streamlit as st
 import ui
 
-from matchsim import config, explore, preview, service
+from matchsim import config, service
 from matchsim import coupons as coupon_mod
 
 # risk duzeyi -> secim basina olasilik araligi (ana pazarlar MS / 2.5 / KG icin gercekci araliklar)
@@ -74,156 +73,6 @@ def coupon_options(res: dict) -> dict[str, dict]:
     groups = {g: {k: f(i, j) for k, f in opts.items()} for g, opts in COUPON_GROUPS.items()}
     groups["Tam skor"] = {f"Skor {a}-{b}": (i == a) & (j == b) for a, b, _ in res["markets"]["top_scores"]}
     return groups
-
-
-def coupon_suggestion(conn, fx) -> None:
-    """Coklu mac olasilik senaryosu: veri kalitesi kapisi, pazar cesitliligi ve bilesik risk uyarisi."""
-    with st.expander("🎫 Çoklu maç olasılık senaryosu (kombine)"):
-        st.caption(
-            "Yukarıdaki filtreye uyan yaklaşan maçlardan seçtiğin olasılık bandında örnek çoklu senaryo "
-            "kurar. Her maçtan en fazla bir seçenek alınır; aynı pazarın (ör. Çifte Şans 12) art arda "
-            "yığılması çeşitlilik sınırıyla engellenir. Piyasa destekli hibrit mod açıkken maç öncesi "
-            "oranlar olasılıklara dahildir; yine de dış bahisçi kâr payı hesaba katılmaz."
-        )
-        c1, c2, c3 = st.columns(3)
-        days = c1.slider("Kaç gün içindeki maçlar", 1, 7, 3, key="cs_days")
-        picks = c2.slider("Maç sayısı", 1, 6, 3, key="cs_picks")
-        max_same = c3.slider(
-            "Aynı pazardan en fazla",
-            1,
-            3,
-            1,
-            key="cs_max_same",
-            help="Örneğin 1 seçildiğinde aynı pazar türü bir kuponda en fazla 1 maçta yer alır.",
-        )
-        cats = st.pills(
-            "Dahil edilecek pazarlar (Çifte şans ve 1.5 Üst / 3.5 Alt varsayılan olarak kapalıdır)",
-            list(service.COUPON_MARKET_CATEGORIES),
-            selection_mode="multi",
-            default=list(service.DEFAULT_COUPON_CATEGORIES),
-            key="cs_cats",
-        )
-        exclude_unc = st.toggle(
-            "Yüksek belirsizlikli maçları hariç tut (Kademe M, farklı lig/kupa veya az maçlı takımlar)",
-            True,
-            key="cs_excl_unc",
-        )
-        risk = (
-            st.segmented_control(
-                "Risk düzeyi (düşük risk = yüksek olasılık)",
-                list(RISK),
-                default="Orta risk",
-                key="cs_risk",
-            )
-            or "Orta risk"
-        )
-        band = st.slider(
-            "Seçim başına olasılık aralığı",
-            0.10,
-            0.95,
-            RISK[risk],
-            0.01,
-            format="%.2f",
-            key=f"band_{risk}",
-        )
-        st.caption(
-            f"Seçim başına adil oran {ui.odds(band[1])} – {ui.odds(band[0])}. "
-            "Parametre belirsizliği ve geçmiş pazar güvenilirliği sıralamaya dahildir."
-        )
-        mode = (
-            st.segmented_control("Seçim", ["En güvenilir", "Rastgele"], default="En güvenilir")
-            or "En güvenilir"
-        )
-        label = "Yeni senaryo oluştur" if st.session_state.get("coupon_suggestion") else "Senaryo oluştur"
-        b1, b2 = st.columns([2, 1])
-        if b1.button(label, type="primary", key="cs_run", width="stretch"):
-            seed = None
-            if mode == "Rastgele":
-                seed = st.session_state["coupon_seed"] = st.session_state.get("coupon_seed", 0) + 1
-            until = (datetime.now(UTC) + timedelta(days=days)).isoformat(timespec="seconds")
-            ids = tuple(
-                sorted(m["id"] for m in explore.fixtures(conn, replace(fx, until=until), "upcoming", 500))
-            )
-            cands = _candidates(
-                conn,
-                days,
-                band,
-                ids,
-                exclude_unc,
-                tuple(cats) if cats else service.DEFAULT_COUPON_CATEGORIES,
-            )
-            st.session_state["coupon_suggestion"] = service.pick_coupon(
-                cands, picks, seed, max_same_market=max_same
-            )
-            st.session_state.pop("cs_ai_review", None)
-        if b2.button("🎫 Kuponlar sayfasına git", key="cs_goto_coupons", width="stretch"):
-            st.switch_page("views/kuponlar.py")
-        res = st.session_state.get("coupon_suggestion")
-        if not res:
-            return
-        if not res["picks"]:
-            st.warning(
-                "Bu ayarlarla uygun seçenek bulunamadı; olasılık aralığını genişletmeyi, gün sayısını "
-                "artırmayı veya yüksek belirsizlik filtresini gevşetmeyi deneyin."
-            )
-            return
-        if len(res["picks"]) < picks:
-            st.caption("Pazar sınırları veya filtreler nedeniyle daha az maç seçildi.")
-        st.caption("Birleşik olasılık, farklı maçların bağımsız olduğu varsayımıyla hesaplanır.")
-        for c in res["picks"]:
-            tier = c.get("tier", "C")
-            unc_tag = " · ⚠️ yüksek belirsizlik" if c.get("high_uncertainty") else ""
-            hyb_tag = " · piyasa hibrit" if c.get("market_applied") else ""
-            div_tag = (
-                f" · ⚠️ model–piyasa farkı ({c['market_gap_pp']:.0f} puan)"
-                if c.get("market_divergent") and c.get("market_gap_pp") is not None
-                else ""
-            )
-            st.html(
-                f'<div class="ms-card" style="display:flex;justify-content:space-between;gap:1rem">'
-                f"<div><b>{html.escape(c['home'])} – {html.escape(c['away'])}</b><br>"
-                f'<span class="ms-muted">{html.escape(c["league"] or "")} · {ui.local_time(c["kickoff_utc"])}'
-                f" · Kademe {html.escape(tier)}{hyb_tag}{unc_tag}{div_tag}"
-                f'</span></div><div style="text-align:right"><b>{html.escape(c["pick"])}</b><br>'
-                f"{ui.pct(c['p'])} · adil oran {ui.odds(c['p'])}</div></div>"
-            )
-        st.markdown(
-            f"**Hepsinin birlikte gerçekleşme olasılığı: {ui.pct(res['p'])}** · "
-            f"adil bileşik oran {ui.odds(res['p'])}"
-        )
-        ac1, ac2 = st.columns(2)
-        if ac1.button("💾 Kuponu kaydet (Kuponlar'da takip et)", key="cs_save_btn", width="stretch"):
-            ai_txt = (st.session_state.get("cs_ai_review") or {}).get("text")
-            cid = coupon_mod.save_coupon(
-                conn,
-                res["picks"],
-                risk_level=risk,
-                source="auto",
-                ai_review=ai_txt,
-            )
-            st.success(f"Kupon #{cid} kaydedildi; maçlar bittikçe Kuponlar sayfasında otomatik sonuçlanır.")
-        if ac2.button("🤖 Yapay zeka kupon incelemesi", key="cs_ai_btn", width="stretch"):
-            with st.spinner("Kupon inceleniyor…"):
-                rel = coupon_mod.market_reliability(conn)
-                st.session_state["cs_ai_review"] = preview.review_coupon(
-                    conn, res["picks"], res["p"], reliability=rel.get("markets")
-                )
-        ai_rev = st.session_state.get("cs_ai_review")
-        if ai_rev:
-            with st.container(border=True):
-                st.markdown(ai_rev["text"])
-                st.caption(
-                    f"Kaynak: {ai_rev['source']}" + (f" · {ai_rev['note']}" if ai_rev.get("note") else "")
-                )
-        if len(res["picks"]) >= 4:
-            st.warning(
-                f"{len(res['picks'])} maçlık kombinede her maç yüksek olasılıklı görünse bile bileşik "
-                "olasılık hızla düşer ve dış piyasa marjı her maçta katlanarak büyür. " + ui.DISCLAIMER
-            )
-        st.caption(
-            f"{res['candidates']} uygun maç tarandı. Örneğin %80 olasılıklı 5 bağımsız seçimin "
-            f"hepsinin birlikte tutma şansı yaklaşık %33'tür ($0,80^5$). " + ui.DISCLAIMER
-        )
 
 
 def coupon_box(res: dict) -> None:

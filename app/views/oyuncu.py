@@ -11,7 +11,6 @@ from matchsim.db import aliases
 from matchsim.features import lineup_editor, player_value
 
 conn = ui.conn()
-ui.css()
 
 
 @st.cache_data(ttl=300, show_spinner="Oyuncu listesi hazırlanıyor…")

@@ -192,8 +192,9 @@ def test_match_detail_renders_stat_cards_and_deduplicated_coupon(tmp_path, monke
     st.cache_resource.clear()
 
     at = AppTest.from_file("../app/views/maclar.py", default_timeout=60)
-    at.session_state["sim"] = res["id"]
+    at.query_params["sim"] = str(res["id"])
     at = at.run()
     assert not at.exception, at.exception
     html_all = " ".join(str(h.proto.body) for h in at.get("html"))
     assert "ms-stat-card" in html_all
+    assert at.button(key="replay_match").label == "Yeniden simüle et"

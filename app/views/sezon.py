@@ -6,7 +6,6 @@ import ui
 from matchsim import export, service
 
 conn = ui.conn()
-ui.css()
 ui.heading("Sezon simülasyonu", "Organizasyonlar")
 st.caption(
     "Ligin kalan bütün maçları bugünkü modelle 10.000 kez oynatılır; puan eşitliği ligin kurallarıyla "

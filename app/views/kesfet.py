@@ -9,7 +9,6 @@ import ui
 from matchsim import explore, service
 
 conn = ui.conn()
-ui.css()
 POS = ui.POS_LONG
 
 ui.heading("Ligler ve fikstür", "Keşfet")

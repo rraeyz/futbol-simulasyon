@@ -11,7 +11,6 @@ from matchsim.features import lineup_editor as le
 from matchsim.features import player_value
 
 conn = ui.conn()
-ui.css()
 
 ui.heading("Takım profili", "Keşfet")
 teams = conn.execute(

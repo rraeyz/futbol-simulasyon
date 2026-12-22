@@ -12,7 +12,6 @@ from matchsim.eval import lineup_calibration, odds_freshness
 from matchsim.ingest import scheduler
 
 conn = ui.conn()
-ui.css()
 tz = ZoneInfo(config.settings()["timezone"])
 ui.heading("Veri durumu", "Sistem")
 

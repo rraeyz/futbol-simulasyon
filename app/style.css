@@ -171,4 +171,9 @@
 .fs-breakdown div:nth-child(2) i{background:#899dbb}
 .fs-breakdown div:nth-child(3) i{background:#508af4}
 .fs-breakdown div:nth-child(n+4) i{background:#a78bfa}
+.fs-batch{display:grid;grid-template-columns:repeat(3,1fr);gap:.5rem}
+.fs-batch>div{background:#8298b212;border:1px solid #8298b230;border-radius:12px;
+ padding:.7rem clamp(.4rem,2vw,1.2rem);font-size:.82rem;overflow-wrap:anywhere}
+.fs-batch>div:last-child{background:#15ba8d14;border-color:#15ba8d66}
+.fs-batch b{display:block;font-size:1.5rem;font-weight:650}
 </style>

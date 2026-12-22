@@ -17,7 +17,6 @@ from matchsim.ingest import (
 )
 
 conn = ui.conn()
-ui.css()
 cfg = config.settings()
 ui.heading("Ayarlar", "Sistem")
 

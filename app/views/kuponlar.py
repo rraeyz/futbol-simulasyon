@@ -14,7 +14,6 @@ from matchsim import explore, preview, service
 from matchsim.model.lambdas import DOMESTIC_CUP_IDS
 
 conn = ui.conn()
-ui.css()
 
 # Sayfa acildiginda bitmis maclara ait bekleyen kuponlari en fazla 60 sn'de bir otomatik sonuclandir
 _now_ts = time.monotonic()
