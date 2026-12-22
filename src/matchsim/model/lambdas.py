@@ -7,6 +7,7 @@ neyin eksik oldugunu ve nedenini kullaniciya soyler.
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 
 import numpy as np
 import yaml
@@ -69,9 +70,6 @@ def _finished(conn, before: str, where: str = "1", args: tuple = ()):
     )
 
 
-_CACHE: dict[tuple, object] = {}
-
-
 _STAMP: dict[int, tuple] = {}
 
 
@@ -99,18 +97,13 @@ def _cached(conn, name: str, *args):
     except FileNotFoundError:
         version = None
     extra = (league_params.signature(), str(learned), version) if name == "league" else ()
-    key = (name, conn, n, *extra, *args)
-    if key not in _CACHE:
-        if len(_CACHE) > 256:
-            _CACHE.clear()
-        result = {
-            "league": _league_model,
-            "league_elo": _league_elo_state,
-            "elo": _elo_state,
-        }[name](conn, *args)
-        _CACHE[key] = result
-        return result
-    return _CACHE[key]
+    return _model_entry(name, conn, n, extra, args)
+
+
+@lru_cache(maxsize=256)
+def _model_entry(name, conn, revision, signature, args):
+    """Eşzamanlı okumalarda tek kayıt çıkarılır, diğer ligler önbellekte kalır."""
+    return {"league": _league_model, "league_elo": _league_elo_state, "elo": _elo_state}[name](conn, *args)
 
 
 def _league_model(conn, league: int, day: str):

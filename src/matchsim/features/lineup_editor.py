@@ -60,13 +60,15 @@ def squad(
             SELECT l.player_id, max(m.kickoff_utc) AS last_team_ko
             FROM lineups l
             JOIN matches m ON m.id = l.match_id
-            WHERE l.team_id = :team AND m.kickoff_utc >= :since AND m.kickoff_utc < :until
+            WHERE l.team_id = :team AND :team IN (m.home_team_id,m.away_team_id)
+            AND m.kickoff_utc >= :since AND m.kickoff_utc < :until
             GROUP BY l.player_id
             UNION
             SELECT s.player_id, max(m.kickoff_utc) AS last_team_ko
             FROM player_match_stats s
             JOIN matches m ON m.id = s.match_id
-            WHERE s.team_id = :team AND m.kickoff_utc >= :since AND m.kickoff_utc < :until AND s.minutes>0
+            WHERE s.team_id = :team AND :team IN (m.home_team_id,m.away_team_id)
+            AND m.kickoff_utc >= :since AND m.kickoff_utc < :until AND s.minutes>0
             GROUP BY s.player_id
         ),
         cand AS (
@@ -85,13 +87,17 @@ def squad(
         WHERE p.position IS NOT NULL
         AND NOT EXISTS (
             SELECT 1 FROM lineups l JOIN matches m ON m.id=l.match_id JOIN teams other ON other.id=l.team_id
-            WHERE l.player_id=c.player_id AND l.team_id!=:team AND other.national=t.national
+            WHERE l.player_id=c.player_id AND l.team_id IN (m.home_team_id,m.away_team_id)
+             AND l.team_id!=:team
+            AND other.national=t.national
             AND m.kickoff_utc>c.last_team_ko AND m.kickoff_utc<:until
         )
         AND NOT EXISTS (
             SELECT 1 FROM player_match_stats s JOIN matches m ON m.id=s.match_id
             JOIN teams other ON other.id=s.team_id
-            WHERE s.player_id=c.player_id AND s.team_id!=:team AND other.national=t.national
+            WHERE s.player_id=c.player_id AND s.team_id IN (m.home_team_id,m.away_team_id)
+             AND s.team_id!=:team
+            AND other.national=t.national
             AND s.minutes>0 AND m.kickoff_utc>c.last_team_ko AND m.kickoff_utc<:until
         )
         ORDER BY c.last_team_ko DESC,p.id

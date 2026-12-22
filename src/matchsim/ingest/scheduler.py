@@ -191,30 +191,87 @@ def prematch_job(conn: sqlite3.Connection, api: ApiFootball, fixture_api_id: int
     service.refresh_predictions(conn, match_id=m["id"])
 
 
+def squad_history():
+    try:
+        data = json.loads((config.DATA_DIR / "kadro_kontrolleri.json").read_text(encoding="utf8"))
+        return data if isinstance(data, list) else []
+    except (ValueError, OSError):
+        return []
+
+
+def squads_enabled():
+    col = config.settings()["collector"]
+    return bool(col.get("auto_squads_enabled", col.get("auto_update_enabled", True)))
+
+
+def poll_squads():
+    """Uzun veri aktarımlarının arkasında beklemeden, ayrı bağlantıyla kontrol et."""
+    from contextlib import closing
+
+    from matchsim.eval.journal import atomic_json
+
+    if not squads_enabled():
+        return
+
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    try:
+        with closing(repo.connect()) as conn:
+            result = check_squads(conn)
+    except Exception as exc:
+        result = {"Durum": "Kontrol hatası · " + type(exc).__name__}
+        log.warning("Kadro kontrolü tamamlanamadı (%s)", type(exc).__name__)
+    atomic_json(config.DATA_DIR / "kadro_kontrolleri.json", [{"UTC": now, **result}, *squad_history()[:191]])
+
+
 def check_squads(conn):
-    """Yalnızca ilk 11 bekleyen ligleri sorgula. Bir ligdeki maçlar tek toplu isteği paylaşır."""
     from matchsim import service
     from matchsim.ingest import sportmonks
 
-    if not sportmonks.enabled() or not config.env("SPORTMONKS_KEY"):
-        return
     now = datetime.now(UTC)
+    end = now + timedelta(minutes=75)
     targets = conn.execute(
-        "SELECT id,competition,kickoff_utc FROM matches m WHERE status='NS' AND kickoff_utc>?"
-        " AND kickoff_utc<=?"
-        " AND (SELECT count(*) FROM prematch_xi x WHERE x.match_id=m.id)<2",
-        (now.isoformat(), (now + timedelta(minutes=75)).isoformat()),
+        """
+        SELECT id,competition,kickoff_utc,
+        (SELECT count(*) FROM prematch_xi x WHERE x.match_id=m.id
+         AND x.team_id IN (m.home_team_id,m.away_team_id) AND x.observed<m.kickoff_utc) ready
+        FROM matches m WHERE coalesce(status,'NS')='NS' AND home_goals IS NULL
+        AND home_team_id<>away_team_id AND kickoff_utc>? AND kickoff_utc<=?
+        """,
+        (now.isoformat(timespec="seconds"), end.isoformat(timespec="seconds")),
     ).fetchall()
-    comps = {m["competition"] for m in targets}
+    waiting = [m for m in targets if m["ready"] < 2]
+    result = {"Maç": len(targets), "Bekleyen": len(waiting)}
+    if not waiting:
+        return result | {"Durum": "Tamamlandı" if targets else "75 dakika içinde maç yok"}
+    if not sportmonks.enabled() or not config.env("SPORTMONKS_KEY"):
+        return result | {"Durum": "Sportmonks kapalı veya anahtar yok"}
+    comps = {m["competition"] for m in waiting}
     leagues = [lid for lid in sportmonks.configured_leagues() if sportmonks.LEAGUES[lid][0] in comps]
     if not leagues:
-        return
-    sportmonks.load(
-        conn, leagues=leagues, start_date=now.date(), end_date=(now + timedelta(minutes=75)).date()
-    )
-    for m in targets:
-        if conn.execute("SELECT 1 FROM prematch_xi WHERE match_id=?", (m["id"],)).fetchone():
+        return result | {"Durum": "Seçili liglerde maç yok"}
+    report = sportmonks.load(conn, leagues=leagues, start_date=now.date(), end_date=end.date()) or {}
+    added = 0
+    for m in waiting:
+        count = conn.execute(
+            "SELECT count(*) FROM prematch_xi x JOIN matches m ON m.id=x.match_id "
+            "WHERE m.id=? AND x.team_id IN (m.home_team_id,m.away_team_id) AND x.observed<m.kickoff_utc",
+            (m["id"],),
+        ).fetchone()[0]
+        if count > m["ready"]:
+            added += count - m["ready"]
+        if count:
             service.refresh_predictions(conn, match_id=m["id"])
+    return result | {
+        "Durum": "İstek hatası"
+        if report.get("request_errors")
+        else "Yeni kadro alındı"
+        if added
+        else "Yeni doğrulanmış 11 yok",
+        "Lig": len(leagues),
+        "İstek": report.get("istek", 0),
+        "Yeni 11": added,
+        "Onaylı fikstür": report.get("confirmed_fixtures", 0),
+    }
 
 
 def mark_missed(conn: sqlite3.Connection, match_id: int, kickoff_utc: str) -> None:
@@ -779,7 +836,9 @@ def weekly_backup():
 
 def run(conn: sqlite3.Connection) -> None:
     api = router.Routed(conn)  # kota dolarsa / hata olursa siradaki kaynak
-    sched = BlockingScheduler(timezone=UTC, executors={"default": ThreadPoolExecutor(1)})
+    sched = BlockingScheduler(
+        timezone=UTC, executors={"default": ThreadPoolExecutor(1), "squads": ThreadPoolExecutor(1)}
+    )
     sched.add_job(
         weekly_backup,
         "interval",
@@ -795,17 +854,17 @@ def run(conn: sqlite3.Connection) -> None:
         catch_up, "cron", hour=hour, args=[conn, api, sched, state], id="daily", misfire_grace_time=3600
     )
     sched.add_job(catch_up, "cron", minute=20, args=[conn, api, sched, state], id="catch_up")
+    sched.add_job(
+        poll_squads,
+        "interval",
+        minutes=15,
+        executor="squads",
+        id="squads",
+        next_run_time=datetime.now(UTC) + timedelta(seconds=30),
+        coalesce=True,
+        misfire_grace_time=300,
+    )
     if col.get("auto_update_enabled", True):
-        sched.add_job(
-            check_squads,
-            "interval",
-            minutes=15,
-            args=[conn],
-            id="squads",
-            next_run_time=datetime.now(UTC) + timedelta(seconds=30),
-            coalesce=True,
-            misfire_grace_time=300,
-        )
         every_h = max(1, int(col.get("auto_update_hours", 6)))
         sched.add_job(free_job, "interval", hours=every_h, args=[conn], id="free", misfire_grace_time=3600)
     sched.add_job(predictions_job, "cron", minute=5, args=[conn], id="predictions", misfire_grace_time=1800)
@@ -817,11 +876,15 @@ def run(conn: sqlite3.Connection) -> None:
         id="precompute",
         misfire_grace_time=6 * 3600,
     )
-    free_job(conn)
-    predictions_job(conn)
-    if router.api_football_enabled() and config.env("API_FOOTBALL_KEY"):
-        catch_up(conn, api, sched, state)  # acilista bugunu hemen kur
-    elif router.api_football_enabled():
-        daily_job(conn, api, sched)  # anahtarsiz: ucretsiz fikstur kaynaklari
+
+    def startup():
+        free_job(conn)
+        predictions_job(conn)
+        if router.api_football_enabled() and config.env("API_FOOTBALL_KEY"):
+            catch_up(conn, api, sched, state)
+        elif router.api_football_enabled():
+            daily_job(conn, api, sched)
+
+    sched.add_job(startup, "date", run_date=datetime.now(UTC), id="startup", misfire_grace_time=None)
     log.info("toplayici calisiyor (Ctrl+C ile durdur)")
     sched.start()

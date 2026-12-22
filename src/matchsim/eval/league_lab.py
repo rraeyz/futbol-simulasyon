@@ -50,7 +50,7 @@ def _models(train, now, weight):
     }
 
 
-def evaluate(conn, competition, window=360):
+def evaluate(conn, competition, window=360, *, tune_rho=False):
     """Haftalık yeniden tahmin et. Son üçte biri aday seçimi sırasında kullanma."""
     rows = self_learn._league_rows(conn, competition)
     if len(rows) < 200:
@@ -58,8 +58,14 @@ def evaluate(conn, competition, window=360):
     goal_w = self_learn.active_goal_w()
     scale = self_learn.active_sup_scale()
     start = max(120, len(rows) - window)
-    keys = list(product(("Temel", "Uzun dönem", "Kısa dönem", "İki dönem"), (0.6, 0.8, 1.0)))
-    base = ("Temel", 0.8)
+    keys = list(
+        product(
+            ("Temel", "Uzun dönem", "Kısa dönem", "İki dönem"),
+            (0.6, 0.8, 1.0),
+            (1.0, 0.5, 0.0) if tune_rho else (1.0,),
+        )
+    )
+    base = ("Temel", 0.8, 1.0)
     losses = {key: {} for key in keys}
     hits = {key: {} for key in keys}
     no_rho = {}
@@ -102,11 +108,11 @@ def evaluate(conn, competition, window=360):
             return [np.tril(m, -1).sum(), np.trace(m), np.triu(m, 1).sum()]
 
         for key in keys:
-            name, w = key
+            name, w, strength = key
             model = models[name]
             rates = model.lambdas(h, a, bool(row["neutral"]))
             lh, la = dc.blend_with_elo(*rates, sup, w_dc=w, sup_scale=scale)
-            p = probabilities(lh, la, model.rho)
+            p = probabilities(lh, la, model.rho * strength)
             losses[key][match] = metrics.rps(p, y)
             hits[key][match] = int(np.argmax(p) == y)
             if key == base:
@@ -138,6 +144,7 @@ def evaluate(conn, competition, window=360):
         last=test[-1][0],
         choice=chosen[0],
         elo=round(1 - chosen[1], 2),
+        rho_share=chosen[2],
         baseline=mean(losses[base], test),
         candidate=mean(losses[chosen], test),
         check=check,
@@ -145,12 +152,19 @@ def evaluate(conn, competition, window=360):
         interval=credible_interval(n_hits, len(test)),
         components={
             "Aday": mean(losses[chosen], test),
-            "Aday · Elo kapalı": mean(losses[(chosen[0], 1.0)], test),
-            "Temel · Aday Elo payı": mean(losses[("Temel", chosen[1])], test),
+            "Aday · Elo kapalı": mean(losses[(chosen[0], 1.0, chosen[2])], test),
+            "Temel · Aday Elo payı": mean(losses[("Temel", chosen[1], chosen[2])], test),
             "Temel": mean(losses[base], test),
+            "Aday · Tam düşük skor düzeltmesi": mean(losses[(chosen[0], chosen[1], 1.0)], test),
             "Temel · Düşük skor düzeltmesi kapalı": mean(no_rho, test),
         },
         grid=[
-            dict(model=name, elo=round(1 - w, 2), rps=mean(losses[(name, w)], validation)) for name, w in keys
+            dict(
+                model=name,
+                elo=round(1 - w, 2),
+                rho_share=factor,
+                rps=mean(losses[(name, w, factor)], validation),
+            )
+            for name, w, factor in keys
         ],
     )

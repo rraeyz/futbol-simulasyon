@@ -416,15 +416,30 @@ def run_all(conn: sqlite3.Connection) -> dict:
         if db is None:
             return {"busy": True}
         previous = load_learned()
+        from matchsim.eval import monitor
+
         report = _run_all(conn)
         result = report["model_params"]
-        journal.record(db, "Etkinleştirme" if result.get("promoted") else "Ölçüm", result, previous)
+        decision = monitor.guard(conn, db, previous, result)
+        mode, change = decision or (("Etkinleştirme", result) if result.get("promoted") else ("Ölçüm", None))
+        if change is not None:
+            if mode == "Geri alma":
+                result.update(
+                    goal_w=change.get("goal_w", dixon_coles.GOAL_W),
+                    sup_scale=change.get("sup_scale", dixon_coles.SUP_SCALE),
+                    enabled=change.get("enabled", False),
+                )
+            _save_learned(change)
+        journal.record(db, mode, result, previous)
+        journal.atomic_json(report_path(), report)
         return report
 
 
 def _run_all(conn: sqlite3.Connection) -> dict:
     """Tum sizintisiz oz-ogrenme katmanlarini tek seferde calistirir ve raporlar."""
-    from matchsim.eval import league_tuning, walkforward
+    from matchsim.eval import league_tuning, monitor, walkforward
+
+    samples = []
 
     cal = calibration.refit(conn)
     lu = lineup_calibration.auto(conn)
@@ -460,12 +475,8 @@ def _run_all(conn: sqlite3.Connection) -> dict:
             "error": wf.get("error"),
         },
         "error_analysis": err,
+        "challenger": monitor.challenger(samples),
     }
-    rp = report_path()
-    rp.parent.mkdir(parents=True, exist_ok=True)
-    if params.get("promoted"):
-        _save_learned(params)
-    journal.atomic_json(rp, rep)
     return rep
 
 

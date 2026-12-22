@@ -61,12 +61,17 @@ def agreement(conn, limit=100):
     reports = conn.execute("""SELECT r.match_id,r.team_id,t.name,r.source,r.starters,m.kickoff_utc
        FROM lineup_reports r JOIN teams t ON t.id=r.team_id JOIN matches m ON m.id=r.match_id
        WHERE EXISTS(SELECT 1 FROM lineup_reports o WHERE o.match_id=r.match_id AND o.team_id=r.team_id
-                    AND o.source<>r.source) ORDER BY m.kickoff_utc DESC,r.match_id,r.team_id,r.source""")
+                    AND replace(o.source,'_pre','')<>replace(r.source,'_pre',''))
+       ORDER BY m.kickoff_utc DESC,r.match_id,r.team_id,r.source""")
     out = []
     for _, group in groupby(reports, lambda row: row[:2]):
         rows = list(group)
         for row in rows:
-            others = [set(json.loads(other[4])) for other in rows if other[3] != row[3]]
+            others = [
+                set(json.loads(other[4]))
+                for other in rows
+                if other[3].removesuffix("_pre") != row[3].removesuffix("_pre")
+            ]
             if not others:
                 continue
             own = set(json.loads(row[4]))
@@ -126,3 +131,47 @@ def season(conn, tid, year):
             (tid, tid, tid, year, tid),
         )
     ]
+
+
+def identity_flags(conn):
+    """Ad benzerliği tek başına birleştirme kanıtı değildir."""
+    from collections import defaultdict
+
+    from matchsim.db.aliases import normalize
+
+    flags = []
+    for kind, sql in [
+        ("Kulüp", "SELECT id,name,country FROM teams WHERE national=0"),
+        ("Oyuncu", "SELECT p.id,p.name,t.name FROM players p JOIN teams t ON t.id=p.team_id"),
+    ]:
+        groups = defaultdict(list)
+        for pid, name, scope in conn.execute(sql):
+            if name and scope and (key := normalize(name)):
+                groups[scope, key].append((pid, name))
+        for (scope, _), rows in groups.items():
+            if len(rows) > 1:
+                flags.append(
+                    {
+                        "Tür": kind,
+                        "Ülke / Takım": scope,
+                        "Ad": rows[0][1],
+                        "Kayıtlar": ", ".join(str(r[0]) for r in rows),
+                    }
+                )
+    return flags
+
+
+def availability(conn, tid, now):
+    """Yalnızca ilgili takımın henüz oynanmamış fikstüründeki son raporu göster."""
+    return conn.execute(
+        """
+        WITH reports AS (
+        SELECT p.name,p.position,u.kind,u.reason,u.fetched_at_utc,u.source,m.kickoff_utc,
+          row_number() OVER(PARTITION BY u.player_id,u.match_id ORDER BY u.fetched_at_utc DESC) seq
+        FROM unavailable u JOIN players p ON p.id=u.player_id JOIN matches m ON m.id=u.match_id
+        WHERE u.team_id=? AND u.team_id IN (m.home_team_id,m.away_team_id)
+        AND m.kickoff_utc>? AND coalesce(m.status,'NS')='NS' AND m.home_goals IS NULL
+        AND u.fetched_at_utc<=?)
+        SELECT * FROM reports WHERE seq=1 ORDER BY kickoff_utc,name""",
+        (tid, now, now),
+    ).fetchall()

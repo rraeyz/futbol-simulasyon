@@ -337,3 +337,27 @@ def fixture_comparison(matches, forecasts, teams):
         "Otomatik tahminler karşılaştırılır. Çizgi, kayıt bulunmadığını gösterir. "
         "Aşağıdan simülasyon açmak bu değerleri değiştirmez."
     )
+
+
+def score_map(res):
+    """Skor matrisinin kuyruk olasılıklarını son satır ve sütunda topla."""
+    import numpy as np
+
+    with st.expander("Skor haritası · Tüm olasılıklar", icon=":material/grid_view:"):
+        matrix = np.asarray(res["matrix"])
+        cells = np.zeros((6, 6))
+        i, j = np.indices(matrix.shape)
+        np.add.at(cells, (np.minimum(i, 5), np.minimum(j, 5)), matrix)
+        peak = max(float(cells.max()), 1e-10)
+        labels = ["0", "1", "2", "3", "4", "5+"]
+        parts = ["<b>Ev ↓</b>"] + [f"<b>{x}</b>" for x in labels]
+        for i, row in enumerate(cells):
+            parts.append(f"<b>{labels[i]}</b>")
+            for j, value in enumerate(row):
+                parts.append(
+                    f'<span title="{labels[i]} – {labels[j]} · {ui.pct(value, 2)}" '
+                    f'style="--power:{value / peak:.4f}">'
+                    f"{ui.pct(value, 1) if value >= 0.001 else '&lt;%0,1'}</span>"
+                )
+        st.caption("Satırlar ev sahibi, sütunlar deplasman golleridir. 5+ en az beş golü kapsar.")
+        st.html('<div class="fs-heat">' + "".join(parts) + "</div>")

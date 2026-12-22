@@ -131,6 +131,7 @@ if active_tab == "Veri kaynakları":
             "403 veya hesap askıya alma hatası verebilir. Tek tıkla mod değiştirerek iki grubu ayrı "
             "çalıştırabilirsiniz."
         )
+
         def _apply_vpn_mode(fdu: bool, af: bool, espn_flag: bool, toast_msg: str) -> None:
             config.save_local("free_sources.football_data_uk.enabled", fdu)
             config.save_local("api_football.enabled", af)
@@ -371,8 +372,18 @@ if active_tab == "Veri kaynakları":
                 on_click=_set_espn_leagues,
                 args=(
                     [
-                        "tur.1", "tur.2", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1",
-                        "ned.1", "por.1", "bel.1", "uefa.champions", "uefa.europa",
+                        "tur.1",
+                        "tur.2",
+                        "eng.1",
+                        "esp.1",
+                        "ita.1",
+                        "ger.1",
+                        "fra.1",
+                        "ned.1",
+                        "por.1",
+                        "bel.1",
+                        "uefa.champions",
+                        "uefa.europa",
                     ],
                 ),
             )
@@ -573,6 +584,7 @@ if active_tab == "Veri kaynakları":
                     saved("soccerdata.browser_path", picked_browser)
             league_info = _sd_league_info()
             default_browser = sd_cfg.get("browser_leagues", [203, 39, 140, 78, 135, 61, 2, 3])
+
             def _set_browser_leagues(ids: list[int]) -> None:
                 config.save_local("soccerdata.browser_leagues", ids)
                 st.session_state["browser_leagues"] = [
@@ -612,9 +624,7 @@ if active_tab == "Veri kaynakları":
             browser_leagues = st.multiselect(
                 "Tarayıcıyla taranacak ligler",
                 list(league_info),
-                default=[
-                    key for key, info in league_info.items() if info["id"] in default_browser
-                ],
+                default=[key for key, info in league_info.items() if info["id"] in default_browser],
                 format_func=lambda key: ui.soccerdata_league_label(key, league_info[key].get("name")),
                 key="browser_leagues",
             )
@@ -648,9 +658,7 @@ if active_tab == "Veri kaynakları":
             if empty_cache_on != bool(sd_cfg.get("scanned_empty_cache", True)):
                 saved("soccerdata.scanned_empty_cache", empty_cache_on)
             if ec2.button("Boş maç önbelleğini sıfırla", key="clear_scanned_empty", width="stretch"):
-                count = conn.execute(
-                    "DELETE FROM soccerdata_scans WHERE status = 'scanned_empty'"
-                ).rowcount
+                count = conn.execute("DELETE FROM soccerdata_scans WHERE status = 'scanned_empty'").rowcount
                 conn.commit()
                 st.success(f"{count} boş maç işareti silindi.")
             with st.form("browser"):
@@ -875,7 +883,17 @@ elif active_tab == "Veri toplama":
             key="cfg_auto_update_enabled",
         )
         if auto_upd != bool(col.get("auto_update_enabled", True)):
+            if "auto_squads_enabled" not in col:
+                config.save_local("collector.auto_squads_enabled", bool(col.get("auto_update_enabled", True)))
             saved("collector.auto_update_enabled", auto_upd)
+        squads = bool(col.get("auto_squads_enabled", col.get("auto_update_enabled", True)))
+        enabled = st.toggle("Maç önü resmî 11 kontrolü · Sportmonks", squads, key="cfg_auto_squads")
+        st.caption(
+            "Her 15 dakikada, 75 dakika içinde başlayacak maçları kontrol eder. "
+            "Genel veri güncellemesinden bağımsızdır. Sportmonks istek kotasını kullanır."
+        )
+        if enabled != squads:
+            saved("collector.auto_squads_enabled", enabled)
         hour_opts = [1, 2, 3, 6, 12, 24]
         cur_hours = int(col.get("auto_update_hours", 6))
         if cur_hours not in hour_opts:

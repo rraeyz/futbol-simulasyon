@@ -8,7 +8,42 @@ from matchsim.eval import journal, self_learn
 
 
 def panel(conn, report, done):
+    from matchsim.eval import monitor
+
     st.subheader("Öğrenme günlüğü")
+    with st.expander("Lig ve pazar sapmaları", icon=":material/insights:"):
+        rows = monitor.diagnostics(conn)
+        if rows:
+            df = pd.DataFrame(rows)
+            minimum = st.slider("En az maç", 1, 50, 10, key="bias_min")
+            df = df[df["Maç"] >= minimum].sort_values("Sapma (puan)", key=abs, ascending=False)
+            st.caption(
+                "Pozitif sapma, tahminin gerçekleşme oranından yüksek olduğunu gösterir. "
+                "Yalnızca maç öncesi kilitli tahminler kullanılır. Düşük Brier daha iyidir."
+            )
+            if not df.empty:
+                st.dataframe(
+                    df,
+                    width="stretch",
+                    hide_index=True,
+                    column_config={
+                        k: st.column_config.ProgressColumn(k, min_value=0, max_value=1, format="%.3f")
+                        for k in ("Tahmin", "Gerçek", "Brier")
+                    },
+                )
+            else:
+                st.caption("Eşiğe ulaşmış lig yok.")
+        else:
+            st.info("Henüz sonuçlanmış kilitli tahmin yok.")
+    shadow = (report or {}).get("challenger")
+    if shadow:
+        with st.expander("1X2 karşılaştırması · Canlı tahminleri etkilemez"):
+            st.caption(
+                f"{shadow['n']} maç · Aday, hibrit olasılıklara %25 piyasa payı ekler. "
+                "Skor ve kupon hesapları korunur. Tekrarlanan dönemler bağımsız değildir."
+            )
+            st.dataframe(pd.DataFrame(shadow["rows"]), width="stretch", hide_index=True)
+            st.caption(shadow["check"]["reason"])
     st.caption(
         "Gol ve xG ağırlığı ile üstünlük ölçeği önce geçmiş maçlarda seçilir. "
         "Daha sonraki aynı maçlarda etkin ve varsayılan ayarlarla karşılaştırılır."
@@ -120,9 +155,9 @@ def league_panel(conn):
             st.info("Bir ligde en az 200 normal süre sonucu gerekli.")
             return
         cid = st.selectbox("İncelenecek lig", list(choices), format_func=choices.get, key="lab_league")
-        if st.button("12 modeli karşılaştır", key="run_lab"):
+        if st.button("36 modeli karşılaştır", key="run_lab"):
             with st.spinner("Haftalık takım güçleri hesaplanıyor…"):
-                st.session_state["league_report"] = (cid, league_lab.evaluate(conn, cid, 480))
+                st.session_state["league_report"] = (cid, league_lab.evaluate(conn, cid, 480, tune_rho=True))
         selected, report = st.session_state.get("league_report", (None, None))
         if selected != cid:
             return
@@ -131,6 +166,7 @@ def league_panel(conn):
             return
         st.write(
             f"**{report['choice']}** · Elo payı {ui.pct(report['elo'])} · "
+            f"Düşük skor düzeltmesi {ui.pct(report['rho_share'])} · "
             f"{report['validation']} doğrulama ve {report['n']} test maçı"
         )
         st.caption(
@@ -164,7 +200,14 @@ def league_panel(conn):
         )
         st.dataframe(
             pd.DataFrame(report["grid"])
-            .rename(columns={"model": "Form", "elo": "Elo payı", "rps": "Doğrulama RPS"})
+            .rename(
+                columns={
+                    "model": "Form",
+                    "elo": "Elo payı",
+                    "rho_share": "Düşük skor payı",
+                    "rps": "Doğrulama RPS",
+                }
+            )
             .sort_values("Doğrulama RPS"),
             hide_index=True,
             width="stretch",

@@ -444,6 +444,7 @@ elif active_section == _KP_SECTIONS[2]:
         )
     )
 
+    coupon_ui.replay_panel(conn)
     with st.expander("Geçmiş test · Pazar ağırlığı seçimi değiştirdi mi?"):
         from matchsim.eval import coupon_test
 

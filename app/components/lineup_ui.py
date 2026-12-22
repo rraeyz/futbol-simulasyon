@@ -97,6 +97,7 @@ def _select_slot(key, index, picks):
     if first is None:
         st.session_state[marker] = index
     elif first != index:
+        st.session_state[f"undo_{key}"] = picks.copy()
         updated = picks.copy()
         updated[first], updated[index] = updated[index], updated[first]
         st.session_state[f"pending_{key}"] = updated
@@ -113,7 +114,8 @@ def _board(key, slots, picks, squad):
             for col, i in zip(cols, row, strict=True):
                 name = squad.get(picks[i], {}).get("name") or ui.pos_label(slots[i]["position"])
                 col.button(
-                    name.split()[-1],
+                    (f"{squad[picks[i]]['number']} " if squad.get(picks[i], {}).get("number") else "")
+                    + name.split()[-1],
                     key=f"pitch_{key}_{i}",
                     help=name,
                     width="stretch",
@@ -121,11 +123,34 @@ def _board(key, slots, picks, squad):
                     on_click=_select_slot,
                     args=(key, i, picks),
                 )
+    if f"undo_{key}" in st.session_state and st.button("Son tahta hamlesini geri al", key=f"restore_{key}"):
+        st.session_state[f"pending_{key}"] = st.session_state.pop(f"undo_{key}")
+        st.session_state.pop(f"board_{key}", None)
+        st.rerun()
     if selected is None:
         st.caption("Yer değiştirmek için sahada iki mevki seç. Yalnızca yer değişimi tahmini etkilemez.")
     else:
         name = squad.get(picks[selected], {}).get("name") or "Boş mevki"
         st.caption(f"{name} seçildi. Başka bir mevki seç veya iptal için tekrar dokun.")
+        bench = [pid for pid in squad if pid not in picks]
+        bench.sort(
+            key=lambda pid: (squad[pid]["position"] != slots[selected]["position"], squad[pid]["name"])
+        )
+        if bench:
+            sub = st.selectbox(
+                "Yedekten oyuncu seç",
+                bench,
+                index=None,
+                key=f"sub_{key}_{selected}",
+                format_func=lambda pid: f"{squad[pid]['name']} · {ui.pos_label(squad[pid]['position'])}",
+            )
+            if st.button("Oyuncuyu değiştir", key=f"sub_in_{key}", disabled=sub is None):
+                updated = picks.copy()
+                updated[selected] = sub
+                st.session_state[f"undo_{key}"] = picks.copy()
+                st.session_state[f"pending_{key}"] = updated
+                st.session_state.pop(f"board_{key}", None)
+                st.rerun()
 
 
 def lineup_editor(conn, res: dict, xi: dict, unavailable_fn, open_sim_fn):

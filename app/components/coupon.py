@@ -275,3 +275,54 @@ def compare_drafts(gen, other):
             st.session_state.pop("kp_ai_review", None)
             st.session_state.pop("kp_pool", None)
             st.rerun()
+
+
+def replay_panel(conn):
+    import pandas as pd
+
+    from matchsim.eval import coupon_test
+
+    with st.expander("Kupon laboratuvarı · Geçmiş maçlar", icon=":material/experiment:"):
+        st.caption(
+            "Her UTC günü ilk maçtan önce kaydedilmiş kilitli tahminlerle tek kupon kurulur. "
+            "Lig düzeltmesi en az 24 saat önceki maçlarla sadece seçim sırasını değiştirir. "
+            "Birleşik olasılık bağımsız maç varsayımına dayanır. Kayıt oluşturulmaz."
+        )
+        a, b = st.columns(2)
+        risk = a.selectbox("Olasılık aralığı", list(RISK), key="lab_band")
+        size = b.slider("Kupondaki maç", 2, 6, 3, key="lab_size")
+        c, d = st.columns(2)
+        cap = c.slider("Aynı ligden en fazla", 1, size, min(size, 2), key="lab_comp")
+        markets = d.slider("Aynı pazardan en fazla", 1, size, min(size, 2), key="lab_cap")
+        inputs = (risk, size, cap, markets)
+        if st.button("Geçmiş kuponları hesapla", key="lab_replay"):
+            st.session_state["ticket_eval"] = (
+                inputs,
+                coupon_test.replay(conn, RISK[risk], size, markets, cap),
+            )
+        previous, report = st.session_state.get("ticket_eval", (None, None))
+        if inputs == previous:
+            rows, details, skipped = report
+            st.caption(
+                f"{len(rows) // 2} karşılaştırılabilir gün · {skipped} günde yeterli seçim yok. "
+                "Küçük örneklemlerden kalıcı üstünlük çıkarılamaz."
+            )
+            if rows:
+                frame = pd.DataFrame(rows)
+                st.dataframe(
+                    frame.groupby("Yöntem")
+                    .agg({"Tuttu": ["sum", "mean"], "Beklenen": "mean", "Brier": "mean"})
+                    .set_axis(["Tutan", "İsabet", "Beklenen", "Brier"], axis=1),
+                    width="stretch",
+                )
+                st.bar_chart(frame.pivot(index="Gün", columns="Yöntem", values="Doğru"), stack=False)
+                st.dataframe(pd.DataFrame(details), width="stretch", hide_index=True)
+        st.markdown("**Kayıtlı kuponlarda kayıplar**")
+        st.caption(
+            "Sonuçlanan seçimler kupon başına sayılır. Tek hatalı kupon, yalnızca o seçimle kaybedildi."
+        )
+        records = coupon_test.failures(conn)
+        if records:
+            st.dataframe(pd.DataFrame(records), width="stretch", hide_index=True)
+        else:
+            st.caption("Henüz sonuçlanmış seçim yok.")

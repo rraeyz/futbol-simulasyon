@@ -1,5 +1,15 @@
 # FutbolSim geliştirme notları
 
+## 22 Aralık 2026 · v0.24.0
+
+- Üç veya daha çok maç için oturum başına ayrı işçi ve SQLite bağlantısı kullanılır. Duraklatma maç sonunda uygulanır. Uygulama yeniden başlatıldığında kalanlar seçilerek devam edilir.
+- Genel otomatik veri güncellemesinden bağımsız kadro kontrolü için `collector.auto_squads_enabled` kullanılır. Tanımlı değilse eski tercihi izler. Son 192 Sportmonks kontrolü yerelde tutulur. Gerçek teslimi doğrulamak için Veri durumu ekranından ilk görülme, kilitli tahmin ve maç sonrası ortak oyuncu sayısını kontrol et.
+- Öz öğrenme günlüğündeki yeni etkinleştirmeler için etkinleştirme tarihinden sonraki en az 120 maç ve 15 gün ile önceki katsayıları yeniden karşılaştır. Eşleştirilmiş günlük RPS kontrolü eski ayarı desteklerse gol ağırlığı ve üstünlük ölçeği geri alınır. Diğer katmanlara uygulanmaz.
+- Lig laboratuvarı 36 adayı karşılaştırır. On ligde 4.752 doğrulama ve 2.397 test maçında adayların hiçbiri güven eşiğini geçmedi. Lig katsayıları değişmedi.
+- 9.499 maçlık haftalık geçmiş hesaplamada %75 hibrit ve %25 piyasa karışımı son 4.071 maçta RPS değerini 0,202863'ten 0,202422'ye düşürdü. Piyasa 0,201535 ile daha iyiydi. Bu dönem önceki çalışmayla örtüşüyor. Aday yalnızca gözlem amaçlıdır.
+- Sabit veri ve ayarlarda önceki sürüm ile karşılaştırılan 1.499 maçın model ve hibrit 1X2, hibrit 2,5 üst ve karşılıklı gol olasılıkları aynı kaldı.
+- Kupon tekrarında yedi kullanılabilir gün yetersiz. Yeni günler toplandıkça ham seçimle lig düzeltmeli seçimi tekrar ölç. Tekrarlanan kuponlar bağımsız örnekler değildir.
+
 ## 21 Aralık 2026 · v0.22.0
 
 - Maç merkezi için liste ve kart görünümleri, güncel tahmin seçimi ve iki resmî kadro filtresi eklendi. Kayıtlı simülasyonlar ayrı açılır.

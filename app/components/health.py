@@ -9,11 +9,31 @@ import ui
 
 from matchsim import config
 from matchsim.db import prematch, rosters, snapshots
+from matchsim.ingest import scheduler
 
 
 def render(conn):
     now = datetime.now(UTC)
     with st.expander("Maç önü kadroları ve veri denetimi", icon=":material/fact_check:"):
+        history = scheduler.squad_history()
+        enabled = scheduler.squads_enabled()
+        if not enabled:
+            st.info("Sportmonks maç önü kadro kontrolü kapalı. Genel güncellemeyi açman gerekmez.")
+            if st.button(
+                "15 dakikalık kadro kontrolünü aç",
+                key="enable_squad_check",
+                help="Seçili liglerde Sportmonks istek kotasını kullanır.",
+            ):
+                config.save_local("collector.auto_squads_enabled", True)
+                st.rerun()
+        if history:
+            latest = history[0]
+            st.write(f"**Sportmonks · {ui.local_time(latest['UTC'])}** · {latest['Durum']}")
+            if enabled and now - datetime.fromisoformat(latest["UTC"]) > timedelta(minutes=35):
+                st.warning("Son kadro kontrolü 35 dakikadan eski. Arka plan toplayıcısını kontrol et.")
+            st.dataframe(pd.DataFrame(history[:24]), width="stretch", hide_index=True)
+        elif enabled:
+            st.caption("İlk kontrol açılıştan 30 saniye sonra, diğer kontroller 15 dakikada bir yapılır.")
         rows = conn.execute(
             "SELECT m.kickoff_utc,h.name home,a.name away,x.provider xp,y.provider yp,"
             " x.first_seen hx,y.first_seen ax FROM matches m"
@@ -64,6 +84,10 @@ def render(conn):
                 st.info("Henüz birden çok sağlayıcıdan tam 11 alınmış ortak maç yok.")
         if st.button("Veri tutarlılığını tara", key="scan_data"):
             with st.spinner("Kulüpler ve kadrolar taranıyor…"):
+                flags = rosters.identity_flags(conn)
+                st.write(f"**{len(flags)} benzer ad grubu** · İnceleme amaçlıdır. Kayıtlar birleştirilmez.")
+                if flags:
+                    st.dataframe(pd.DataFrame(flags), width="stretch", hide_index=True)
                 issues = [
                     ("Aynı takım iki tarafta", "SELECT id FROM matches WHERE home_team_id=away_team_id"),
                     (

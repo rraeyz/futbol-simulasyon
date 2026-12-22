@@ -1,9 +1,10 @@
-## Futbol Maç Simülasyonu v0.23.1
+## Futbol Maç Simülasyonu v0.24.0
 
-- Sayfa geçişlerinde sol menünün ve içerik alanının sıçraması düzeltildi.
-- **Maçlar → Toplu simülasyon** artık fikstür listesinin üstünde. Arama ve hızlı filtrelere uyan tüm sayfalarda yalnızca kalan maçları çalıştırabilirsin. Önceki 200 maç sınırı kaldırıldı.
-- Kayıtlı maçları yenilemek için **Kayıtlı maçları da yeniden simüle et** seçeneğini aç. Otomatik tahminler, kaydedilmiş simülasyonlardan ayrı sayılır.
-- Maç detayında **Yeniden simüle et** güncel verileri kullanır ve geçici senaryo ayarlarını sıfırlar.
-- Maç merkezindeki ikinci kupon oluşturma alanı kaldırıldı. Kuponlarını **Kuponlar** sayfasından yönetebilirsin.
+- Üç veya daha fazla maçı arka planda simüle edebilir, sırayı duraklatabilir ve başka bir sayfaya geçebilirsin. İşlenen maçlar kaydedilir.
+- Genel güncellemeyi kapalı tutarken **Veri durumu → Maç önü kadroları ve veri denetimi** bölümünden Sportmonks kontrolünü açabilirsin. İlk ayar eski otomatik güncelleme tercihini izler. Kontrol, sağlayıcı kotasını kullanır.
+- Maç detayına skor haritası, taktik tahtasına yedekten oyuncu seçme ve son hamleyi geri alma eklendi. Takım ve oyuncu profillerinde son maçların formu ve süreleri gösterilir.
+- **Kuponlar → Performans ve öğrenme** bölümünde geçmiş günlerin kuponlarını yeniden kurabilir, tek seçimle kaybedilen kuponları lig ve pazar bazında inceleyebilirsin.
+- Performans sayfası lig ve pazar sapmalarını gösterir. Lig laboratuvarı 36 ayarı karşılaştırır. Yeni hibrit aday yalnızca ölçülür.
+- Yeni otomatik gol ağırlığı ve üstünlük ölçeği değişikliklerinden sonra bağımsız dönem kontrolü yapılır. Önceki ayarlar anlamlı biçimde daha başarılıysa geri yüklenir.
 
-Tahmin motoru ve öz öğrenme ayarları değişmedi.
+Mevcut tahmin katsayıları ve kulüp logosu kaynakları korunur.

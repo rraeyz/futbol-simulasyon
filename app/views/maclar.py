@@ -508,7 +508,7 @@ def summary_tab(res: dict):
             {key: res.get(key) for key in ("lambda_home", "lambda_away", "rho", "seed", "tiers", "method")}
         )
     )
-    st.html(ui.prob_bar(x["1"], x["X"], x["2"]))
+    centre.score_map(res)
     c = st.columns(3)
     for col, key, name in zip(
         c, ("1", "X", "2"), (res["home"]["name"], "Beraberlik", res["away"]["name"]), strict=True

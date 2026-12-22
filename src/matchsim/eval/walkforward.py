@@ -304,7 +304,7 @@ def run(
 ) -> dict:
     """Walk-forward degerlendirmeyi calistirir ve istenirse DATA_DIR/model_karsilastirma.json'a yazar."""
     if samples is None:
-        lambdas._CACHE.clear()
+        lambdas._model_entry.cache_clear()
         samples = collect(conn, limit=limit, since=since)
     rep = evaluate(samples)
     rep["date_utc"] = datetime.now(UTC).isoformat(timespec="seconds")

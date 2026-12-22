@@ -147,6 +147,25 @@ c5.html(
     )
 )
 
+with st.expander("Son maçlarda süre ve hücum katkısı", icon=":material/query_stats:"):
+    recent = df[df["minutes"].fillna(0) > 0].tail(10)
+    if not recent.empty:
+        stats = recent[["goals", "assists", "xg"]].apply(pd.to_numeric, errors="coerce")
+        rates = st.columns(3)
+        for column, field, label in zip(rates, stats, ["Gol", "Asist", "xG"], strict=True):
+            covered = recent.loc[stats[field].notna(), "minutes"].sum()
+            value = ui.fmt_num(90 * stats[field].sum() / covered, 2) if covered else "—"
+            column.html(ui.stat_card(label + " / 90", value, f"{int(covered)} dk veri"))
+        st.bar_chart(
+            pd.DataFrame({"Tarih": recent["kickoff_utc"].str[:10], "Dakika": recent["minutes"]}),
+            x="Tarih",
+            y="Dakika",
+            color="#15b78a",
+            height=190,
+        )
+    else:
+        st.caption("Oynama süresi kaydı yok.")
+
 player_ui.compare(
     conn,
     picked,

@@ -1,5 +1,7 @@
 """Takim sayfasi: form, kadro, sakat/cezali listesi, Elo grafigi ve fikstur."""
 
+from datetime import UTC, datetime
+
 import altair as alt
 import pandas as pd
 import streamlit as st
@@ -7,6 +9,7 @@ import ui
 from components import players as player_ui
 
 from matchsim import config, service
+from matchsim.db import rosters
 from matchsim.features import lineup_editor as le
 from matchsim.features import player_value
 
@@ -105,18 +108,26 @@ with tab_form:
                     ),
                 }
             )
-        st.html(ui.stat_card(f"Son {len(rows)} maç puanı", f"{pts} / {3 * len(rows)}"))
+        a, b, c = st.columns(3)
+        a.html(ui.stat_card(f"Son {len(rows)} maç puanı", f"{pts} / {3 * len(rows)}"))
+        for col, side in ((b, "Ev"), (c, "Dep")):
+            part = [r["Sonuç"] for r in form_rows if r["Ev/Dep"] == side]
+            col.html(
+                ui.stat_card(
+                    "İç saha" if side == "Ev" else "Deplasman",
+                    f"{part.count('G')}G · {part.count('B')}B · {part.count('M')}M" if part else "—",
+                )
+            )
+        badges = "".join(f'<b data-form="{r["Sonuç"]}">{r["Sonuç"]}</b>' for r in reversed(form_rows))
+        st.html(f'<div class="fs-recent">{badges}<small>En yeni →</small></div>')
         st.dataframe(pd.DataFrame(form_rows), hide_index=True, width="stretch")
 
-    unavail = conn.execute(
-        "SELECT p.name, p.position, u.kind, u.reason, u.fetched_at_utc"
-        " FROM unavailable u JOIN players p ON p.id = u.player_id"
-        " WHERE u.team_id = ? ORDER BY u.fetched_at_utc DESC LIMIT 30",
-        (team_id,),
-    ).fetchall()
+    unavail = rosters.availability(conn, team_id, datetime.now(UTC).isoformat(timespec="seconds"))
     st.subheader("Sakat ve cezalı oyuncular")
     if not unavail:
-        st.caption("Kayıtlı güncel sakat veya cezalı oyuncu yok.")
+        st.caption(
+            "Yaklaşan maçlar için kayıtlı eksik raporu yok. Bu, herkesin oynayabileceği anlamına gelmez."
+        )
     else:
         st.dataframe(
             pd.DataFrame(
@@ -126,6 +137,8 @@ with tab_form:
                         "Mevki": ui.pos_label(r["position"]),
                         "Durum": "Şüpheli" if r["kind"] == "doubtful" else "Eksik",
                         "Neden": r["reason"] or "—",
+                        "Maç": ui.local_time(r["kickoff_utc"]),
+                        "Kaynak": r["source"] or "—",
                         "Güncelleme": ui.local_time(r["fetched_at_utc"]),
                     }
                     for r in unavail

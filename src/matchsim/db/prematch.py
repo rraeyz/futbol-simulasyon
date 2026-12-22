@@ -51,7 +51,12 @@ def audit(conn, limit=100):
             for s in conn.execute(
                 "SELECT player_id FROM lineups WHERE match_id=? AND team_id=? AND is_starter=1 "
                 "AND fetched_at_utc>=? AND source=?",
-                (r["match_id"], r["team_id"], r["kickoff_utc"], r["provider"]),
+                (
+                    r["match_id"],
+                    r["team_id"],
+                    r["kickoff_utc"],
+                    "sportmonks" if r["provider"] == "sportmonks_pre" else r["provider"],
+                ),
             )
         }
         forecast = json.loads(r["forecast"] or "{}") or {}

@@ -687,12 +687,14 @@ def load(
                     )
                 except requests.RequestException as e:
                     log.warning("Sportmonks ag hatasi (%s..%s p%s): %s", cs, ce, page, type(e).__name__)
+                    out["request_errors"] = out.get("request_errors", 0) + 1
                     group_ok = False
                     break
                 out["istek"] += 1
                 repo.add_usage(conn, "sportmonks")
                 if r.status_code != 200:
                     log.warning("Sportmonks HTTP %s (%s..%s p%s)", r.status_code, cs, ce, page)
+                    out["request_errors"] = out.get("request_errors", 0) + 1
                     if r.status_code in (401, 403, 429):
                         conn.commit()
                         _save_done_chunks(done_chunks)
@@ -703,6 +705,8 @@ def load(
                 for fx in payload.get("data") or []:
                     parsed = parse_fixture(fx)
                     if parsed is not None:
+                        if parsed.get("confirmed") and parsed["status"] == "NS":
+                            out["confirmed_fixtures"] = out.get("confirmed_fixtures", 0) + 1
                         _store_fixture(conn, parsed, out, team_cache, ensured_leagues)
                 conn.commit()
                 if not (payload.get("pagination") or {}).get("has_more"):
