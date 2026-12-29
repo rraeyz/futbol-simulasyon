@@ -651,3 +651,80 @@ def hit_distribution(legs):
         seen.add(mid)
         dist = np.convolve(dist, [1 - p, p])
     return dist.tolist()
+
+
+def generate_batch(
+    candidates: list[dict],
+    count: int,
+    picks: int = 3,
+    *,
+    mode: str = "En güvenilir",
+    seed_start: int = 1,
+    max_same_market: int = 1,
+    max_same_league: int | None = None,
+    disjoint: bool = False,
+) -> list[dict]:
+    """Ayni ayarlarla benzersiz toplu kupon listesi uretir (istege bagli ayrik maclarla)."""
+    target = max(1, min(int(count), 50))
+    if not candidates:
+        return []
+    tickets: list[dict] = []
+    seen_sigs: set[tuple[tuple[int, str], ...]] = set()
+    used_match_ids: set[int] = set()
+    seed = int(seed_start)
+    max_attempts = target * 8
+
+    for attempt in range(max_attempts):
+        if len(tickets) >= target:
+            break
+        pool = [c for c in candidates if c["match_id"] not in used_match_ids] if disjoint else candidates
+        if not pool:
+            break
+        use_seed = None if (mode != "Rastgele" and attempt == 0) else seed
+        if use_seed is not None:
+            seed += 1
+        t = select_picks(pool, picks, use_seed, max_same_market, max_same_league)
+        legs = t.get("picks") or []
+        if not legs:
+            break
+        if disjoint and len(legs) < picks and tickets:
+            break
+        sig = tuple(sorted((int(leg["match_id"]), str(leg["pick"])) for leg in legs))
+        if sig in seen_sigs:
+            if disjoint:
+                break
+            continue
+        seen_sigs.add(sig)
+        tickets.append(t)
+        if disjoint:
+            used_match_ids.update(int(leg["match_id"]) for leg in legs)
+    return tickets
+
+
+def save_coupons_batch(
+    conn: sqlite3.Connection,
+    tickets: list[dict],
+    *,
+    base_name: str | None = None,
+    risk_level: str | None = None,
+    source: str = "auto",
+) -> dict:
+    """Toplu kupon listesini tek seferde dogrulayip kaydeder."""
+    saved_ids: list[int] = []
+    saved_by_index: dict[int, int] = {}
+    skipped: list[str] = []
+    prefix = (base_name or "").strip()
+    for i, t in enumerate(tickets):
+        legs = t.get("picks") or []
+        if not legs:
+            skipped.append(f"#{i + 1}: Boş kupon.")
+            continue
+        issue = tracking_issue(conn, legs)
+        if issue:
+            skipped.append(f"#{i + 1}: {issue}")
+            continue
+        name = f"{prefix} #{i + 1}" if prefix else None
+        cid = save_coupon(conn, legs, name=name, risk_level=risk_level, source=source)
+        saved_ids.append(cid)
+        saved_by_index[i] = cid
+    return {"saved_ids": saved_ids, "saved_by_index": saved_by_index, "skipped": skipped}

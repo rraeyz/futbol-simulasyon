@@ -143,13 +143,12 @@ if active_section == _KP_SECTIONS[0]:
     )
     if st.session_state.get("kp_filters") != filters:
         st.session_state.pop("kp_generated", None)
+        st.session_state.pop("kp_batch", None)
+        st.session_state.pop("kp_batch_saved", None)
     if not kp_cats:
         st.info("En az bir pazar seç.")
-    if st.button("Kupon oluştur", type="primary", key="kp_run", disabled=not kp_cats):
-        st.session_state["kp_filters"] = filters
-        seed = None
-        if mode == "Rastgele":
-            seed = st.session_state["kp_seed"] = st.session_state.get("kp_seed", 0) + 1
+
+    def _collect_cands() -> list[dict]:
         until = (now + timedelta(days=days)).isoformat(timespec="seconds")
         fx = explore.Filter(
             countries=sel["countries"],
@@ -163,7 +162,7 @@ if active_section == _KP_SECTIONS[0]:
         if exclude_cups:
             fixtures = [m for m in fixtures if m.get("competition") not in DOMESTIC_CUP_IDS]
         ids = tuple(sorted(m["id"] for m in fixtures if not separate or m["id"] not in counts))
-        cands = (
+        return (
             coupon_ui._candidates(
                 conn,
                 days,
@@ -175,6 +174,33 @@ if active_section == _KP_SECTIONS[0]:
             if ids
             else []
         )
+
+    b_single, b_batch_n, b_batch_btn = st.columns([2, 1, 2], vertical_alignment="bottom")
+    run_single = b_single.button(
+        "Kupon oluştur", type="primary", key="kp_run", disabled=not kp_cats, width="stretch"
+    )
+    batch_count = int(
+        b_batch_n.number_input("Toplu adet", min_value=2, max_value=30, value=5, step=1, key="kp_batch_n")
+    )
+    run_batch = b_batch_btn.button(
+        f"Toplu kupon oluştur ({batch_count} adet)",
+        key="kp_batch_run",
+        disabled=not kp_cats,
+        width="stretch",
+        icon=":material/library_add:",
+    )
+    batch_disjoint = st.checkbox(
+        "Toplu oluşturmada kuponlar arası aynı maç tekrar etmesin (ayrık maçlar)",
+        value=False,
+        key="kp_batch_disjoint",
+    )
+
+    if run_single:
+        st.session_state["kp_filters"] = filters
+        seed = None
+        if mode == "Rastgele":
+            seed = st.session_state["kp_seed"] = st.session_state.get("kp_seed", 0) + 1
+        cands = _collect_cands()
         st.session_state["kp_generated"] = service.pick_coupon(
             cands, picks, seed, max_same_market=max_same, max_same_league=league_limit
         )
@@ -184,6 +210,132 @@ if active_section == _KP_SECTIONS[0]:
         st.session_state.pop("kp_ai_review", None)
         st.session_state.pop("kp_saved_id", None)
         st.session_state.pop("kp_excluded", None)
+        st.session_state.pop("kp_batch", None)
+        st.session_state.pop("kp_batch_saved", None)
+
+    if run_batch:
+        st.session_state["kp_filters"] = filters
+        seed_start = st.session_state.get("kp_batch_seed", 1)
+        cands = _collect_cands()
+        batch_tickets = coupon_mod.generate_batch(
+            cands,
+            batch_count,
+            picks,
+            mode=mode,
+            seed_start=seed_start,
+            max_same_market=max_same,
+            max_same_league=league_limit,
+            disjoint=batch_disjoint,
+        )
+        st.session_state["kp_batch_seed"] = seed_start + max(batch_count * 4, 20)
+        st.session_state["kp_batch"] = {
+            "requested": batch_count,
+            "candidates": len(cands),
+            "tickets": batch_tickets,
+        }
+        st.session_state["kp_batch_saved"] = {}
+        st.session_state.pop("kp_generated", None)
+        st.session_state.pop("kp_other", None)
+        st.session_state.pop("kp_ai_review", None)
+        st.session_state.pop("kp_saved_id", None)
+        st.session_state.pop("kp_excluded", None)
+
+    batch_state = st.session_state.get("kp_batch")
+    if batch_state is not None:
+        tickets = batch_state.get("tickets") or []
+        saved_map: dict[int, int] = st.session_state.setdefault("kp_batch_saved", {})
+        if not tickets:
+            st.warning(
+                "Bu filtre ve risk düzeyiyle uygun kupon üretilemedi; gün sayısını artırmayı, "
+                "kupa/belirsizlik filtresini gevşetmeyi veya aralığı genişletmeyi deneyin."
+            )
+        else:
+            req_n = int(batch_state.get("requested") or len(tickets))
+            if len(tickets) < req_n:
+                st.info(
+                    f"{req_n} kupon istendi; mevcut filtrelerle benzersiz {len(tickets)} kupon üretilebildi "
+                    f"(taranan aday maç: {batch_state.get('candidates', 0)})."
+                )
+            else:
+                st.caption(
+                    f"**{len(tickets)} benzersiz kupon** hazırlandı · "
+                    f"taranan aday maç: {batch_state.get('candidates', 0)}"
+                )
+            unsaved_idxs = [i for i in range(len(tickets)) if i not in saved_map]
+            tb1, tb2 = st.columns([3, 1])
+            if tb1.button(
+                f"💾 Hepsini toplu kaydet ({len(unsaved_idxs)} kupon)"
+                if unsaved_idxs
+                else "✅ Tüm kuponlar kaydedildi",
+                type="primary",
+                key="kp_batch_save_all",
+                width="stretch",
+                disabled=not unsaved_idxs,
+            ):
+                to_save = [tickets[i] for i in unsaved_idxs]
+                rep = coupon_mod.save_coupons_batch(
+                    conn, to_save, base_name=cname, risk_level=risk, source="auto"
+                )
+                for pos, cid in rep["saved_by_index"].items():
+                    saved_map[unsaved_idxs[pos]] = cid
+                saved_ids = rep["saved_ids"]
+                st.session_state["kp_batch_saved"] = saved_map
+                if saved_ids:
+                    st.toast(f"{len(saved_ids)} kupon toplu kaydedildi (#{saved_ids[0]}–#{saved_ids[-1]}).")
+                if rep["skipped"]:
+                    st.warning("Atlanan kuponlar: " + " | ".join(rep["skipped"][:5]))
+                st.rerun()
+            if tb2.button("Listeyi temizle", key="kp_batch_clear", width="stretch"):
+                st.session_state.pop("kp_batch", None)
+                st.session_state.pop("kp_batch_saved", None)
+                st.rerun()
+
+            for i, tk in enumerate(tickets):
+                legs = tk["picks"]
+                with st.container(border=True):
+                    hc1, hc2 = st.columns([4, 1], vertical_alignment="center")
+                    saved_cid = saved_map.get(i)
+                    status_txt = f" · ✅ **#{saved_cid} kaydedildi**" if saved_cid else ""
+                    hc1.markdown(
+                        f"**Kupon {i + 1}** · {len(legs)} maç · "
+                        f"Bileşik: **{ui.pct(tk['p'])}** (adil oran {ui.odds(tk['p'])}){status_txt}"
+                    )
+                    if not saved_cid:
+                        t_issue = coupon_mod.tracking_issue(conn, legs)
+                        if hc2.button(
+                            "💾 Kaydet",
+                            key=f"kp_bsave_{i}",
+                            width="stretch",
+                            disabled=bool(t_issue),
+                            help=t_issue or "Yalnızca bu kuponu kaydet",
+                        ):
+                            nm = f"{cname.strip()} #{i + 1}" if cname.strip() else None
+                            cid = coupon_mod.save_coupon(
+                                conn, legs, name=nm, risk_level=risk, source="auto"
+                            )
+                            saved_map[i] = cid
+                            st.session_state["kp_batch_saved"] = saved_map
+                            st.toast(f"Kupon #{cid} kaydedildi.")
+                            st.rerun()
+                    trs = []
+                    for c in legs:
+                        trs.append(
+                            "<tr>"
+                            f"<td><b>{html.escape(c['home'])} – {html.escape(c['away'])}</b></td>"
+                            f"<td>{html.escape(c.get('league') or '—')}</td>"
+                            f"<td>{ui.local_time(c['kickoff_utc'])}</td>"
+                            f"<td><b>{html.escape(c['pick'])}</b></td>"
+                            f"<td>{ui.pct(c['p'])} ({ui.odds(c['p'])})</td>"
+                            f"<td>Kademe {html.escape(c.get('tier') or 'C')}</td>"
+                            "</tr>"
+                        )
+                    st.html(
+                        "<table class='ms-table'>"
+                        "<thead><tr>"
+                        "<th>Maç</th><th>Lig</th><th>Saat</th><th>Seçim</th><th>Olasılık</th><th>Veri</th>"
+                        "</tr></thead>"
+                        f"<tbody>{''.join(trs)}</tbody></table>"
+                    )
 
     gen = st.session_state.get("kp_generated")
     if gen:

@@ -416,3 +416,57 @@ def test_walkforward_coupon_prior_blends_with_live_reliability(conn, tmp_path, m
     assert rel["markets"]["Karşılıklı gol"]["weight"] < 1.0
     assert "A" in rel["tiers"]
     coupons._PRIOR_CACHE.update(path=None, sig=None, data=None)
+
+
+def test_generate_and_save_coupons_batch(conn):
+    from datetime import UTC, datetime, timedelta
+
+    ko = (datetime.now(UTC) + timedelta(days=2)).isoformat(timespec="seconds")
+    for i in range(1, 13):
+        conn.execute("INSERT INTO teams (id, name) VALUES (?, ?)", (i, f"Team {i}"))
+    cands = []
+    for m in range(6):
+        mid = 200 + m
+        h, a = m * 2 + 1, m * 2 + 2
+        conn.execute(
+            "INSERT INTO matches (id, competition, season, kickoff_utc, home_team_id, away_team_id, status)"
+            " VALUES (?, 39, 2026, ?, ?, ?, 'NS')",
+            (mid, ko, h, a),
+        )
+        cands.append(
+            {
+                "match_id": mid,
+                "competition": 39,
+                "league": "Premier League",
+                "kickoff_utc": ko,
+                "home": f"Team {h}",
+                "away": f"Team {a}",
+                "tier": "A",
+                "options": [
+                    ("MS 1", 0.58 + m * 0.01, 0.58 + m * 0.01),
+                    ("2.5 Üst", 0.56, 0.56),
+                    ("KG Var", 0.55, 0.55),
+                ],
+            }
+        )
+    conn.commit()
+
+    # 1) Normal benzersiz toplu uretim
+    batch = coupons.generate_batch(cands, 4, picks=2, mode="Rastgele", seed_start=10, max_same_market=1)
+    assert len(batch) == 4
+    sigs = {tuple(sorted((lg["match_id"], lg["pick"]) for lg in t["picks"])) for t in batch}
+    assert len(sigs) == 4  # hepsi benzersiz
+
+    # 2) Ayrik maclarla (disjoint=True) 6 mactan 3 tane 2'li kupon cikar, ortak mac olmaz
+    disj = coupons.generate_batch(cands, 5, picks=2, mode="En güvenilir", disjoint=True, max_same_market=1)
+    assert len(disj) == 3
+    all_mids = [lg["match_id"] for t in disj for lg in t["picks"]]
+    assert len(all_mids) == len(set(all_mids))
+
+    # 3) Toplu kaydetme
+    rep = coupons.save_coupons_batch(conn, disj, base_name="Hafta sonu", risk_level="Orta risk")
+    assert len(rep["saved_ids"]) == 3
+    assert not rep["skipped"]
+    saved = coupons.list_coupons(conn, limit=10)
+    assert len(saved) == 3
+    assert {c["name"] for c in saved} == {"Hafta sonu #1", "Hafta sonu #2", "Hafta sonu #3"}
