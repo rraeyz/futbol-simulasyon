@@ -2,13 +2,137 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from datetime import UTC, datetime
+from pathlib import Path
 
 import numpy as np
 
+from matchsim import config
 from matchsim.model.lambdas import DOMESTIC_CUP_IDS
+
+_PRIOR_CACHE: dict[str, object] = {"path": None, "sig": None, "data": None}
+WF_PRIOR_WEIGHT = 0.25  # gecmis walk-forward mac basina agirlik (canli kilitli 1.0, kupon 2.0)
+WF_PRIOR_CAP = 80.0  # pazar/kademe basina gecmis tabanin en fazla esdeger gozlem agirligi
+
+
+def prior_path() -> Path:
+    return config.DATA_DIR / "kupon_pazar_tabani.json"
+
+
+def load_walkforward_prior() -> dict | None:
+    """Walk-forward gecmis maclardan ogrenilmis pazar/kademe tabanini mtime onbellekli okur."""
+    p = prior_path()
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    sig = (st.st_mtime_ns, st.st_size)
+    if _PRIOR_CACHE["path"] == str(p) and _PRIOR_CACHE["sig"] == sig and _PRIOR_CACHE["data"]:
+        return _PRIOR_CACHE["data"]  # type: ignore[return-value]
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or not data.get("n_matches"):
+        return None
+    _PRIOR_CACHE.update(path=str(p), sig=sig, data=data)
+    return data
+
+
+def fit_walkforward_prior(
+    conn: sqlite3.Connection,
+    samples: list[dict] | None = None,
+    limit: int = 1500,
+    *,
+    save: bool = True,
+) -> dict:
+    """Gecmis oranli maclarda sizintisiz walk-forward hibrit tahminleriyle pazar tabani ogrenir."""
+    from matchsim.eval import journal, walkforward
+
+    if samples is None:
+        samples = walkforward.collect(conn, limit=limit)
+    by_market: dict[str, dict[str, float]] = {}
+    by_tier: dict[str, dict[str, float]] = {}
+
+    def _add(bucket: dict, key: str, pred_p: float, hit: bool) -> None:
+        s = bucket.setdefault(key, {"count": 0, "hits": 0.0, "pred_sum": 0.0, "squared": 0.0})
+        s["count"] += 1
+        s["hits"] += 1.0 if hit else 0.0
+        s["pred_sum"] += float(pred_p)
+        s["squared"] += (float(pred_p) - int(hit)) ** 2
+
+    for s in samples:
+        d = s.get("hybrid") or s.get("model")
+        if not d or "p1x2" not in d:
+            continue
+        hg, ag = int(s["home_goals"]), int(s["away_goals"])
+        actual = "1" if hg > ag else ("X" if hg == ag else "2")
+        p1, px, p2 = (float(d["p1x2"][0]), float(d["p1x2"][1]), float(d["p1x2"][2]))
+        top_side, top_p = max((("1", p1), ("X", px), ("2", p2)), key=lambda t: t[1])
+        top_hit = top_side == actual
+        _add(by_market, "Maç sonucu", top_p, top_hit)
+        tier = s.get("tier")
+        if tier:
+            _add(by_tier, str(tier), top_p, top_hit)
+
+        dc = d.get("double_chance") or {"1X": p1 + px, "X2": px + p2, "12": p1 + p2}
+        dcs = [
+            ("1X", float(dc["1X"]), actual in ("1", "X")),
+            ("X2", float(dc["X2"]), actual in ("X", "2")),
+            ("12", float(dc["12"]), actual in ("1", "2")),
+        ]
+        _, dc_p, dc_hit = max(dcs, key=lambda t: t[1])
+        _add(by_market, "Çifte şans", dc_p, dc_hit)
+
+        if d.get("ou25_over") is not None:
+            po = float(d["ou25_over"])
+            if po >= 0.5:
+                _add(by_market, "Alt / Üst", po, (hg + ag) >= 3)
+            else:
+                _add(by_market, "Alt / Üst", 1.0 - po, (hg + ag) <= 2)
+
+        if d.get("btts_yes") is not None:
+            pb = float(d["btts_yes"])
+            if pb >= 0.5:
+                _add(by_market, "Karşılıklı gol", pb, hg > 0 and ag > 0)
+            else:
+                _add(by_market, "Karşılıklı gol", 1.0 - pb, hg == 0 or ag == 0)
+
+    def _pack(bucket: dict[str, dict[str, float]]) -> dict[str, dict]:
+        packed = {}
+        for k, st in bucket.items():
+            cnt = int(st["count"])
+            if cnt <= 0:
+                continue
+            hit_rate = st["hits"] / cnt
+            avg_pred = st["pred_sum"] / cnt
+            packed[k] = {
+                "n": cnt,
+                "hits": round(st["hits"], 4),
+                "pred_sum": round(st["pred_sum"], 4),
+                "squared": round(st["squared"], 5),
+                "hit_rate": round(hit_rate, 4),
+                "avg_pred": round(avg_pred, 4),
+                "gap": round(hit_rate - avg_pred, 4),
+                "brier": round(st["squared"] / cnt, 5),
+            }
+        return packed
+
+    dates = [str(s["kickoff_utc"])[:10] for s in samples if s.get("kickoff_utc")]
+    out = {
+        "date_utc": datetime.now(UTC).isoformat(timespec="seconds"),
+        "n_matches": len(samples),
+        "date_range": [min(dates), max(dates)] if dates else [],
+        "markets": _pack(by_market),
+        "tiers": _pack(by_tier),
+    }
+    if save and samples:
+        journal.atomic_json(prior_path(), out)
+        _PRIOR_CACHE.update(path=None, sig=None, data=None)
+    return out
 
 UEFA_AND_INTL_IDS = frozenset({1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 13, 22, 32, 34, 35, 36, 531, 536, 848, 960})
 SCORE_RE = re.compile(r"^(?:Skor\s+)?(\d+)\s*[-–:]\s*(\d+)$", re.IGNORECASE)
@@ -393,6 +517,25 @@ def market_reliability(conn: sqlite3.Connection) -> dict:
             league_n += 1
             league_hit += int(top_hit)
 
+    # 3) Gecmis walk-forward pazar tabani (dusuk agirlikli, tavanli istatistiksel taban)
+    wf_prior = load_walkforward_prior()
+    if wf_prior:
+        for bucket, src_key in ((by_market, "markets"), (by_tier, "tiers")):
+            for k, info in (wf_prior.get(src_key) or {}).items():
+                cnt = int(info.get("n") or 0)
+                if cnt <= 0:
+                    continue
+                eff_w = min(WF_PRIOR_CAP, cnt * WF_PRIOR_WEIGHT)
+                scale = eff_w / cnt
+                st = bucket.setdefault(
+                    k, {"n": 0.0, "hits": 0.0, "pred_sum": 0.0, "count": 0, "squared": 0.0}
+                )
+                st["n"] += eff_w
+                st["count"] += cnt
+                st["hits"] += float(info.get("hits", info["hit_rate"] * cnt)) * scale
+                st["pred_sum"] += float(info.get("pred_sum", info["avg_pred"] * cnt)) * scale
+                st["squared"] += float(info.get("squared", info["brier"] * cnt)) * scale
+
     def _finalize(bucket: dict[str, dict[str, float]]) -> dict[str, dict]:
         out = {}
         for k, st in bucket.items():
@@ -428,6 +571,12 @@ def market_reliability(conn: sqlite3.Connection) -> dict:
         "coupons": c_stats,
         "settled_legs": len(seen_legs),
         "finished_predictions": len(seen_m),
+        "wf_prior": {
+            "active": bool(wf_prior),
+            "n_matches": int(wf_prior.get("n_matches", 0)) if wf_prior else 0,
+            "date_utc": wf_prior.get("date_utc") if wf_prior else None,
+            "date_range": wf_prior.get("date_range") if wf_prior else [],
+        },
         "league_acc": (league_hit / league_n) if league_n else None,
         "cup_acc": (cup_hit / cup_n) if cup_n else None,
     }

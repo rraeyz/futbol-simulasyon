@@ -437,6 +437,7 @@ def run_all(conn: sqlite3.Connection) -> dict:
 
 def _run_all(conn: sqlite3.Connection) -> dict:
     """Tum sizintisiz oz-ogrenme katmanlarini tek seferde calistirir ve raporlar."""
+    from matchsim import coupons
     from matchsim.eval import league_tuning, monitor, walkforward
 
     samples = []
@@ -445,6 +446,7 @@ def _run_all(conn: sqlite3.Connection) -> dict:
     lu = lineup_calibration.auto(conn)
     ctx = context.walk_forward_ablation(conn)
     params = fit_model_params(conn, save=False)
+    coupon_prior: dict = {"n_matches": 0}
     try:
         # Aynı maçları aynı etkin ayarlarla yalnızca bir kez hesapla.
         samples = walkforward.collect(conn, limit=1500)
@@ -460,6 +462,10 @@ def _run_all(conn: sqlite3.Connection) -> dict:
             lt = league_tuning.run(conn, limit=1500, save=bool(samples), samples=samples)
         except Exception as exc:
             lt = {"enabled": False, "error": str(exc)}
+        try:
+            coupon_prior = coupons.fit_walkforward_prior(conn, samples=samples, save=bool(samples))
+        except Exception as exc:
+            coupon_prior = {"n_matches": 0, "error": str(exc)}
     err = error_analysis(conn)
     rep = {
         "date_utc": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -468,6 +474,11 @@ def _run_all(conn: sqlite3.Connection) -> dict:
         "context": ctx,
         "model_params": params,
         "league_tuning": lt,
+        "coupon_prior": {
+            "n_matches": coupon_prior.get("n_matches", 0),
+            "date_range": coupon_prior.get("date_range"),
+            "error": coupon_prior.get("error"),
+        },
         "walkforward": {
             "n_total": wf.get("n_total"),
             "date_range": wf.get("date_range"),

@@ -376,3 +376,43 @@ def test_config_mtime_cache_refreshes_on_write(tmp_path, monkeypatch):
     env_file.write_text("TEST_CACHE_KEY=xyz7890\n", encoding="utf-8")
     assert config.env("TEST_CACHE_KEY") == "xyz7890"
     config.clear_cache()
+
+
+def test_walkforward_coupon_prior_blends_with_live_reliability(conn, tmp_path, monkeypatch):
+    from matchsim import config
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    coupons._PRIOR_CACHE.update(path=None, sig=None, data=None)
+
+    fake_samples = [
+        {
+            "match_id": 1000 + i,
+            "kickoff_utc": f"2026-10-{(i % 20) + 1:02d}T18:00:00+00:00",
+            "comp": 39,
+            "home_goals": 2 if i % 2 == 0 else 1,
+            "away_goals": 0 if i % 2 == 0 else 1,
+            "total_goals": 2,
+            "outcome": 0 if i % 2 == 0 else 1,
+            "tier": "A",
+            "hybrid": {
+                "p1x2": [0.60, 0.25, 0.15],
+                "double_chance": {"1X": 0.85, "X2": 0.40, "12": 0.75},
+                "ou25_over": 0.40,
+                "btts_yes": 0.65,
+            },
+        }
+        for i in range(40)
+    ]
+    prior = coupons.fit_walkforward_prior(conn, samples=fake_samples, save=True)
+    assert prior["n_matches"] == 40
+    assert coupons.prior_path().exists()
+    assert prior["markets"]["Alt / Üst"]["hit_rate"] == 1.0  # tum maclar 2 gol -> 2.5 Alt hep tuttu
+    assert prior["markets"]["Karşılıklı gol"]["hit_rate"] == 0.5  # 0.65 tahmine karsi %50 -> asiri iyimser
+
+    rel = coupons.market_reliability(conn)
+    assert rel["wf_prior"]["active"] is True
+    assert rel["wf_prior"]["n_matches"] == 40
+    assert rel["markets"]["Alt / Üst"]["weight"] > 1.0
+    assert rel["markets"]["Karşılıklı gol"]["weight"] < 1.0
+    assert "A" in rel["tiers"]
+    coupons._PRIOR_CACHE.update(path=None, sig=None, data=None)

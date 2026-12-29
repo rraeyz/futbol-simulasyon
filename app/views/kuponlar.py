@@ -419,21 +419,28 @@ elif active_section == _KP_SECTIONS[2]:
     cs = rel["coupons"]
     settled_total = cs["won"] + cs["lost"]
     win_rate = (cs["won"] / settled_total) if settled_total else None
+    wf_p = rel.get("wf_prior") or {}
+    wf_n = int(wf_p.get("n_matches") or 0)
 
     m1, m2, m3, m4 = st.columns(4)
     m1.html(ui.stat_card("Kayıtlı kupon", str(cs["total"]), f"{cs['pending']} bekliyor"))
     m2.html(
         ui.stat_card(
-            "Sonuçlanan kupon",
+            "Tutan kupon",
             f"{cs['won']} / {settled_total}" if settled_total else "—",
-            ui.pct(win_rate) if win_rate is not None else "henüz sonuçlanan yok",
+            f"{ui.pct(win_rate)} · {cs['lost']} yattı" if win_rate is not None else "henüz sonuçlanan yok",
         )
+    )
+    learn_sub = (
+        f"{rel['settled_legs']} tekil ayak · {ui.fmt_int(wf_n)} geçmiş test"
+        if wf_n
+        else f"+ {rel['settled_legs']} tekil kupon ayağı"
     )
     m3.html(
         ui.stat_card(
             "Öğrenme tabanı (maç)",
-            ui.fmt_int(rel["finished_predictions"]),
-            f"+ {rel['settled_legs']} kupon ayağı",
+            ui.fmt_int(rel["finished_predictions"] + wf_n),
+            learn_sub,
         )
     )
     m4.html(
@@ -443,6 +450,39 @@ elif active_section == _KP_SECTIONS[2]:
             f"Kupa: {ui.pct(rel['cup_acc'])}" if rel["cup_acc"] is not None else "kupa verisi yok",
         )
     )
+
+    with st.container(border=True):
+        w1, w2 = st.columns([3, 1], vertical_alignment="center")
+        if wf_p.get("active"):
+            dr = wf_p.get("date_range") or []
+            dr_txt = f" ({dr[0]} – {dr[1]})" if len(dr) == 2 else ""
+            w1.markdown(
+                f"**Geçmiş maçlardan kupon pazar eğitimi aktif:** "
+                f"{ui.fmt_int(wf_n)} maç{dr_txt} · son güncelleme: {ui.local_time(wf_p.get('date_utc'))}"
+            )
+            w1.caption(
+                "Sızıntısız walk-forward hibrit tahminleri düşük ağırlıklı taban (0,25×, en fazla 80 eşdeğer "
+                "gözlem) sağlar; kilitli tahminler (1×) ve senin kupon ayakların (2×) baskın kalır."
+            )
+        else:
+            w1.markdown("**Geçmiş maçlardan kupon pazar eğitimi henüz çalıştırılmadı**")
+            w1.caption(
+                "Son 1.500 oranlı geçmiş maçta sızıntısız walk-forward testi çalıştırıp MS, 2.5 Alt/Üst, KG "
+                "ve Çifte Şans için istatistiksel taban ağırlıkları öğrenebilirsin (günlük öz-öğrenmede de "
+                "otomatik güncellenir)."
+            )
+        if w2.button(
+            "Geçmiş maçlarla eğit" if not wf_p.get("active") else "Yeniden eğit (1.500 maç)",
+            key="kp_train_wf_prior",
+            width="stretch",
+        ):
+            with st.spinner("Son 1.500 geçmiş maç sızıntısız walk-forward ile taranıyor…"):
+                res_wf = coupon_mod.fit_walkforward_prior(conn, limit=1500, save=True)
+            if res_wf.get("n_matches"):
+                st.toast(f"Geçmiş pazar tabanı güncellendi: {res_wf['n_matches']} maç.")
+                st.rerun()
+            else:
+                st.warning("Yeterli oranlı geçmiş maç bulunamadı.")
 
     coupon_ui.replay_panel(conn)
     with st.expander("Geçmiş test · Pazar ağırlığı seçimi değiştirdi mi?"):
@@ -465,10 +505,10 @@ elif active_section == _KP_SECTIONS[2]:
                 st.info("Yeterli sayıda tamamlanmış tahmin yok.")
     st.subheader("Pazar grubu bazlı öz-öğrenme güvenilirliği")
     st.caption(
-        "Her maç ve pazarda son kupon seçimi (2×), yoksa kilitli tahmin (1×) sayılır. Düşük Brier iyidir. "
-        "Her pazarın "
-        "gerçekleşen tutma oranını beklenen olasılıkla kıyaslar. Aşırı iyimser kalan pazarların ağırlığı "
-        "otomatik düşürülür (< 1,00), istikrarlı tutan pazarlar öne çıkarılır (> 1,00)."
+        "Hem tutan hem yatan tüm sonuçlanmış seçimler dahil edilir: her maç ve pazarda son kupon seçimi "
+        "(2×), yoksa kilitli tahmin (1×) ve varsa geçmiş walk-forward tabanı (0,25×, tavanlı) birlikte "
+        "ağırlıklanır. Düşük Brier iyidir. Aşırı iyimser pazarların ağırlığı düşürülür (< 1,00), "
+        "istikrarlı tutan pazarlar öne çıkarılır (> 1,00)."
     )
     mkt_rows = []
     for mg, info in sorted((rel.get("markets") or {}).items(), key=lambda kv: -kv[1]["weight"]):
